@@ -22,6 +22,27 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from rrhh_integracion import leer_fuentes_contador, conciliar_personal
+from rrhh_listados_v4 import leer_listados_v4, conciliar_listados_v4, plantilla_simulacion_v4
+from rrhh_vistas_v4 import mostrar_listados_v4
+from rrhh_paneles import (
+    mostrar_conciliacion,
+    mostrar_ausentismo,
+    mostrar_liquidaciones,
+    mostrar_escalas,
+    mostrar_horas_extras,
+    mostrar_vencimientos_sanitarios,
+)
+from rrhh_panel_ejecutivo import mostrar_monitor_gerencial
+from rrhh_operaciones import (
+    FRANJAS, incidencia_en_fecha, evaluar_dotacion_configurada,
+    solapamientos_vacaciones, tendencia_vacaciones, matriz_anual_vacaciones,
+)
+from rrhh_metricas import (
+    resumen_ausentismo_cuantitativo, evaluar_vencimientos_libreta,
+    candidatos_misma_razon_social,
+)
+
 # ============================================================
 # 1. CONFIGURACIÓN GENERAL Y CONSTANTES
 # ============================================================
@@ -726,6 +747,34 @@ label, [data-testid="stWidgetLabel"] p, [data-testid="stWidgetLabel"] span {{
     color: #8696A0;
     margin-top: 4px;
 }}
+
+/* SISTEMA DE DISEÑO — CONTROLES LEGIBLES / CTA RESERVADO */
+[data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea,
+[data-testid="stNumberInput"] input, [data-testid="stDateInput"] input,
+div[data-baseweb="input"] > div, div[data-baseweb="base-input"] > div,
+div[data-baseweb="select"] > div {{
+    background:#141825 !important; color:#FFFFFF !important;
+    -webkit-text-fill-color:#FFFFFF !important;
+    border:1px solid #48618F !important;
+}}
+[data-testid="stTextInput"] input, [data-testid="stTextArea"] textarea,
+[data-testid="stNumberInput"] input, [data-testid="stDateInput"] input,
+div[data-baseweb="select"] span, div[data-baseweb="input"] input {{
+    color:#FFFFFF !important; -webkit-text-fill-color:#FFFFFF !important;
+}}
+[data-testid="stTextInput"] input::placeholder,
+[data-testid="stTextArea"] textarea::placeholder {{color:#CBD5E1 !important;}}
+div[data-baseweb="select"] svg, [data-testid="stDateInput"] svg,
+[data-testid="stNumberInput"] svg {{color:#FFFFFF !important;fill:#FFFFFF !important;}}
+.stButton > button[kind="primary"] {{background:#FF7A1A !important;color:#090A10 !important;border:1px solid #FF7A1A !important;}}
+.stButton > button[kind="primary"] p {{color:#090A10 !important;}}
+.stButton > button:not([kind="primary"]) {{background:#141825 !important;color:#FFFFFF !important;border:1px solid #2F6BFF !important;}}
+.stButton > button:not([kind="primary"]):hover {{background:#1D346F !important;}}
+[data-baseweb="tab-list"] [role="tab"] {{color:#E5E7EB !important;}}
+[data-baseweb="tab-list"] [aria-selected="true"] {{color:#FFFFFF !important;border-bottom:2px solid #2F6BFF !important;}}
+[data-testid="stWidgetLabel"] label, [data-testid="stWidgetLabel"] p {{color:#FFFFFF !important;}}
+[data-testid="stSelectbox"] label p, [data-testid="stTextInput"] label p {{color:#FFFFFF !important;}}
+
 </style>
     """,
     unsafe_allow_html=True,
@@ -1042,6 +1091,8 @@ def turno_base(uid, dia):
         if norm(DIAS_SEMANA[dia.weekday()]) not in dias:
             return "Descanso"
         return r["Jornada horaria"] or "Laborable (horario sin registrar)"
+    if not st.session_state.get("rrhh_simular_turnos", False):
+        return "Sin registro"
     descanso = semilla("descanso-" + uid) % 7
     if dia.weekday() == descanso:
         return "Descanso simulado"
@@ -1062,42 +1113,35 @@ def esta_en_vacaciones(uid, dia):
 
 
 def turno_efectivo(uid, dia):
-    clave_reemplazo = (dia, uid)
-    if clave_reemplazo in st.session_state.rrhh_reemplazos:
-        return st.session_state.rrhh_reemplazos[clave_reemplazo]["turno"]
+    # La ausencia manual registrada no se presenta como asistencia.
+    incidencia = incidencia_en_fecha(st.session_state.get("rrhh_ausencias", []), uid, dia)
+    if incidencia:
+        return incidencia["Tipo"]
     tipo = licencia_activa(uid, dia)
     if tipo:
         return "Vacaciones" if tipo == "Vacaciones LCT" else tipo
+    clave_reemplazo = (dia, uid)
+    if clave_reemplazo in st.session_state.rrhh_reemplazos:
+        return st.session_state.rrhh_reemplazos[clave_reemplazo]["turno"]
     return turno_base(uid, dia)
 
 
 def evaluar_cobertura_sucursal(plantilla, local, fecha):
-    sub = plantilla.loc[plantilla["Local"] == local]
-    resultados = []
-    for area in UNIDADES_NEGOCIO:
-        empleados_area = sub.loc[sub["Unidad de Negocio"] == area]
-        total_asignados = len(empleados_area)
-        if total_asignados == 0:
-            continue
-        minimo_requerido = DOTACION_MINIMA_DEFECTO.get(area, 1)
-        presentes = 0
-        ausentes = 0
-        for _, emp in empleados_area.iterrows():
-            t = turno_efectivo(emp["ID"], fecha)
-            if not t.startswith("Descanso") and t not in ["Vacaciones", "Enfermedad / Certificado", "ART / Accidente laboral", "Otra licencia", "Sin registro"]:
-                presentes += 1
-            else:
-                ausentes += 1
-        cubierto = presentes >= minimo_requerido
-        resultados.append({
-            "Área": area,
-            "Total Asignados": total_asignados,
-            "Presentes": presentes,
-            "Mínimo Requerido": minimo_requerido,
-            "Déficit": max(0, minimo_requerido - presentes),
-            "Estado": "Óptimo" if presentes > minimo_requerido else ("Al Límite" if cubierto else "Déficit Crítico"),
-        })
-    return pd.DataFrame(resultados)
+    """Cobertura por requisitos explícitamente configurados por Cristian.
+
+    Nunca se afirma presencialidad: son turnos programados, no fichadas reales.
+    """
+    config = st.session_state.get("rrhh_dotacion_configurada", {})
+    resultado = evaluar_dotacion_configurada(plantilla, local, fecha, config, turno_efectivo)
+    if resultado.empty:
+        return pd.DataFrame(columns=["Área", "Franja", "Mínimo Requerido", "Presentes", "Sin datos de turno", "Déficit", "Estado"])
+    resultado = resultado.rename(columns={"Programados conocidos": "Presentes", "Sin información suficiente": "Sin datos de turno"})
+    resultado["Déficit"] = resultado.apply(
+        lambda r: max(0, r["Mínimo requerido"] - r["Presentes"] - r["Turnos simulados"] - r["Sin datos de turno"])
+        if r["Estado"] == "Déficit de planificación" else 0, axis=1,
+    )
+    resultado["Mínimo Requerido"] = resultado["Mínimo requerido"]
+    return resultado
 
 
 def etiqueta_turno_resumida(turno):
@@ -1106,6 +1150,8 @@ def etiqueta_turno_resumida(turno):
         return "Sin registro"
     if "art" in t:
         return "ART"
+    if "inasistencia" in t:
+        return "Inasistencia"
     if "enfermedad" in t or "certificado" in t:
         return "Enfermedad"
     if "otra licencia" in t:
@@ -1133,7 +1179,7 @@ def clase_turno(turno, es_mes=True):
         return "status-fuera"
     if "art" in t:
         return "status-sim"
-    if "enfermedad" in t or "otra licencia" in t:
+    if "enfermedad" in t or "otra licencia" in t or "inasistencia" in t:
         return "status-vacaciones"
     if "vacacion" in t:
         return "status-vacaciones"
@@ -1163,6 +1209,7 @@ def render_matriz_turnos(sub_personal, fechas, feriados_anio, titulo, subtitulo=
         '<span class="legend-chip">🔵 Turno simulado</span>'
         '<span class="legend-chip">🟠 Vacaciones / feriado</span>'
         '<span class="legend-chip">⚪ Descanso</span>'
+        '<span class="legend-chip">⏱ HE aprobadas</span>'
         '</div>'
     )
 
@@ -1207,8 +1254,13 @@ def render_matriz_turnos(sub_personal, fechas, feriados_anio, titulo, subtitulo=
             feriado_html = ''
             if d in feriados_anio:
                 feriado_html = f'<div class="schedule-feriado">🇦🇷 {html.escape(str(feriados_anio[d]))}</div>'
+            extra_aprobadas = sum(
+                float(he["Horas"]) for he in st.session_state.get("rrhh_horas_extras", [])
+                if he["ID"] == emp["ID"] and he["Fecha"] == d and he["Estado"] == "Aprobada"
+            )
+            he_html = f'<span class="schedule-detail" style="color:#FFD1B0;font-weight:700;">⏱ HE +{extra_aprobadas:g} h</span>' if extra_aprobadas else ''
             html_out.append(
-                f'<td class="{clase_td}">{feriado_html}<span class="schedule-badge {badge_class}" title="{detalle}">{badge_text}</span><span class="schedule-detail">{detalle}</span></td>'
+                f'<td class="{clase_td}">{feriado_html}<span class="schedule-badge {badge_class}" title="{detalle}">{badge_text}</span><span class="schedule-detail">{detalle}</span>{he_html}</td>'
             )
 
         html_out.append('</tr>')
@@ -1302,7 +1354,10 @@ def inicializar_session_state(personal, version_fuente):
         st.session_state.rrhh_version_fuente = version_fuente
     defaults = {"rrhh_vacaciones": [], "rrhh_anticipos": [], "rrhh_reemplazos": {},
                 "rrhh_audit_log": [], "rrhh_alertas_vistas": set(), "rrhh_docs_modificados": {},
-                "rrhh_domicilios_ratificados": set(), "rrhh_whatsapp_mensajes": []}
+                "rrhh_domicilios_ratificados": set(), "rrhh_whatsapp_mensajes": [], "rrhh_ausencias": [],
+                "rrhh_evidencias": {}, "rrhh_horas_extras": [], "rrhh_dotacion_configurada": {},
+                "rrhh_uniformes": [], "rrhh_historia_laboral": [], "rrhh_libretas": [],
+                "rrhh_libretas_archivos": {}, "rrhh_sanciones": [], "rrhh_sanciones_archivos": {}}
     for clave, valor in defaults.items():
         if clave not in st.session_state:
             st.session_state[clave] = valor
@@ -1328,6 +1383,16 @@ def dias_aprobados_empleado(uid, anio):
 # ============================================================
 # 8. CARGA DE ARCHIVO Y PREPARACIÓN DE DATOS
 # ============================================================
+
+@st.cache_data(show_spinner="Leyendo los Excel del contador...")
+def cargar_contador_cache(carpeta, sellos):
+    # sellos sirve como clave de invalidación al sustituir un Excel.
+    return leer_fuentes_contador(Path(carpeta))
+
+@st.cache_data(show_spinner="Leyendo listados laborales V4...")
+def cargar_listados_v4_cache(carpeta, sellos):
+    # Fuente adicional, no se publica en GitHub.
+    return leer_listados_v4(Path(carpeta))
 
 with st.sidebar:
     st.markdown(
@@ -1360,14 +1425,48 @@ if personal.empty:
     st.error("No se encontraron registros válidos de trabajadores.")
     st.stop()
 
-inicializar_session_state(personal, hashlib.sha256(contenido).hexdigest())
+# Integramos el contador como fuente de consulta sin añadir empleados a la
+# nómina operativa, y sin inventar coincidencias por similitud de nombres.
+rutas_contador = sorted((BASE / "data").glob("*.xlsx"))
+sellos_contador = tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in rutas_contador)
+fuentes_contador = cargar_contador_cache(str(BASE / "data"), sellos_contador)
+personal, conciliacion_contador = conciliar_personal(personal, fuentes_contador)
+
+# V4: nuevas fuentes locales. Solo se actualizan legajos con coincidencia
+# inequívoca por DNI derivado de CUIL + razón social; nunca por nombre.
+archivos_v4 = [BASE / "data" / n for n in (
+    "MISION Listado de empleados.xlsx",
+    "IL COMENDATORI Listado de empleados.xlsx",
+)]
+sellos_v4 = tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns)
+                 for p in archivos_v4 if p.exists())
+listados_v4, avisos_listados_v4 = cargar_listados_v4_cache(str(BASE / "data"), sellos_v4)
+personal, conciliacion_v4 = conciliar_listados_v4(personal, listados_v4)
+plantilla_demo_v4 = plantilla_simulacion_v4(listados_v4, personal, HOY_AR)
+
+version_datos = hashlib.sha256((hashlib.sha256(contenido).hexdigest() + repr(sellos_contador)).encode()).hexdigest()
+inicializar_session_state(personal, version_datos)
+# La plantilla V4 puede contener NOMBRES reales en memoria local para una
+# presentación autorizada. Nunca se publica ni exporta desde esta función.
+# Los eventos simulados no representan sucesos reales de estas personas.
+st.session_state["rrhh_plantilla_demo_v4"] = plantilla_demo_v4
 
 # ============================================================
 # 9. BARRA LATERAL, PERFIL RBAC Y FILTROS GLOBALES
 # ============================================================
 
 with st.sidebar:
-    st.caption("Datos: sueldos.xlsx · Las operaciones de la demo se guardan solo en la sesión. El selector de perfil no es autenticación real.")
+    st.caption("Datos operativos: sueldos.xlsx. Legajos, novedades y liquidaciones del contador son fuentes separadas. Operaciones guardadas solo durante la sesión. El perfil no autentica usuarios.")
+    if not plantilla_demo_v4.empty:
+        st.markdown("### Presentación V4")
+        st.checkbox(
+            "Usar nombres originales de los Excel en las simulaciones",
+            value=True,
+            key="rrhh_demo_identidades_v4",
+            help="Activado por defecto en V4. Los nombres proceden de Excel locales, pero los días de inasistencia, vacaciones, sanciones y vencimientos del escenario son hipotéticos. Desactívalo si vas a compartir una captura.",
+        )
+        if st.session_state.get("rrhh_demo_identidades_v4", True):
+            st.warning("⚠️ NOMBRES REALES · EVENTOS SIMULADOS. Los valores de faltas, enfermedades, vacaciones y vencimientos NO describen acontecimientos de estas personas.")
     st.markdown("### Perfil de Acceso (RBAC)")
     rol_activo = st.selectbox(
         "Rol Activo",
@@ -1387,6 +1486,13 @@ with st.sidebar:
         [
             "📊 Resumen Ejecutivo (KPIs)",
             "🗂️ Legajos Digitales",
+            "🔗 Conciliación con Contador",
+            "🗃️ Actualización V4 (Listados)",
+            "🩺 Ausentismo y Novedades",
+            "🪪 Vencimientos Sanitarios",
+            "⏱️ Horas Extras",
+            "📑 Liquidaciones del Contador",
+            "📚 Escalas Salariales",
             "📅 Calendario & Turnos",
             "🏖️ Vacaciones & Régimen LCT",
             "💰 Remuneraciones & Anticipos",
@@ -1432,7 +1538,7 @@ if base.empty:
 if pagina == "📊 Resumen Ejecutivo (KPIs)":
     cabecera(
         "Dashboard Ejecutivo de Recursos Humanos",
-        "Indicadores de personal, presupuesto salarial, calidad de datos y cobertura simulada.",
+        "Indicadores de personal operativo, calidad de datos y cobertura simulada. Liquidaciones del contador disponibles en secciones separadas.",
         "Etapa 1 · Panel Gerencial",
     )
 
@@ -1459,17 +1565,30 @@ if pagina == "📊 Resumen Ejecutivo (KPIs)":
     c5.metric("Edad Promedio", f"{edad_promedio:.1f} años" if edad_promedio is not None else "Sin datos", help=f"Fechas registradas: {sum(pd.notna(v) for v in edades)}/{len(base)}")
     c6.metric("Antigüedad Media", f"{antig_promedio:.1f} años" if antig_promedio is not None else "Sin datos")
     
-    coberturas_locales = [evaluar_cobertura_sucursal(personal, s, HOY_AR) for s in base["Local"].unique()]
-    if coberturas_locales:
-        df_cob_global = pd.concat(coberturas_locales)
-        pct_cob = (1.0 - (df_cob_global["Déficit"].sum() / max(1, df_cob_global["Mínimo Requerido"].sum()))) * 100
+    coberturas_locales = [evaluar_cobertura_sucursal(personal, loc, HOY_AR) for loc in base["Local"].unique()]
+    coberturas_validas = [df for df in coberturas_locales if not df.empty]
+    if not coberturas_validas:
+        c7.metric("Cobertura por local", "Sin configurar", help="Cristian debe definir mínimos por sucursal, área y franja.")
     else:
-        pct_cob = 100.0
-    c7.metric("Cobertura simulada", f"{pct_cob:.1f} %", delta="Operativo" if pct_cob >= 90 else "-Alerta")
+        df_cob_global = pd.concat(coberturas_validas, ignore_index=True)
+        sin_verificar = (df_cob_global["Estado"] == "No verificable").sum()
+        deficit = (df_cob_global["Estado"] == "Déficit de planificación").sum()
+        if sin_verificar:
+            c7.metric("Cobertura por local", "No verificable", help=f"{sin_verificar} requisitos tienen jornadas desconocidas o simuladas.")
+        elif deficit:
+            c7.metric("Cobertura por local", f"{deficit} alertas", help="Déficit detectado en la planificación, no asistencia real.")
+        else:
+            c7.metric("Cobertura planificada", "Sin déficit", help="Turnos planificados disponibles; no certifica asistencia efectiva.")
 
     solic_pendientes = sum(1 for s in st.session_state.rrhh_vacaciones if s["Estado"] == "Pendiente" and s["ID"] in set(base["ID"]))
     c8.metric("Vacaciones x Resolver", f"{solic_pendientes} sol.", delta=f"{solic_pendientes} pendientes", delta_color="inverse")
 
+    a, b, c = st.columns(3)
+    incidencias_activas = [r for r in st.session_state.rrhh_ausencias if r.get("Estado") != "Anulada" and r["ID"] in set(base["ID"])]
+    a.metric("Incidencias con fechas", len(incidencias_activas))
+    b.metric("Horas extras por aprobar", sum(r["Estado"] == "Pendiente" and r["ID"] in set(base["ID"]) for r in st.session_state.rrhh_horas_extras))
+    c.metric("Mínimos de dotación definidos", len(st.session_state.rrhh_dotacion_configurada))
+    mostrar_monitor_gerencial(base, anio_filtro, HOY_AR)
     st.divider()
 
     st.markdown("### Calidad de los datos del personal")
@@ -1480,8 +1599,27 @@ if pagina == "📊 Resumen Ejecutivo (KPIs)":
               "Jornada": base["Jornada horaria"].ne(""), "Días laborables": base["Días laborables"].ne(""),
               "Salario mensual": base["Mensual ARS"].notna(), "Salario en recibo": base["Salario en recibo de sueldo"].notna()}
     calidad = pd.DataFrame([{"Campo": k, "Registrados": int(v.sum()), "Pendientes": int((~v).sum())} for k,v in campos.items()])
-    st.dataframe(calidad, hide_index=True, use_container_width=True)
-    st.caption("Cobertura ART, antigüedad y cumplimiento documental no verificables con el Excel. Costos patronales y turnos no registrados son estimaciones de la demo.")
+    st.dataframe(calidad, hide_index=True, width="stretch")
+    st.caption("La ART y el cumplimiento documental siguen pendientes de verificación. Algunos ingresos están conciliados con el contador; los costos patronales son estimaciones de la demo.")
+
+    if not listados_v4.empty:
+        st.markdown("### Actualización laboral · Listados V4")
+        va, vb, vc, vd = st.columns(4)
+        va.metric("Legajos recibidos V4", len(listados_v4))
+        vb.metric("Sin baja informada", int(listados_v4["Fecha baja V4"].isna().sum()))
+        vc.metric("Bajas informadas V4", int(listados_v4["Fecha baja V4"].notna().sum()))
+        vd.metric("Coincidencias exactas V4", int((conciliacion_v4["Estado"] == "Coincidencia exacta").sum())
+                  if not conciliacion_v4.empty else 0)
+        st.caption("No se presume que todos los trabajadores sin baja informada estén activos. "
+                   "Los listados nuevos no acreditan sucursal, horarios ni remuneraciones.")
+        st.divider()
+
+    st.markdown("### Integración con el contador")
+    k1, k2, k3 = st.columns(3)
+    k1.metric("Legajos de origen", len(fuentes_contador["legajos"]))
+    k2.metric("Coincidencias verificadas por clave", int(base["Conciliación contador"].str.startswith("Coincidencia").sum()))
+    k3.metric("Alertas entre archivos", len(fuentes_contador["inconsistencias"]))
+    st.caption("La dotación sigue siendo operativa: los legajos del contador no se suman hasta conciliar. Abre 'Conciliación con Contador' para revisar las diferencias.")
 
     st.markdown("### Desglose y Distribución Operativa")
     g1, g2 = st.columns(2)
@@ -1497,7 +1635,7 @@ if pagina == "📊 Resumen Ejecutivo (KPIs)":
             color_discrete_map={"Misión": AZUL_PRIMARIO, "Il Comendatori": NARANJA},
         )
         aplicar_estilo_plotly(fig_suc)
-        st.plotly_chart(fig_suc, use_container_width=True)
+        st.plotly_chart(fig_suc, width="stretch")
 
     with g2:
         cargas_tot = sum(c["cargas_patronales"] for c in costos_totales)
@@ -1511,18 +1649,53 @@ if pagina == "📊 Resumen Ejecutivo (KPIs)":
             hole=0.45,
         )
         aplicar_estilo_plotly(fig_costos)
-        st.plotly_chart(fig_costos, use_container_width=True)
+        st.plotly_chart(fig_costos, width="stretch")
 
 
 # ============================================================
-# 11. MÓDULO 2: LEGAJOS DIGITALES Y FICHA DEL TRABAJADOR
+# 11. NUEVAS PANTALLAS INTEGRADAS CON EL CONTADOR
+# ============================================================
+
+elif pagina == "🔗 Conciliación con Contador":
+    cabecera("Conciliación de Legajos", "Cruce por DNI y razón social, con trazabilidad por archivo y hoja.", "Fuentes del contador")
+    mostrar_conciliacion(base, conciliacion_contador, fuentes_contador)
+
+elif pagina == "🗃️ Actualización V4 (Listados)":
+    cabecera("Actualización de Listados Laborales V4",
+             "Identidades verificadas, nuevos registros y simulaciones anónimas por puesto y empresa.",
+             "Gestión documental V4")
+    mostrar_listados_v4(listados_v4, conciliacion_v4, avisos_listados_v4,
+                        plantilla_demo_v4, anio_filtro, HOY_AR)
+
+elif pagina == "🩺 Ausentismo y Novedades":
+    cabecera("Ausentismo, Licencias y Novedades", "Resumen mensual registrado por el contador; no se generan fechas ausentes.", "Gestión de Ausentismo")
+    mostrar_ausentismo(base, fuentes_contador, fecha_hoy=HOY_AR, registrar_evento=registrar_auditoria, anio=anio_filtro)
+
+elif pagina == "🪪 Vencimientos Sanitarios":
+    cabecera("Documentación sanitaria y alertas de vencimiento", "Registro por empleado, vigencia y avisos con 30 días de anticipación.", "Control documental")
+    mostrar_vencimientos_sanitarios(base, fecha_hoy=HOY_AR, registrar_evento=registrar_auditoria)
+
+elif pagina == "⏱️ Horas Extras":
+    cabecera("Solicitud y Aprobación de Horas Extras", "Horas solicitadas, autorización, costo conocido y equivalencias de carga de trabajo.", "Control operativo · Horas extras")
+    mostrar_horas_extras(base, rol_activo, anio=anio_filtro, fecha_hoy=HOY_AR, registrar_evento=registrar_auditoria)
+
+elif pagina == "📑 Liquidaciones del Contador":
+    cabecera("Liquidaciones del Contador", "Lectura documental de los borradores recibidos, sin recalcular ni validar importes.", "Control de Nómina")
+    mostrar_liquidaciones(fuentes_contador)
+
+elif pagina == "📚 Escalas Salariales":
+    cabecera("Escalas y Categorías de Comercio", "Consulta por categoría y mes; referencia informativa sujeta a validación.", "Convenios y escalas")
+    mostrar_escalas(fuentes_contador)
+
+# ============================================================
+# 12. MÓDULO: LEGAJOS DIGITALES Y FICHA DEL TRABAJADOR
 # ============================================================
 
 elif pagina == "🗂️ Legajos Digitales":
     cabecera("Legajos Digitales y Ficha Integral del Trabajador", "Datos del Excel, información pendiente y documentos de la sesión.", "Sección 4.1 a 4.3 · Legajo Digital")
     busqueda = st.text_input("Buscar trabajador por nombre, puesto, ID o DNI")
     listado = base.loc[base.apply(lambda r: norm(busqueda) in norm(" ".join(str(r[c]) for c in ["Nombre", "Rol", "ID", "DNI"])), axis=1)]
-    st.dataframe(listado[["ID", "Nombre", "Local", "Rol", "Identidad completa"]], hide_index=True, use_container_width=True)
+    st.dataframe(listado[["ID", "Nombre", "Local", "Rol", "Identidad completa"]], hide_index=True, width="stretch")
     if listado.empty:
         st.info("No se encontraron coincidencias.")
         st.stop()
@@ -1539,7 +1712,7 @@ elif pagina == "🗂️ Legajos Digitales":
 
     t_pers,t_lab,t_sal,t_salud,t_art,t_docs,t_hist = st.tabs(["Datos personales", "Datos laborales", "Remuneración", "Cobertura médica", "ART / riesgo laboral", "Documentos", "Historial"])
     def ficha(pares):
-        st.dataframe(pd.DataFrame(pares, columns=["Campo", "Información"]).assign(Información=lambda x: x["Información"].map(mostrar_dato)), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(pares, columns=["Campo", "Información"]).assign(Información=lambda x: x["Información"].map(mostrar_dato)), hide_index=True, width="stretch")
 
     with t_pers:
         edad = calcular_edad(emp["Fecha Nacimiento"])
@@ -1547,7 +1720,17 @@ elif pagina == "🗂️ Legajos Digitales":
 
     with t_lab:
         _,_,_,ant = calcular_antiguedad_exacta(emp["Fecha Ingreso"])
-        ficha([("Código original",emp["Empleados"]),("Razón social",emp["Razón social"]),("Sucursal",emp["Sucursal"]),("Local",emp["Local"]),("Rol",emp["Rol"]),("Unidad de negocio",emp["Unidad de Negocio"]),("Atiende al público",emp["Atiende al publico?"]),("Fecha ingreso",mostrar_fecha(emp["Fecha Ingreso"])),("Reingreso 1",mostrar_fecha(emp["Fecha Reingreso 1"])),("Reingreso 2",mostrar_fecha(emp["Fecha Reingreso 2"])),("Antigüedad",ant),("Horas diarias",emp["Horas diarias"]),("Horas semanales",emp["Horas semanales"]),("Jornada horaria",emp["Jornada horaria"]),("Días laborables",emp["Días laborables"]),("Categoría convenio",emp["Categoria Convenio"]),("Estado laboral",emp["Estado Laboral"])])
+        ficha([("Código original",emp["Empleados"]),("Razón social",emp["Razón social"]),("Sucursal",emp["Sucursal"]),("Local",emp["Local"]),("Rol",emp["Rol"]),("Unidad de negocio",emp["Unidad de Negocio"]),("Atiende al público",emp["Atiende al publico?"]),("Fecha ingreso",mostrar_fecha(emp["Fecha Ingreso"])),("Reingreso 1",mostrar_fecha(emp["Fecha Reingreso 1"])),("Reingreso 2",mostrar_fecha(emp["Fecha Reingreso 2"])),("Antigüedad",ant),("Horas diarias",emp["Horas diarias"]),("Horas semanales",emp["Horas semanales"]),("Jornada horaria",emp["Jornada horaria"]),("Días laborables",emp["Días laborables"]),("Categoría convenio",emp["Categoria Convenio"]),("Estado laboral",emp["Estado Laboral"]),
+              ("Conciliación con contador", emp["Conciliación contador"]),
+              ("Estado registral contador", emp["Estado registral contador"]),
+              ("Legajo contador", emp["Legajo contador"]),
+              ("Fecha alta contador", mostrar_fecha(emp["Fecha alta contador"])),
+              ("Fecha baja contador", mostrar_fecha(emp["Fecha baja contador"])),
+              ("Función declarada contador", emp["Función declarada"]),
+              ("Categoría declarada contador", emp["Categoría declarada"]),
+              ("Contrato declarado contador", emp["Contrato declarado"]),
+              ("Sucursal contador", emp["Sucursal contador"]),
+              ("Fuente de legajo", emp["Archivo origen"])])
 
     with t_sal:
         cols = ["Salario en recibo de sueldo", "Semanal", "Salario mensual Calculo", "Aguinaldo junio", "Aguinaldo diciembre", "Total (sin aguinaldo)", "semanal real", "Mensual real ARS", "Total real (sin aguinaldo)", "Diferencia"]
@@ -1569,7 +1752,7 @@ elif pagina == "🗂️ Legajos Digitales":
             ("Días a cargo empleador", emp["ART Días a cargo empleador"]),
             ("Días a cargo aseguradora", emp["ART Días a cargo aseguradora"]),
         ])
-        st.caption("Regla operativa sugerida en la demo: en licencias ART prolongadas, los primeros 10 días quedan a cargo del empleador y el excedente debe tramitarse con la aseguradora.")
+        st.caption("Escenario de capacitación: el reparto de días y la recuperabilidad ART deben confirmarse con el contador, la aseguradora y la regulación aplicable. No constituye una determinación de cobertura.")
 
     with t_docs:
         documentos = ["Contrato de trabajo", "DNI frente y dorso", "Constancia CUIL", "Alta laboral", "Certificado médico", "Constancia de EPP", "Recibo de haberes"]
@@ -1584,9 +1767,9 @@ elif pagina == "🗂️ Legajos Digitales":
             {"Control": "ART", "Estado": "Pendiente" if mostrar_dato(emp["ART Aseguradora"]) == "Sin registrar" else "Cumple", "Comentario": f"Aseguradora: {mostrar_dato(emp['ART Aseguradora'])}"},
             {"Control": "Documentación esencial adjunta", "Estado": "Cumple" if all((seleccion_id, d) in repo for d in ["Contrato de trabajo", "DNI frente y dorso", "Constancia CUIL"]) else "Parcial", "Comentario": f"Adjuntos en sesión: {sum((seleccion_id, d) in repo for d in documentos)}/{len(documentos)}"},
         ]
-        st.dataframe(pd.DataFrame(controles), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(controles), hide_index=True, width="stretch")
 
-        st.dataframe(pd.DataFrame([{"Documento":d,"Estado":"Adjunto en sesión" if (seleccion_id,d) in repo else "No aportado","Archivo":repo.get((seleccion_id,d),{}).get("nombre", "—")} for d in documentos]), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame([{"Documento":d,"Estado":"Adjunto en sesión" if (seleccion_id,d) in repo else "No aportado","Archivo":repo.get((seleccion_id,d),{}).get("nombre", "—")} for d in documentos]), hide_index=True, width="stretch")
         tipo_doc = st.selectbox("Tipo de documento", documentos)
         archivo = st.file_uploader("Adjuntar documento (solo sesión)",type=["pdf","png","jpg"],key=f"doc_{seleccion_id}")
         if st.button("Guardar documento en sesión", disabled=archivo is None):
@@ -1594,9 +1777,84 @@ elif pagina == "🗂️ Legajos Digitales":
             registrar_auditoria(rol_activo,rol_activo,"CARGA_DOCUMENTO",seleccion_id,tipo_doc)
             st.rerun()
 
+        st.markdown("#### Libretas sanitarias registradas")
+        docs_lib = [r for r in st.session_state.rrhh_libretas if r["ID"] == seleccion_id]
+        if docs_lib:
+            st.dataframe(pd.DataFrame(docs_lib), hide_index=True, width="stretch")
+        else:
+            st.caption("Sin documentos sanitarios cargados en la sesión. Gestionarlos en 'Vencimientos Sanitarios'.")
+
+        st.markdown("#### Constancia de entrega de uniformes / EPP")
+        with st.form(f"form_uniforme_{seleccion_id}"):
+            c1, c2, c3 = st.columns(3)
+            tipo_entrega = c1.selectbox("Tipo de prenda / EPP", ["Pantalón", "Chaqueta", "Delantal", "Calzado", "Guantes", "Otro"])
+            cantidad_entrega = c2.number_input("Cantidad entregada", min_value=1, max_value=50, value=1)
+            fecha_entrega = c3.date_input("Fecha de entrega", value=HOY_AR)
+            registrar_entrega = st.form_submit_button("Registrar entrega", type="primary")
+        if registrar_entrega:
+            st.session_state.rrhh_uniformes.append({"ID": seleccion_id, "Trabajador": emp["Nombre"], "Fecha": fecha_entrega, "Tipo": tipo_entrega, "Cantidad": int(cantidad_entrega)})
+            registrar_auditoria(rol_activo, rol_activo, "ENTREGA_UNIFORME", seleccion_id, f"{cantidad_entrega} × {tipo_entrega}")
+            st.success("Entrega guardada temporalmente en el historial del legajo.")
+        entregas_emp = [r for r in st.session_state.rrhh_uniformes if r["ID"] == seleccion_id]
+        if entregas_emp:
+            st.dataframe(pd.DataFrame(entregas_emp), hide_index=True, width="stretch")
+
     with t_hist:
         ficha([(k,mostrar_fecha(emp[k])) for k in ["Fecha Ingreso", "Fecha Reingreso 1", "Fecha Reingreso 2"]])
-        st.caption("Aquí puede consolidarse más adelante el historial cronológico de ausencias, accidentes, enfermedad, sanciones o incidencias del legajo.")
+        incidencias_emp = [r for r in st.session_state.rrhh_ausencias if r["ID"] == seleccion_id]
+        if incidencias_emp:
+            st.markdown("#### Incidencias del trabajador registradas en la sesión")
+            st.dataframe(pd.DataFrame(incidencias_emp), width="stretch", hide_index=True)
+        else:
+            st.caption("Todavía no existen incidencias diarias registradas para este trabajador en esta sesión.")
+        he_emp = [r for r in st.session_state.rrhh_horas_extras if r["ID"] == seleccion_id]
+        if he_emp:
+            st.markdown("#### Horas extras solicitadas y aprobadas")
+            st.dataframe(pd.DataFrame(he_emp), hide_index=True, width="stretch")
+        st.markdown("#### Antecedentes administrativos del trabajador")
+        with st.form(f"form_historial_{seleccion_id}"):
+            c1, c2 = st.columns(2)
+            clase_evento = c1.selectbox("Evento", ["Traslado", "Reingreso", "Baja", "Comunicación formal", "Seguimiento legal (referencia)", "Otro"])
+            fecha_evento = c2.date_input("Fecha del evento", value=HOY_AR)
+            ref_evento = st.text_input("Referencia administrativa sin detalles sensibles", max_chars=120)
+            anotar = st.form_submit_button("Añadir al historial", type="primary")
+        if anotar:
+            st.session_state.rrhh_historia_laboral.append({"ID": seleccion_id, "Evento": clase_evento, "Fecha": fecha_evento, "Referencia": ref_evento})
+            registrar_auditoria(rol_activo, rol_activo, "REGISTRO_HISTORIAL", seleccion_id, clase_evento)
+            st.success("Antecedente agregado a la sesión.")
+        otros_emp = [r for r in st.session_state.rrhh_historia_laboral if r["ID"] == seleccion_id]
+        if otros_emp:
+            st.dataframe(pd.DataFrame(otros_emp), hide_index=True, width="stretch")
+        st.markdown("#### Sanciones disciplinarias (registro administrativo)")
+        st.caption("El registro no determina causas de despido ni valida la legalidad de la sanción. Requiere revisión laboral y acceso restringido en producción.")
+        with st.form(f"sancion_{seleccion_id}"):
+            x1, x2 = st.columns(2)
+            tipo_sancion = x1.selectbox("Tipo de actuación", ["Apercibimiento", "Advertencia formal", "Suspensión", "Otra medida"])
+            fecha_sancion = x2.date_input("Fecha de actuación", value=HOY_AR)
+            motivo_sancion = st.text_area("Resumen administrativo breve (sin diagnósticos)", max_chars=500)
+            estado_respaldo = st.selectbox("Estado del respaldo", ["Pendiente de firma/documento", "Documento firmado aportado"])
+            archivo_sancion = st.file_uploader("Constancia o acta (PDF/JPG/PNG; opcional si está pendiente)", type=["pdf", "jpg", "jpeg", "png"], key=f"doc_sanc_{seleccion_id}")
+            boton_sancion = st.form_submit_button("Registrar actuación disciplinaria", type="primary")
+        if boton_sancion:
+            if not motivo_sancion.strip():
+                st.error("Completa un resumen administrativo de la actuación.")
+            elif estado_respaldo == "Documento firmado aportado" and archivo_sancion is None:
+                st.error("Para declarar un documento firmado debes adjuntarlo.")
+            elif archivo_sancion is not None and archivo_sancion.size > 6 * 1024 * 1024:
+                st.error("El adjunto supera 6 MB.")
+            else:
+                nuevo_n = 1 + max([r["N"] for r in st.session_state.rrhh_sanciones] or [0])
+                st.session_state.rrhh_sanciones.append({"N": nuevo_n, "ID": seleccion_id, "Nombre": emp["Nombre"],
+                    "Fecha": fecha_sancion, "Tipo": tipo_sancion, "Resumen": motivo_sancion.strip(),
+                    "Estado documental": estado_respaldo, "Archivo": archivo_sancion.name if archivo_sancion else "—"})
+                if archivo_sancion is not None:
+                    st.session_state.rrhh_sanciones_archivos[nuevo_n] = {"nombre": archivo_sancion.name, "contenido": archivo_sancion.getvalue()}
+                registrar_auditoria(rol_activo, rol_activo, "REGISTRA_ACTUACION_DISCIPLINARIA", seleccion_id, tipo_sancion)
+                st.success("Actuación agregada al historial de esta sesión.")
+        sanciones_emp = [r for r in st.session_state.rrhh_sanciones if r["ID"] == seleccion_id]
+        if sanciones_emp:
+            st.dataframe(pd.DataFrame(sanciones_emp), hide_index=True, width="stretch")
+        st.caption("Los legajos históricos y litigios requieren permisos reales y almacenamiento seguro. Las novedades del contador no se asignan a días específicos sin evidencia.")
 
 
 # ============================================================
@@ -1610,7 +1868,8 @@ elif pagina == "📅 Calendario & Turnos":
         "Sección 4.4 · Turnos y Cobertura",
     )
 
-    st.info("Jornadas y días del Excel tienen prioridad. Si no existen datos explícitos, la demo marca el turno como simulado para no dejar huecos visuales.")
+    st.info("Los horarios del Excel tienen prioridad. Sin días laborables confirmados se muestra 'Sin registro'. Puedes activar turnos simulados únicamente para presentar la demo.")
+    st.toggle("Mostrar turnos simulados (solo demostración)", key="rrhh_simular_turnos", value=False)
     c1, c2, c3, c4 = st.columns([1, 1, 1, 1.1])
     mes_sel = c1.selectbox("Mes", range(1, 13), index=HOY_AR.month - 1, format_func=lambda m: MESES[m - 1])
     sucursal_sel = c2.selectbox("Sucursal", sorted(base["Local"].unique().tolist()))
@@ -1627,24 +1886,46 @@ elif pagina == "📅 Calendario & Turnos":
         st.stop()
 
     if vista_modo == "Control de Cobertura Diaria":
-        st.markdown("### Verificación de Dotación Mínima Operativa por Turno")
+        st.markdown("### Dotación requerida por área y franja")
+        st.caption("Cristian debe definir los mínimos por local, área y franja. No hemos supuesto mínimos universales. Hasta entonces la cobertura no es verificable.")
+        with st.form("form_minimos_operacion"):
+            op1, op2, op3 = st.columns([2, 1.3, 1])
+            area_min = op1.selectbox("Área a configurar", sorted(sub_personal["Unidad de Negocio"].unique().tolist()))
+            franja_min = op2.selectbox("Franja", list(FRANJAS))
+            valor_min = op3.number_input("Mínimo de trabajadores", min_value=0, max_value=100, value=1, step=1)
+            if st.form_submit_button("Guardar mínimo configurado", type="primary"):
+                st.session_state.rrhh_dotacion_configurada[(sucursal_sel, area_min, franja_min)] = int(valor_min)
+                registrar_auditoria(rol_activo, rol_activo, "CAMBIO_MINIMO_OPERATIVO", sucursal_sel, f"{area_min}/{franja_min}: {valor_min}")
+                st.success("Requisito de planificación guardado en la sesión.")
+        configurados = [{"Sucursal": local, "Área": a, "Franja": f, "Mínimo": v}
+                        for (local, a, f), v in st.session_state.rrhh_dotacion_configurada.items() if local == sucursal_sel]
+        if configurados:
+            st.dataframe(pd.DataFrame(configurados), hide_index=True, width="stretch")
+        else:
+            st.warning("No hay mínimos configurados para esta sucursal.")
         dia_inspeccion = st.date_input("Fecha a evaluar", value=HOY_AR)
         df_cob = evaluar_cobertura_sucursal(personal, sucursal_sel, dia_inspeccion)
-        st.dataframe(df_cob, use_container_width=True, hide_index=True)
-
-        hay_deficit = not df_cob.empty and df_cob["Déficit"].sum() > 0
-        if hay_deficit:
-            st.error(f"⚠️ **Alerta Operativa:** Se detectaron puestos descubiertos en la sucursal {sucursal_sel} para el día {dia_inspeccion.strftime('%d/%m/%Y')}.")
+        if df_cob.empty:
+            st.info("Define al menos un requisito antes de calcular la cobertura.")
         else:
-            st.success(f"✓ Cobertura suficiente en la simulación de las áreas registradas de {sucursal_sel}.")
-
-        with st.expander("🔄 Consultar candidatos para contingencias"):
-            emp_reemplazado = st.selectbox("Colaborador a cubrir", sub_personal["ID"].tolist(), format_func=lambda x: f"{x} - {sub_personal.loc[sub_personal['ID']==x, 'Nombre'].iloc[0]}")
+            t1, t2, t3 = st.columns(3)
+            t1.metric("Sin déficit en planificación", int((df_cob["Estado"] == "Planificación suficiente*").sum()))
+            t2.metric("No verificables", int((df_cob["Estado"] == "No verificable").sum()))
+            t3.metric("Con déficit", int((df_cob["Estado"] == "Déficit de planificación").sum()))
+            st.dataframe(df_cob[["Área", "Franja", "Mínimo Requerido", "Presentes", "Turnos simulados", "Sin datos de turno", "Déficit", "Estado"]], width="stretch", hide_index=True)
+            if (df_cob["Estado"] == "Déficit de planificación").any():
+                st.error("Hay áreas con déficit de planificación incluso considerando jornadas sin registrar.")
+            if (df_cob["Estado"] == "No verificable").any():
+                st.warning("La cobertura no es verificable hasta completar jornadas por persona y franja.")
+            if (df_cob["Estado"] == "Planificación suficiente*").all():
+                st.info("La planificación cumple el mínimo configurado. Esto no verifica fichadas ni asistencia efectiva.")
+        with st.expander("Consultar posibles reemplazos por área"):
+            emp_reemplazado = st.selectbox("Trabajador a cubrir", sub_personal["ID"].tolist(), format_func=lambda x: f"{x} - {sub_personal.loc[sub_personal['ID']==x,'Nombre'].iloc[0]}")
             ausente = sub_personal.loc[sub_personal["ID"] == emp_reemplazado].iloc[0]
-            candidatos = personal.loc[(personal["ID"] != emp_reemplazado) & (personal["Unidad de Negocio"] == ausente["Unidad de Negocio"])].copy()
-            candidatos["Turno previsto"] = candidatos["ID"].map(lambda uid: turno_efectivo(uid, dia_inspeccion))
-            st.dataframe(candidatos[["Nombre", "Local", "Rol", "Turno previsto"]], hide_index=True, use_container_width=True)
-            st.caption("Validar disponibilidad, descansos y cobertura de origen antes de autorizar un reemplazo real.")
+            candidatos = candidatos_misma_razon_social(personal, emp_reemplazado)
+            candidatos["Turno programado"] = candidatos["ID"].map(lambda x: turno_efectivo(x, dia_inspeccion))
+            st.dataframe(candidatos[["Nombre", "Local", "Rol", "Turno programado"]], hide_index=True, width="stretch")
+            st.caption(f'Solo candidatos de la misma razón social ({ausente["Razón social"]}) y área. No significa disponibilidad real: validar jornada, descanso y cobertura de origen antes de reasignar.')
 
     else:
         cal = calendar.Calendar(firstweekday=0)
@@ -1765,7 +2046,7 @@ elif pagina == "🏖️ Vacaciones & Régimen LCT":
                 st.metric("Días a cargo del empleador", f"{dias_emp} días")
                 st.metric("Días a tramitar con ART", f"{dias_art} días")
                 st.write(f"**Costo estimado a cargo del empleador:** {ars(costo_emp)}")
-                st.write(f"**Monto referencial recuperable vía ART:** {ars(costo_art)}")
+                st.write(f"**Monto estimado para consultar con ART (no confirmado):** {ars(costo_art)}")
                 fecha_pago_prev = inicio_vac
             else:
                 st.markdown("#### Seguimiento operativo")
@@ -1775,6 +2056,13 @@ elif pagina == "🏖️ Vacaciones & Régimen LCT":
                 jornal_vac = monto_total_vac = plus_neto = None
                 fecha_pago_prev = inicio_vac
 
+            conflictos = solapamientos_vacaciones(
+                st.session_state.rrhh_vacaciones, emp_sel["ID"], emp_sel["Local"],
+                emp_sel["Unidad de Negocio"], inicio_vac, fin_vac,
+            ) if tipo_licencia == "Vacaciones LCT" else []
+            if conflictos:
+                st.warning(f"Atención: {len(conflictos)} solicitud(es) de vacaciones pendiente(s) o aprobada(s) coinciden con el área y el período. Revisar capacidad y backup.")
+                st.dataframe(pd.DataFrame(conflictos)[["Nombre", "Local", "Área", "Inicio", "Fin", "Estado"]], hide_index=True, width="stretch")
             disabled_btn = (tipo_licencia == "Vacaciones LCT" and (saldo_disp == 0 or pd.isna(emp_sel["Mensual ARS"])))
             if st.button("Registrar solicitud de prueba", type="primary", disabled=disabled_btn):
                 nueva_solicitud = {
@@ -1806,7 +2094,7 @@ elif pagina == "🏖️ Vacaciones & Régimen LCT":
 
         st.markdown("### Simulación de cobertura durante la licencia")
         st.caption("Disponibilidad orientativa según jornadas registradas y turnos simulados; no representa asistencia confirmada ni autorización de traslado.")
-        pares = personal.loc[(personal["ID"] != emp_vac_id) & (personal["Unidad de Negocio"] == emp_sel["Unidad de Negocio"])]
+        pares = candidatos_misma_razon_social(personal, emp_vac_id)
         filas = []
         for offset in range(int(dias_pedidos)):
             dia = inicio_vac + timedelta(days=offset)
@@ -1819,16 +2107,19 @@ elif pagina == "🏖️ Vacaciones & Régimen LCT":
             cobertura = evaluar_cobertura_sucursal(personal, emp_sel["Local"], dia)
             area_c = cobertura.loc[cobertura["Área"] == emp_sel["Unidad de Negocio"]]
             disponibles = int(area_c["Presentes"].iloc[0]) if not area_c.empty else 0
-            minimo = int(area_c["Mínimo Requerido"].iloc[0]) if not area_c.empty else 1
-            presente = not turno_actual.startswith("Descanso") and turno_actual not in ["Vacaciones", "Enfermedad / Certificado", "ART / Accidente laboral", "Otra licencia", "Sin registro"]
+            minimo = int(area_c["Mínimo Requerido"].iloc[0]) if not area_c.empty else None
+            presente = (turno_actual not in ["Vacaciones", "Enfermedad / Certificado", "ART / Accidente laboral", "Otra licencia", "Inasistencia", "Sin registro"] and not turno_actual.startswith("Descanso"))
             despues = max(0, disponibles - int(presente))
-            filas.append({"Fecha":dia, "Estado previo":turno_actual,"Presentes después":despues,"Mínimo simulado":minimo,"Déficit":max(0,minimo-despues),"Posibles reemplazos": "; ".join(candidatos) or "Sin candidato en descanso del área"})
-        st.dataframe(pd.DataFrame(filas), hide_index=True, use_container_width=True)
+            filas.append({"Fecha":dia, "Estado previo":turno_actual,"Programados luego":despues,
+                          "Mínimo configurado":minimo if minimo is not None else "Sin configurar",
+                          "Estado de cobertura": "Sin configurar" if minimo is None else "Requiere validar jornadas" if not area_c.empty and (area_c["Estado"] == "No verificable").any() else "Posible déficit" if minimo > despues else "Planificación suficiente*",
+                          "Posibles reemplazos": "; ".join(candidatos) or "Ninguno identificado"})
+        st.dataframe(pd.DataFrame(filas), hide_index=True, width="stretch")
         st.divider()
         st.markdown("### Bandeja de Solicitudes y Licencias")
         vac_filtradas = [v for v in st.session_state.rrhh_vacaciones if v["ID"] in set(base["ID"])]
         if vac_filtradas:
-            st.dataframe(pd.DataFrame(vac_filtradas), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(vac_filtradas), width="stretch", hide_index=True)
 
             solic_pendientes = [s for s in vac_filtradas if s["Estado"] == "Pendiente"]
             if solic_pendientes and "Auditor" not in rol_activo:
@@ -1846,6 +2137,14 @@ elif pagina == "🏖️ Vacaciones & Régimen LCT":
                 else:
                     puede_aprobar = True
                     st.info("Licencias no vacacionales pueden aprobarse sin consumir cupo LCT; mantener respaldo documental según corresponda.")
+                conflicts_approve = solapamientos_vacaciones(
+                    st.session_state.rrhh_vacaciones, sol_elegida["ID"],
+                    sol_elegida["Local"], sol_elegida["Área"], sol_elegida["Inicio"], sol_elegida["Fin"],
+                ) if sol_elegida.get("Tipo", "Vacaciones LCT") == "Vacaciones LCT" else []
+                if conflicts_approve:
+                    st.warning(f"Hay {len(conflicts_approve)} superposición(es) en la misma área y sucursal. La revisión de cobertura es obligatoria antes de autorizar.")
+                    confirmacion = st.checkbox("Revisé cobertura y disponibilidad de reemplazo para esta superposición")
+                    puede_aprobar = puede_aprobar and confirmacion
                 if b_ap.button("✅ Aprobar Solicitud", type="primary", disabled=not puede_aprobar):
                     for s in st.session_state.rrhh_vacaciones:
                         if s["N"] == sol_elegida["N"]:
@@ -1880,7 +2179,7 @@ elif pagina == "🏖️ Vacaciones & Régimen LCT":
                 "Días Gozados / Aprobados": aprob,
                 "Saldo Disponible": max(0, cupo - aprob) if cupo is not None else None,
             })
-        st.dataframe(pd.DataFrame(filas_matriz), use_container_width=True, hide_index=True)
+        st.dataframe(pd.DataFrame(filas_matriz), width="stretch", hide_index=True)
         st.caption("Esta matriz conserva el enfoque legal de cupo y saldo. Las otras licencias no descuentan vacaciones, pero sí aparecen en la vista aprobador.")
 
     with tab_aprob:
@@ -1889,8 +2188,17 @@ elif pagina == "🏖️ Vacaciones & Régimen LCT":
         local_vista = cva1.selectbox("Sucursal a visualizar", sorted(base["Local"].unique().tolist()), key="vac_local_view")
         mes_vista = cva2.selectbox("Mes a visualizar", range(1, 13), index=HOY_AR.month - 1, format_func=lambda m: MESES[m - 1], key="vac_month_view")
         sub_vista = base.loc[base["Local"] == local_vista].copy()
-        st.markdown(render_matriz_aprobador_vacaciones(sub_vista, anio_filtro, mes_vista), unsafe_allow_html=True)
-        st.caption("Objetivo funcional: que el aprobador vea rápidamente quién ya está licenciado, quién tiene solicitudes pendientes y dónde podrían generarse solapes o faltantes de backup.")
+        tipo_vista = st.radio("Diseño del calendario de aprobación", ["Mensual", "Anual (365/366 días)"], horizontal=True, key="tipo_vista_vacaciones")
+        if tipo_vista == "Mensual":
+            st.markdown(render_matriz_aprobador_vacaciones(sub_vista, anio_filtro, mes_vista), unsafe_allow_html=True)
+        else:
+            ancho = st.slider("Ancho de cada día (px)", min_value=18, max_value=35, value=22, key="vac_ancho")
+            st.markdown("🟠 **V** = aprobado · 🔵 **P** = pendiente. Desplaza la matriz horizontalmente para ver todo el año.")
+            st.markdown(matriz_anual_vacaciones(sub_vista, st.session_state.rrhh_vacaciones, anio_filtro, ancho), unsafe_allow_html=True)
+        st.markdown("#### Tendencia mensual de vacaciones aprobadas")
+        datos_tendencia = tendencia_vacaciones(st.session_state.rrhh_vacaciones, anio_filtro, {local_vista})
+        st.bar_chart(datos_tendencia.set_index("Mes"), color="#2F6BFF")
+        st.caption("La vista anual permite comparar solicitudes y aprobaciones de la misma área. Las solicitudes no se autorizan automáticamente.")
 
 
 # ============================================================
@@ -1927,7 +2235,7 @@ elif pagina == "💰 Remuneraciones & Anticipos":
         st.markdown("#### Detalle de Planilla y Comparación")
         st.caption(f"SAC informado: junio {base['Aguinaldo junio'].notna().sum()}/{len(base)}, diciembre {base['Aguinaldo diciembre'].notna().sum()}/{len(base)}. Cecilia indicó que conviene poder alternar entre salario base y semanal real; por eso la vista permite ambas lecturas. Todos los montos en ARS.")
         cols_mostrar = ["ID", "Nombre", "Local", "Rol", "Salario en recibo de sueldo", "Mensual ARS", "Semanal", "semanal real", "Mensual real ARS", "Semanal equivalente ARS", "Aguinaldo junio", "Aguinaldo diciembre", "Semanas 2026", "Total (sin aguinaldo)", "Total real (sin aguinaldo)", "Diferencia"]
-        st.dataframe(base[cols_mostrar], use_container_width=True, hide_index=True)
+        st.dataframe(base[cols_mostrar], width="stretch", hide_index=True)
 
     with t_ant:
         st.markdown("### Solicitud y Autorización de Anticipos de Sueldo")
@@ -1973,7 +2281,7 @@ elif pagina == "💰 Remuneraciones & Anticipos":
         st.markdown("#### Historial y Control de Anticipos")
         ant_filtrados = [a for a in st.session_state.rrhh_anticipos if a["ID"] in set(base["ID"])]
         if ant_filtrados:
-            st.dataframe(pd.DataFrame(ant_filtrados), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(ant_filtrados), width="stretch", hide_index=True)
 
             pendientes_ant = [a for a in ant_filtrados if a["Estado"] == "Solicitado"]
             if pendientes_ant and "Auditor" not in rol_activo:
@@ -2010,7 +2318,7 @@ elif pagina == "💰 Remuneraciones & Anticipos":
                 "Costo Total Anual": c["costo_total_anual"],
             })
         df_costos = pd.DataFrame(costo_df_list)
-        st.dataframe(df_costos, use_container_width=True, hide_index=True)
+        st.dataframe(df_costos, width="stretch", hide_index=True)
 
 
 # ============================================================
@@ -2034,7 +2342,7 @@ elif pagina == "📈 Productividad Operativa (POS)":
 
     st.info("sueldos.xlsx no contiene operaciones POS ni ventas por trabajador. No se muestran métricas de productividad inventadas vinculadas a personas reales.")
     st.markdown("### Puestos con atención al público registrada")
-    st.dataframe(base[["ID", "Nombre", "Local", "Rol", "Atiende al publico?"]].replace("", "Sin registrar"), hide_index=True, use_container_width=True)
+    st.dataframe(base[["ID", "Nombre", "Local", "Rol", "Atiende al publico?"]].replace("", "Sin registrar"), hide_index=True, width="stretch")
 
 # ============================================================
 # 16. MÓDULO 7: CENTRO DE ALERTAS & WHATSAPP BUSINESS
@@ -2079,19 +2387,53 @@ elif pagina == "🔔 Centro de Alertas & WhatsApp":
                 "Accion": "Autorizar Anticipo",
             })
 
+    for doc in st.session_state.rrhh_libretas:
+        if doc.get("Registro activo", True) and doc["ID"] in set(base["ID"]) and isinstance(doc.get("Vencimiento"), date):
+            faltan = (doc["Vencimiento"] - HOY_AR).days
+            if faltan <= 30:
+                alertas.append({
+                    "Clave": f'LIB-{doc["N"]}', "Tipo": "Libreta sanitaria vencida" if faltan < 0 else "Libreta sanitaria próxima a vencer",
+                    "Prioridad": "Alta" if faltan < 0 else "Media", "Referencia": f'{doc["ID"]} - {doc["Nombre"]}',
+                    "Descripción": f'Documento {doc["Código"]}: vencimiento {doc["Vencimiento"]:%d/%m/%Y} ({faltan} días restantes).',
+                    "Accion": "Revisar o renovar documento",
+                })
+
+    for h in st.session_state.rrhh_horas_extras:
+        if h["Estado"] == "Pendiente" and h["ID"] in set(base["ID"]):
+            alertas.append({
+                "Clave": f"HEX-{h['N']}", "Tipo": "Horas extras por autorizar", "Prioridad": "Media",
+                "Referencia": f"{h['ID']} - {h['Nombre']}",
+                "Descripción": f"Solicitud de {h['Horas']} horas para {h['Fecha'].strftime('%d/%m/%Y')}.",
+                "Accion": "Revisar Horas Extras",
+            })
+    for r in st.session_state.rrhh_ausencias:
+        if r.get("Estado") != "Anulada" and r.get("Documentación") == "Pendiente" and r["ID"] in set(base["ID"]):
+            alertas.append({
+                "Clave": f"AUS-{r['N']}", "Tipo": "Respaldo de ausencia pendiente", "Prioridad": "Media",
+                "Referencia": f"{r['ID']} - {r['Nombre']}",
+                "Descripción": f"Incidencia {r['Tipo']} de {r['Inicio'].strftime('%d/%m')} a {r['Fin'].strftime('%d/%m')}.",
+                "Accion": "Revisar incidencia y documento",
+            })
     for suc in base["Local"].unique():
         df_c = evaluar_cobertura_sucursal(personal, suc, HOY_AR)
         def_crit = df_c.loc[df_c["Déficit"] > 0]
         for _, dc in def_crit.iterrows():
             alertas.append({
-                "Clave": f"COB-{suc}-{dc['Área']}",
-                "Tipo": "Dotación Mínima (simulación)",
+                "Clave": f"COB-{suc}-{dc['Área']}-{dc['Franja']}",
+                "Tipo": "Déficit de planificación",
                 "Prioridad": "Alta",
                 "Referencia": f"{suc} · {dc['Área']}",
-                "Descripción": f"Déficit simulado: faltan {dc['Déficit']} personas para alcanzar la dotación mínima.",
+                "Descripción": f"Posible déficit de {dc['Déficit']} personas según el mínimo configurado para {dc['Franja']}.",
                 "Accion": "Asignar Reemplazo",
             })
 
+    for suc in base["Local"].unique():
+        if not any(k[0] == suc for k in st.session_state.rrhh_dotacion_configurada):
+            alertas.append({
+                "Clave": f"CFG-COV-{suc}", "Tipo": "Mínimos operativos pendientes", "Prioridad": "Media",
+                "Referencia": suc, "Descripción": "Cristian debe confirmar mínimos por área y franja antes de medir cobertura.",
+                "Accion": "Configurar mínimo",
+            })
     visibles = [a for a in alertas if a["Clave"] not in st.session_state.rrhh_alertas_vistas]
 
     col_izq, col_der = st.columns([1.2, 1])
@@ -2103,7 +2445,7 @@ elif pagina == "🔔 Centro de Alertas & WhatsApp":
         m2.metric("Prioridad Alta", sum(1 for a in visibles if a["Prioridad"] == "Alta"))
 
         if visibles:
-            st.dataframe(pd.DataFrame(visibles).drop(columns=["Clave"]), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(visibles).drop(columns=["Clave"]), width="stretch", hide_index=True)
             sel_alerta_idx = st.selectbox("Seleccionar Alerta para gestionar", range(len(visibles)), format_func=lambda i: f"[{visibles[i]['Prioridad']}] {visibles[i]['Tipo']} — {visibles[i]['Referencia']}")
             al_activa = visibles[sel_alerta_idx]
 
@@ -2136,7 +2478,7 @@ elif pagina == "🔔 Centro de Alertas & WhatsApp":
             al_ejemplo = visibles[0]
             txt_wa = f"⚠️ *NOTIFICACIÓN DE RECURSOS HUMANOS*\n\n*Tipo:* {al_ejemplo['Tipo']}\n*Afectado:* {al_ejemplo['Referencia']}\n*Detalle:* {al_ejemplo['Descripción']}\n\nAcción directa requerida por la jefatura."
         else:
-            txt_wa = "✓ *SISTEMA DE GESTIÓN EL LUCHADOR*\nTodas las alertas operativas han sido atendidas. Dotaciones cubiertas y nómina en orden."
+            txt_wa = "✓ *SISTEMA DE GESTIÓN EL LUCHADOR*\nNo hay alertas abiertas en esta vista. Las dotaciones y la nómina requieren validación documental."
 
         txt_wa_html = html.escape(txt_wa).replace("\n", "<br>")
 
@@ -2178,7 +2520,7 @@ elif pagina == "🛡️ Registro de Auditoría":
 
     if st.session_state.rrhh_audit_log:
         df_audit = pd.DataFrame(st.session_state.rrhh_audit_log)
-        st.dataframe(df_audit.iloc[::-1], use_container_width=True, hide_index=True)
+        st.dataframe(df_audit.iloc[::-1], width="stretch", hide_index=True)
     else:
         st.info("No hay eventos registrados en la sesión actual.")
 
