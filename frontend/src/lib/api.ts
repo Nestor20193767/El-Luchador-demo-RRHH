@@ -1,0 +1,121 @@
+import type {
+  AdvanceItem,
+  AlertItem,
+  AuditEntry,
+  Employee,
+  GlobalFilters,
+  KpiResponse,
+  ScheduleResponse,
+  VacationBalance,
+  VacationRequest,
+} from '../types/rrhh';
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
+
+function buildQuery(params: Record<string, string | number | undefined>) {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== '' && v !== 'Todas') {
+      qs.set(k, String(v));
+    }
+  });
+  const str = qs.toString();
+  return str ? `?${str}` : '';
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const txt = await res.text();
+    throw new Error(txt || `Error HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export const api = {
+  getMeta: () => request<any>('/api/v1/meta'),
+  getKpis: (f: Partial<GlobalFilters>) =>
+    request<KpiResponse>(
+      `/api/v1/kpis${buildQuery({
+        razon_social: f.razon_social,
+        local: f.local,
+        unidad: f.unidad,
+      })}`
+    ),
+  getEmployees: (f: Partial<GlobalFilters> & { search?: string }) =>
+    request<{ total: number; items: Employee[] }>(
+      `/api/v1/employees${buildQuery({
+        razon_social: f.razon_social,
+        local: f.local,
+        unidad: f.unidad,
+        search: f.search,
+      })}`
+    ),
+  updateEmployee: (id: string, payload: Record<string, unknown>) =>
+    request<Employee>(`/api/v1/employees/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getSchedule: (f: Partial<GlobalFilters> & { start_date?: string; days?: number }) =>
+    request<ScheduleResponse>(
+      `/api/v1/schedule${buildQuery({
+        razon_social: f.razon_social,
+        local: f.local,
+        unidad: f.unidad,
+        start_date: f.start_date,
+        days: f.days,
+      })}`
+    ),
+  createReplacement: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/schedule/replacements', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getVacations: (local?: string) =>
+    request<{ solicitudes: VacationRequest[]; saldos: VacationBalance[] }>(
+      `/api/v1/vacations${buildQuery({ local })}`
+    ),
+  createVacation: (payload: Record<string, unknown>) =>
+    request<VacationRequest>('/api/v1/vacations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resolveVacation: (id: string, payload: Record<string, unknown>) =>
+    request<VacationRequest>(`/api/v1/vacations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getAdvances: (local?: string) =>
+    request<{ items: AdvanceItem[] }>(`/api/v1/advances${buildQuery({ local })}`),
+  createAdvance: (payload: Record<string, unknown>) =>
+    request<AdvanceItem>('/api/v1/advances', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resolveAdvance: (id: string, payload: Record<string, unknown>) =>
+    request<AdvanceItem>(`/api/v1/advances/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getAlerts: (local?: string) =>
+    request<{ total: number; items: AlertItem[] }>(`/api/v1/alerts${buildQuery({ local })}`),
+  resolveAlert: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/api/v1/alerts/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getAudit: (limit = 100) =>
+    request<{ items: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`),
+  getProductivity: (local?: string) =>
+    request<{ items: any[] }>(`/api/v1/productivity${buildQuery({ local })}`),
+  getAgentManifest: () => request<any>('/api/v1/agents/manifest'),
+  getAgentTools: () => request<{ tools: any[] }>('/api/v1/agents/tools'),
+  queryAgent: (prompt: string, filters?: Partial<GlobalFilters>) =>
+    request<any>('/api/v1/agents/query', {
+      method: 'POST',
+      body: JSON.stringify({ prompt, role: filters?.role || 'Gerente de Recursos Humanos', filters }),
+    }),
+};

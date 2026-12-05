@@ -1,0 +1,301 @@
+import React, { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  AlertTriangle,
+  Building2,
+  CalendarCheck2,
+  ShieldAlert,
+  TrendingUp,
+  Users,
+  Wallet,
+} from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { api } from '../lib/api';
+import { formatARS, formatMillions } from '../lib/utils';
+import type { GlobalFilters, KpiResponse, ModuleId } from '../types/rrhh';
+import { Badge, Button, Card, Skeleton } from '../components/ui/primitives';
+
+const COLORS = ['#2563EB', '#EA580C', '#10B981', '#8B5CF6', '#06B6D4', '#F59E0B', '#EC4899'];
+
+export function DashboardPage({
+  filters,
+  onNavigate,
+}: {
+  filters: GlobalFilters;
+  onNavigate: (m: ModuleId) => void;
+}) {
+  const [data, setData] = useState<KpiResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    api
+      .getKpis(filters)
+      .then((res) => {
+        if (active) setData(res);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [filters.razon_social, filters.local, filters.unidad]);
+
+  if (loading || !data) {
+    return (
+      <div className="space-y-6">
+        <div className="space-y-2">
+          <Skeleton className="h-7 w-64" />
+          <Skeleton className="h-4 w-96" />
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <Skeleton key={i} className="h-32 w-full" />
+          ))}
+        </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Skeleton className="h-80 w-full" />
+          <Skeleton className="h-80 w-full" />
+        </div>
+      </div>
+    );
+  }
+
+  const kpiCards = [
+    {
+      label: 'Dotación Activa',
+      value: String(data.headcount),
+      sub: `Edad prom. ${data.edad_promedio ?? '—'} años · Ant. ${data.antiguedad_promedio ?? '—'}a`,
+      icon: Users,
+      accent: 'text-blue-600 bg-blue-500/10 dark:text-blue-400',
+    },
+    {
+      label: 'Masa Salarial Mensual',
+      value: formatMillions(data.masa_salarial_mensual),
+      sub: `Semanal eq. ${formatARS(data.masa_salarial_semanal)}`,
+      icon: Wallet,
+      accent: 'text-orange-600 bg-orange-500/10 dark:text-orange-400',
+    },
+    {
+      label: 'Costo Laboral Total / Mes',
+      value: formatMillions(data.costo_laboral_mensual),
+      sub: `Incluye cargas 24%, ART 3% y prov. SAC`,
+      icon: TrendingUp,
+      accent: 'text-emerald-600 bg-emerald-500/10 dark:text-emerald-400',
+    },
+    {
+      label: 'Cobertura & Vacaciones',
+      value: `${data.cobertura_operativa_pct}%`,
+      sub: `${data.vacaciones_pendientes} pend. · ${data.vacaciones_aprobadas} aprobadas`,
+      icon: CalendarCheck2,
+      accent: 'text-violet-600 bg-violet-500/10 dark:text-violet-400',
+    },
+  ];
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.25 }}
+      className="space-y-6"
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <Badge variant="primary">Resumen Ejecutivo</Badge>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              2 Razones Sociales · 4 Sucursales
+            </span>
+          </div>
+          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            Panel de Control de Recursos Humanos
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Indicadores consolidados en tiempo real sobre dotación, masa salarial, cobertura y vencimientos.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => onNavigate('employees')}>
+            Ver Legajos
+          </Button>
+          <Button size="sm" onClick={() => onNavigate('agents')}>
+            Consultar Agente IA
+          </Button>
+        </div>
+      </div>
+
+      {/* KPI Grid */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {kpiCards.map((kpi, idx) => {
+          const Icon = kpi.icon;
+          return (
+            <motion.div
+              key={kpi.label}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: idx * 0.05 }}
+            >
+              <Card className="p-5 hover:border-blue-500/40 transition-all">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    {kpi.label}
+                  </span>
+                  <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${kpi.accent}`}>
+                    <Icon className="h-4 w-4" />
+                  </div>
+                </div>
+                <div className="mt-3 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
+                  {kpi.value}
+                </div>
+                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{kpi.sub}</p>
+              </Card>
+            </motion.div>
+          );
+        })}
+      </div>
+
+      {/* Charts */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card className="p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Dotación y Masa Salarial por Sucursal
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Distribución multiempresa (Misión e Il Comendatori)
+              </p>
+            </div>
+            <Building2 className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.por_sucursal} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                <XAxis dataKey="local" tick={{ fontSize: 12, fill: '#94a3b8' }} />
+                <YAxis tick={{ fontSize: 12, fill: '#94a3b8' }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#0f172a',
+                    border: '1px solid #1e293b',
+                    borderRadius: '12px',
+                    color: '#f8fafc',
+                    fontSize: '12px',
+                  }}
+                />
+                <Bar dataKey="headcount" name="Empleados" radius={[8, 8, 0, 0]}>
+                  {data.por_sucursal.map((_, i) => (
+                    <Cell key={i} fill={COLORS[i % COLORS.length]} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+
+        <Card className="p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Personal por Unidad de Negocio
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Carnicería, Verdulería, Cajas, Fiambrería, Almacén y más
+              </p>
+            </div>
+            <Users className="h-4 w-4 text-slate-400" />
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart
+                data={data.por_unidad}
+                layout="vertical"
+                margin={{ top: 4, right: 16, left: 24, bottom: 0 }}
+              >
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                <XAxis type="number" tick={{ fontSize: 12, fill: '#94a3b8' }} />
+                <YAxis dataKey="unidad" type="category" width={120} tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#0f172a',
+                    border: '1px solid #1e293b',
+                    borderRadius: '12px',
+                    color: '#f8fafc',
+                    fontSize: '12px',
+                  }}
+                />
+                <Bar dataKey="headcount" name="Empleados" fill="#2563EB" radius={[0, 8, 8, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      </div>
+
+      {/* Semáforo de Vencimientos */}
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
+              <ShieldAlert className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Semáforo de Cumplimiento y Vencimientos
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Auditoría automática de legajos, pólizas ART y confirmación semestral de domicilio.
+              </p>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => onNavigate('alerts')}>
+            Ir al Centro de Alertas
+          </Button>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          <div className="flex items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/50 p-3.5 dark:border-rose-500/20 dark:bg-rose-500/5">
+            <div>
+              <div className="text-xs font-medium text-rose-700 dark:text-rose-300">Sin ART / Obra Social</div>
+              <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
+                {data.semaforo.sin_art}
+              </div>
+            </div>
+            <AlertTriangle className="h-5 w-5 text-rose-500" />
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-amber-200/70 bg-amber-50/50 p-3.5 dark:border-amber-500/20 dark:bg-amber-500/5">
+            <div>
+              <div className="text-xs font-medium text-amber-700 dark:text-amber-300">Domicilio sin confirmar</div>
+              <div className="mt-1 font-mono text-xl font-bold text-amber-600 dark:text-amber-400">
+                {data.semaforo.sin_domicilio_confirmado}
+              </div>
+            </div>
+            <AlertTriangle className="h-5 w-5 text-amber-500" />
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-blue-200/70 bg-blue-50/50 p-3.5 dark:border-blue-500/20 dark:bg-blue-500/5">
+            <div>
+              <div className="text-xs font-medium text-blue-700 dark:text-blue-300">Provisión SAC Semestral</div>
+              <div className="mt-1 font-mono text-xl font-bold text-blue-600 dark:text-blue-400">
+                {formatMillions(data.provision_sac_semestral)}
+              </div>
+            </div>
+            <Wallet className="h-5 w-5 text-blue-500" />
+          </div>
+        </div>
+      </Card>
+    </motion.div>
+  );
+}

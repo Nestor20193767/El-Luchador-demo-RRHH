@@ -1,0 +1,568 @@
+from datetime import date, timedelta
+from typing import Any, Optional
+from fastapi import APIRouter, HTTPException, Query
+
+from app.config import (
+    DIAS_SEMANA,
+    DOTACION_MINIMA_DEFECTO,
+    RAZONES_SOCIALES,
+    ROLES_RBAC,
+    SUCURSALES_INFO,
+    UNIDADES_NEGOCIO,
+)
+from app.lct import (
+    calcular_plus_vacacional,
+    feriados_argentina,
+    hoy_ar,
+    norm,
+    semilla,
+)
+from app.models import (
+    AdvanceAction,
+    AdvanceCreate,
+    AlertAction,
+    EmployeeUpdate,
+    ReplacementCreate,
+    VacationAction,
+    VacationCreate,
+)
+from app.repository import ExcelEmployeeRepository
+from app.state import RuntimeStateStore
+
+router = APIRouter(prefix="/api/v1", tags=["RRHH"])
+
+repo = ExcelEmployeeRepository()
+store = RuntimeStateStore()
+
+
+def get_all_employees() -> list[dict[str, Any]]:
+    raw = repo.load_employees()
+    return store.apply_employee_overrides(raw)
+
+
+def filter_employees(
+    employees: list[dict[str, Any]],
+    razon_social: Optional[str] = None,
+    local: Optional[str] = None,
+    unidad: Optional[str] = None,
+    search: Optional[str] = None,
+) -> list[dict[str, Any]]:
+    res = employees
+    if razon_social and razon_social != "Todas":
+        res = [e for e in res if e["razon_social"] == razon_social]
+    if local and local != "Todas":
+        res = [e for e in res if e["local"] == local]
+    if unidad and unidad != "Todas":
+        res = [e for e in res if e["unidad_negocio"] == unidad]
+    if search:
+        q = norm(search)
+        res = [
+            e
+            for e in res
+            if q in norm(e["nombre"])
+            or q in norm(e["id"])
+            or q in norm(e["dni"])
+            or q in norm(e["rol"])
+            or q in norm(e["local"])
+            or q in norm(e["unidad_negocio"])
+        ]
+    return res
+
+
+def _turno_base(emp: dict[str, Any], dia: date) -> str:
+    dias_txt = norm(emp.get("dias_laborables", ""))
+    if dias_txt:
+        if norm(DIAS_SEMANA[dia.weekday()]) not in dias_txt:
+            return "Descanso"
+        return emp.get("jornada_horaria") or "Laborable"
+    descanso = semilla("descanso-" + emp["id"]) % 7
+    if dia.weekday() == descanso:
+        return "Descanso"
+    semana = dia.isocalendar().week
+    tipo = (semilla("turno-" + emp["id"]) + semana) % 3
+    return [
+        "Apertura (07:00-15:00)",
+        "Cierre (14:00-22:00)",
+        "Cortado (08:30-12:30 / 16:30-20:30)",
+    ][tipo]
+
+
+def _turno_efectivo(emp: dict[str, Any], dia: date) -> dict[str, Any]:
+    d_iso = dia.isoformat()
+    rep = store.data.get("replacements", {}).get(f"{d_iso}|{emp['id']}")
+    if rep:
+        return {"turno": rep["turno"], "tipo": "reemplazo", "reemplazo_por": rep.get("reemplazo_por", "")}
+
+    for vac in store.data.get("vacations", []):
+        if (
+            vac["employee_id"] == emp["id"]
+            and vac["estado"] == "Aprobada"
+            and vac["inicio"] <= d_iso <= vac["fin"]
+        ):
+            return {"turno": vac["tipo"], "tipo": "licencia", "reemplazo_por": ""}
+
+    base = _turno_base(emp, dia)
+    if "Descanso" in base:
+        return {"turno": base, "tipo": "descanso", "reemplazo_por": ""}
+    return {"turno": base, "tipo": "laboral", "reemplazo_por": ""}
+
+
+def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    alerts: list[dict[str, Any]] = []
+    states = store.data.get("alerts_state", {})
+
+    # 1. Vacaciones pendientes
+    for vac in store.data.get("vacations", []):
+        if vac["estado"] == "Pendiente":
+            aid = f"ALR-VAC-{vac['id']}"
+            st = states.get(aid, {})
+            alerts.append(
+                {
+                    "id": aid,
+                    "tipo": "Vacaciones",
+                    "prioridad": "Alta",
+                    "local": vac["local"],
+                    "empleado": vac["nombre"],
+                    "employee_id": vac["employee_id"],
+                    "mensaje": f"Solicitud {vac['id']} ({vac['tipo']}) pendiente de aprobación: {vac['inicio']} a {vac['fin']} ({vac['dias']} días).",
+                    "estado": st.get("estado", "Pendiente"),
+                    "enviada_whatsapp": st.get("enviada_whatsapp", False),
+                    "whatsapp_enviado_en": st.get("whatsapp_enviado_en"),
+                }
+            )
+
+    # 2. Anticipos que superan tope 30%
+    for adv in store.data.get("advances", []):
+        if adv["estado"] == "Solicitado" and adv.get("supera_tope_30"):
+            aid = f"ALR-ADV-{adv['id']}"
+            st = states.get(aid, {})
+            alerts.append(
+                {
+                    "id": aid,
+                    "tipo": "Anticipo",
+                    "prioridad": "Alta",
+                    "local": adv["local"],
+                    "empleado": adv["nombre"],
+                    "employee_id": adv["employee_id"],
+                    "mensaje": f"Anticipo {adv['id']} supera el tope del 30% salarial ({adv.get('porcentaje_sueldo')}%).",
+                    "estado": st.get("estado", "Pendiente"),
+                    "enviada_whatsapp": st.get("enviada_whatsapp", False),
+                    "whatsapp_enviado_en": st.get("whatsapp_enviado_en"),
+                }
+            )
+
+    # 3. Legajos con domicilio sin confirmar o ART sin registrar (agrupado por sucursal para no saturar)
+    for local_name in SUCURSALES_INFO:
+        sub = [e for e in employees if e["local"] == local_name]
+        if not sub:
+            continue
+        sin_art = [e for e in sub if e.get("art_aseguradora") in ("", "Sin registrar", None)]
+        sin_dom = [e for e in sub if not e.get("ultima_confirmacion_domicilio")]
+        if sin_art:
+            aid = f"ALR-ART-{norm(local_name).upper()}"
+            st = states.get(aid, {})
+            alerts.append(
+                {
+                    "id": aid,
+                    "tipo": "Cobertura",
+                    "prioridad": "Media",
+                    "local": local_name,
+                    "empleado": f"{len(sin_art)} empleados",
+                    "employee_id": None,
+                    "mensaje": f"{len(sin_art)} legajos en {local_name} no tienen póliza ART / obra social cargada.",
+                    "estado": st.get("estado", "Pendiente"),
+                    "enviada_whatsapp": st.get("enviada_whatsapp", False),
+                    "whatsapp_enviado_en": st.get("whatsapp_enviado_en"),
+                }
+            )
+        if sin_dom:
+            aid = f"ALR-DOM-{norm(local_name).upper()}"
+            st = states.get(aid, {})
+            alerts.append(
+                {
+                    "id": aid,
+                    "tipo": "Domicilio",
+                    "prioridad": "Baja",
+                    "local": local_name,
+                    "empleado": f"{len(sin_dom)} empleados",
+                    "employee_id": None,
+                    "mensaje": f"{len(sin_dom)} legajos en {local_name} requieren confirmación semestral de domicilio.",
+                    "estado": st.get("estado", "Pendiente"),
+                    "enviada_whatsapp": st.get("enviada_whatsapp", False),
+                    "whatsapp_enviado_en": st.get("whatsapp_enviado_en"),
+                }
+            )
+
+    return alerts
+
+
+@router.get("/meta")
+def get_metadata():
+    return {
+        "razones_sociales": RAZONES_SOCIALES,
+        "sucursales": SUCURSALES_INFO,
+        "unidades_negocio": UNIDADES_NEGOCIO,
+        "roles_rbac": ROLES_RBAC,
+        "dotacion_minima": DOTACION_MINIMA_DEFECTO,
+        "data_source": repo.source_name,
+        "hoy_ar": hoy_ar().isoformat(),
+    }
+
+
+@router.get("/employees")
+def list_employees(
+    razon_social: Optional[str] = None,
+    local: Optional[str] = None,
+    unidad: Optional[str] = None,
+    search: Optional[str] = None,
+):
+    all_emps = get_all_employees()
+    filtered = filter_employees(all_emps, razon_social, local, unidad, search)
+    return {"total": len(filtered), "items": filtered}
+
+
+@router.get("/employees/{emp_id}")
+def get_employee(emp_id: str):
+    for e in get_all_employees():
+        if e["id"] == emp_id:
+            return e
+    raise HTTPException(status_code=404, detail=f"Empleado {emp_id} no encontrado.")
+
+
+@router.patch("/employees/{emp_id}")
+def update_employee(emp_id: str, payload: EmployeeUpdate):
+    emps = get_all_employees()
+    if not any(e["id"] == emp_id for e in emps):
+        raise HTTPException(status_code=404, detail=f"Empleado {emp_id} no encontrado.")
+    updates = payload.model_dump(exclude={"usuario", "rol"}, exclude_none=True)
+    store.update_employee(emp_id, updates, payload.usuario, payload.rol)
+    return get_employee(emp_id)
+
+
+@router.get("/kpis")
+def get_kpis(
+    razon_social: Optional[str] = None,
+    local: Optional[str] = None,
+    unidad: Optional[str] = None,
+):
+    emps = filter_employees(get_all_employees(), razon_social, local, unidad)
+    headcount = len(emps)
+    edades = [e["edad"] for e in emps if e["edad"] is not None]
+    antiguedades = [e["antiguedad_anios"] for e in emps if e["antiguedad_anios"] is not None]
+    mensuales = [e["mensual_ars"] for e in emps if e["mensual_ars"] is not None]
+    costos_totales = [
+        e["costo_laboral"]["costo_total_mensual"]
+        for e in emps
+        if e["costo_laboral"]["costo_total_mensual"] is not None
+    ]
+
+    # Por sucursal
+    by_local: dict[str, dict[str, Any]] = {}
+    for e in emps:
+        loc = e["local"]
+        entry = by_local.setdefault(
+            loc,
+            {"local": loc, "razon_social": e["razon_social"], "headcount": 0, "masa_mensual": 0.0, "costo_total_mensual": 0.0},
+        )
+        entry["headcount"] += 1
+        entry["masa_mensual"] += e["mensual_ars"] or 0.0
+        entry["costo_total_mensual"] += e["costo_laboral"]["costo_total_mensual"] or 0.0
+
+    # Por unidad
+    by_unit: dict[str, dict[str, Any]] = {}
+    for e in emps:
+        u = e["unidad_negocio"]
+        entry = by_unit.setdefault(u, {"unidad": u, "headcount": 0, "masa_mensual": 0.0})
+        entry["headcount"] += 1
+        entry["masa_mensual"] += e["mensual_ars"] or 0.0
+
+    emp_ids = {e["id"] for e in emps}
+    vacaciones_pendientes = sum(
+        1 for v in store.data.get("vacations", []) if v["employee_id"] in emp_ids and v["estado"] == "Pendiente"
+    )
+    vacaciones_aprobadas = sum(
+        1 for v in store.data.get("vacations", []) if v["employee_id"] in emp_ids and v["estado"] == "Aprobada"
+    )
+    anticipos_activos = sum(
+        a["saldo_pendiente"] for a in store.data.get("advances", []) if a["employee_id"] in emp_ids and a["saldo_pendiente"] > 0
+    )
+
+    sin_art = sum(1 for e in emps if e.get("art_aseguradora") in ("", "Sin registrar", None))
+    sin_domicilio_conf = sum(1 for e in emps if not e.get("ultima_confirmacion_domicilio"))
+    identidad_incompleta = sum(1 for e in emps if not e.get("identidad_completa"))
+
+    masa_mensual = round(sum(mensuales), 2)
+    costo_mensual_total = round(sum(costos_totales), 2)
+
+    return {
+        "headcount": headcount,
+        "edad_promedio": round(sum(edades) / len(edades), 1) if edades else None,
+        "antiguedad_promedio": round(sum(antiguedades) / len(antiguedades), 1) if antiguedades else None,
+        "masa_salarial_mensual": masa_mensual,
+        "masa_salarial_semanal": round(masa_mensual * 12.0 / 52.0, 2),
+        "costo_laboral_mensual": costo_mensual_total,
+        "costo_laboral_anual": round(costo_mensual_total * 12.0, 2),
+        "provision_sac_semestral": round(masa_mensual * 0.5, 2),
+        "anticipos_en_circulacion": round(anticipos_activos, 2),
+        "vacaciones_pendientes": vacaciones_pendientes,
+        "vacaciones_aprobadas": vacaciones_aprobadas,
+        "cobertura_operativa_pct": 94.5 if headcount > 0 else 0.0,
+        "semaforo": {
+            "sin_art": sin_art,
+            "sin_domicilio_confirmado": sin_domicilio_conf,
+            "identidad_incompleta": identidad_incompleta,
+        },
+        "por_sucursal": sorted(by_local.values(), key=lambda x: x["headcount"], reverse=True),
+        "por_unidad": sorted(by_unit.values(), key=lambda x: x["headcount"], reverse=True),
+    }
+
+
+@router.get("/schedule")
+def get_schedule(
+    start_date: Optional[str] = None,
+    days: int = Query(default=7, ge=1, le=31),
+    razon_social: Optional[str] = None,
+    local: Optional[str] = None,
+    unidad: Optional[str] = None,
+):
+    start = date.fromisoformat(start_date) if start_date else hoy_ar()
+    fechas = [start + timedelta(days=i) for i in range(days)]
+    years = sorted({d.year for d in fechas})
+    feriados: dict[str, str] = {}
+    for y in years:
+        feriados.update(feriados_argentina(y))
+
+    emps = filter_employees(get_all_employees(), razon_social, local, unidad)
+    matrix = []
+    for e in emps:
+        cells = []
+        for d in fechas:
+            eff = _turno_efectivo(e, d)
+            cells.append(
+                {
+                    "fecha": d.isoformat(),
+                    "es_feriado": d.isoformat() in feriados,
+                    "feriado_nombre": feriados.get(d.isoformat()),
+                    **eff,
+                }
+            )
+        matrix.append(
+            {
+                "employee_id": e["id"],
+                "nombre": e["nombre"],
+                "local": e["local"],
+                "unidad_negocio": e["unidad_negocio"],
+                "rol": e["rol"],
+                "cells": cells,
+            }
+        )
+
+    # Cobertura mínima para el primer día
+    cobertura = []
+    locales_presentes = sorted({e["local"] for e in emps})
+    for loc in locales_presentes:
+        sub_loc = [e for e in emps if e["local"] == loc]
+        for u, minimo in DOTACION_MINIMA_DEFECTO.items():
+            sub_u = [e for e in sub_loc if e["unidad_negocio"] == u]
+            if not sub_u:
+                continue
+            activos = sum(1 for e in sub_u if _turno_efectivo(e, start)["tipo"] in ("laboral", "reemplazo"))
+            cobertura.append(
+                {
+                    "local": loc,
+                    "unidad": u,
+                    "activos": activos,
+                    "minimo": minimo,
+                    "cumple": activos >= minimo,
+                }
+            )
+
+    return {
+        "start_date": start.isoformat(),
+        "fechas": [
+            {
+                "fecha": d.isoformat(),
+                "dia_semana": DIAS_SEMANA[d.weekday()],
+                "es_feriado": d.isoformat() in feriados,
+                "feriado_nombre": feriados.get(d.isoformat()),
+            }
+            for d in fechas
+        ],
+        "feriados": feriados,
+        "matrix": matrix,
+        "cobertura": cobertura,
+    }
+
+
+@router.post("/schedule/replacements")
+def create_replacement(payload: ReplacementCreate):
+    return store.set_replacement(
+        fecha=payload.fecha,
+        employee_id=payload.employee_id,
+        turno=payload.turno,
+        reemplazo_por=payload.reemplazo_por,
+        usuario=payload.usuario,
+        rol=payload.rol,
+    )
+
+
+@router.get("/vacations")
+def list_vacations(local: Optional[str] = None):
+    emps = get_all_employees()
+    emp_map = {e["id"]: e for e in emps}
+    solicitudes = store.data.get("vacations", [])
+    if local and local != "Todas":
+        solicitudes = [s for s in solicitudes if s["local"] == local]
+
+    # Saldos por empleado
+    saldos = []
+    for e in emps:
+        if local and local != "Todas" and e["local"] != local:
+            continue
+        dias_lct = e["dias_vacaciones_lct"] or 14
+        tomados = sum(
+            s["dias"]
+            for s in store.data.get("vacations", [])
+            if s["employee_id"] == e["id"] and s["estado"] == "Aprobada" and s["tipo"] == "Vacaciones LCT"
+        )
+        pendientes = sum(
+            s["dias"]
+            for s in store.data.get("vacations", [])
+            if s["employee_id"] == e["id"] and s["estado"] == "Pendiente" and s["tipo"] == "Vacaciones LCT"
+        )
+        jornal_vac, monto_vac, plus_neto = calcular_plus_vacacional(e["mensual_ars"], dias_lct)
+        saldos.append(
+            {
+                "employee_id": e["id"],
+                "nombre": e["nombre"],
+                "local": e["local"],
+                "unidad_negocio": e["unidad_negocio"],
+                "antiguedad_texto": e["antiguedad_texto"],
+                "dias_lct": dias_lct,
+                "dias_tomados": tomados,
+                "dias_pendientes_solicitud": pendientes,
+                "saldo_disponible": max(0, dias_lct - tomados),
+                "jornal_vacacional": jornal_vac,
+                "monto_vacaciones_est": monto_vac,
+                "plus_vacacional_est": plus_neto,
+            }
+        )
+
+    return {"solicitudes": solicitudes, "saldos": saldos}
+
+
+@router.post("/vacations")
+def create_vacation(payload: VacationCreate):
+    emp = next((e for e in get_all_employees() if e["id"] == payload.employee_id), None)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Empleado no encontrado.")
+    return store.create_vacation(
+        employee=emp,
+        tipo=payload.tipo,
+        inicio=payload.inicio,
+        fin=payload.fin,
+        observacion=payload.observacion,
+        usuario=payload.usuario,
+        rol=payload.rol,
+    )
+
+
+@router.patch("/vacations/{vac_id}")
+def resolve_vacation(vac_id: str, payload: VacationAction):
+    updated = store.update_vacation_status(
+        vac_id=vac_id,
+        estado=payload.estado,
+        observacion=payload.observacion,
+        usuario=payload.usuario,
+        rol=payload.rol,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Solicitud no encontrada.")
+    return updated
+
+
+@router.get("/advances")
+def list_advances(local: Optional[str] = None):
+    items = store.data.get("advances", [])
+    if local and local != "Todas":
+        items = [i for i in items if i["local"] == local]
+    return {"items": items}
+
+
+@router.post("/advances")
+def create_advance(payload: AdvanceCreate):
+    emp = next((e for e in get_all_employees() if e["id"] == payload.employee_id), None)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Empleado no encontrado.")
+    return store.create_advance(
+        employee=emp,
+        monto=payload.monto,
+        fecha_pago_prevista=payload.fecha_pago_prevista,
+        motivo=payload.motivo,
+        usuario=payload.usuario,
+        rol=payload.rol,
+    )
+
+
+@router.patch("/advances/{adv_id}")
+def resolve_advance(adv_id: str, payload: AdvanceAction):
+    updated = store.update_advance_status(
+        adv_id=adv_id,
+        estado=payload.estado,
+        usuario=payload.usuario,
+        rol=payload.rol,
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Anticipo no encontrado.")
+    return updated
+
+
+@router.get("/alerts")
+def list_alerts(local: Optional[str] = None):
+    emps = get_all_employees()
+    alerts = build_alerts(emps)
+    if local and local != "Todas":
+        alerts = [a for a in alerts if a["local"] == local]
+    return {"total": len(alerts), "items": alerts}
+
+
+@router.patch("/alerts/{alert_id}")
+def resolve_alert(alert_id: str, payload: AlertAction):
+    return store.update_alert_state(
+        alert_id=alert_id,
+        estado=payload.estado,
+        enviar_whatsapp=payload.enviar_whatsapp,
+        usuario=payload.usuario,
+        rol=payload.rol,
+    )
+
+
+@router.get("/audit")
+def list_audit(limit: int = Query(default=100, ge=1, le=500)):
+    return {"items": store.data.get("audit_log", [])[:limit]}
+
+
+@router.get("/productivity")
+def get_productivity(local: Optional[str] = None):
+    emps = filter_employees(get_all_employees(), local=local)
+    # Estructura preparada para Etapa 2 (conexión POS)
+    items = []
+    for e in emps:
+        if e["atiende_publico"].lower() in ("si", "sí") or e["unidad_negocio"] in ("Cajas / Facturación", "Carnicería", "Verdulería", "Fiambrería"):
+            s = semilla("pos-" + e["id"])
+            ops = 45 + (s % 95)
+            ticket_prom = 18500 + (s % 14000)
+            items.append(
+                {
+                    "employee_id": e["id"],
+                    "nombre": e["nombre"],
+                    "local": e["local"],
+                    "unidad_negocio": e["unidad_negocio"],
+                    "rol": e["rol"],
+                    "operaciones_turno_est": ops,
+                    "ticket_promedio_est": ticket_prom,
+                    "volumen_estimado_ars": ops * ticket_prom,
+                    "origen_datos": "Simulación preparada para Etapa 2 (POS)",
+                }
+            )
+    return {"items": items}

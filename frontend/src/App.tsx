@@ -1,0 +1,109 @@
+import React, { useEffect, useState } from 'react';
+import { Toaster } from 'sonner';
+import { AppShell } from './components/layout/AppShell';
+import { CommandPalette } from './components/layout/CommandPalette';
+import { api } from './lib/api';
+import { AgentsHubPage } from './pages/AgentsHubPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { EmployeesPage } from './pages/EmployeesPage';
+import { AlertsPage, AuditPage, ProductivityPage } from './pages/OperationsPages';
+import { PayrollPage } from './pages/PayrollPage';
+import { SchedulePage } from './pages/SchedulePage';
+import { VacationsPage } from './pages/VacationsPage';
+import type { Employee, GlobalFilters, ModuleId } from './types/rrhh';
+
+export default function App() {
+  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [darkMode, setDarkMode] = useState(true);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [selectedFromCommand, setSelectedFromCommand] = useState<Employee | null>(null);
+  const [alertCount, setAlertCount] = useState(0);
+  const [filters, setFilters] = useState<GlobalFilters>({
+    razon_social: 'Todas',
+    local: 'Todas',
+    unidad: 'Todas',
+    role: 'Administrador General',
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const refreshAlerts = () => {
+    api
+      .getAlerts(filters.local)
+      .then((res) => setAlertCount(res.items.filter((a) => a.estado !== 'Resuelto').length))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    api
+      .getEmployees(filters)
+      .then((res) => setEmployees(res.items))
+      .catch(() => {});
+    refreshAlerts();
+  }, [filters.razon_social, filters.local, filters.unidad]);
+
+  return (
+    <>
+      <Toaster position="bottom-right" richColors theme={darkMode ? 'dark' : 'light'} />
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        onNavigate={(m) => setActiveModule(m)}
+        onSelectEmployee={(emp) => {
+          setSelectedFromCommand(emp);
+          setActiveModule('employees');
+        }}
+        employees={employees}
+      />
+
+      <AppShell
+        activeModule={activeModule}
+        onNavigate={setActiveModule}
+        filters={filters}
+        onFiltersChange={setFilters}
+        darkMode={darkMode}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+        onOpenCommand={() => setCommandOpen(true)}
+        alertCount={alertCount}
+      >
+        {activeModule === 'dashboard' && (
+          <DashboardPage filters={filters} onNavigate={setActiveModule} />
+        )}
+        {activeModule === 'employees' && (
+          <EmployeesPage
+            filters={filters}
+            initialSelected={selectedFromCommand}
+            onClearInitial={() => setSelectedFromCommand(null)}
+          />
+        )}
+        {activeModule === 'schedule' && <SchedulePage filters={filters} />}
+        {activeModule === 'vacations' && (
+          <VacationsPage filters={filters} employees={employees} />
+        )}
+        {activeModule === 'payroll' && (
+          <PayrollPage filters={filters} employees={employees} />
+        )}
+        {activeModule === 'productivity' && <ProductivityPage filters={filters} />}
+        {activeModule === 'alerts' && (
+          <AlertsPage filters={filters} onAlertsChanged={refreshAlerts} />
+        )}
+        {activeModule === 'audit' && <AuditPage />}
+        {activeModule === 'agents' && <AgentsHubPage filters={filters} />}
+      </AppShell>
+    </>
+  );
+}
