@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import rrhh, agents
+from app.routers import rrhh, agents, requests as employee_requests
 
 app = FastAPI(
     title="El Luchador — API de Recursos Humanos & Agentes IA",
@@ -29,6 +29,7 @@ app.add_middleware(
 
 app.include_router(rrhh.router)
 app.include_router(agents.router)
+app.include_router(employee_requests.router)
 
 
 @app.get("/health", tags=["Sistema"])

@@ -1,0 +1,32 @@
+# ============================================================
+# Configuración de Notificaciones y Job de Solicitudes — El Luchador RRHH
+# ============================================================
+
+notifications:
+  email:
+    enabled: true
+    # Correos que reciben las solicitudes nuevas y alertas del Job
+    recipients:
+      - nestor.allende@outlook.com
+    # Opcional: correos específicos por sucursal
+    by_branch:
+      Entrada:
+        - nestor.allende@outlook.com
+      Ruta 26:
+        - nestor.allende@outlook.com
+      Colectora:
+        - nestor.allende@outlook.com
+      Savio:
+        - nestor.allende@outlook.com
+
+  whatsapp:
+    # Desactivado por el momento hasta configurar WhatsApp Business Cloud API
+    enabled: false
+    provider: meta_cloud_api
+    recipients: []
+
+job:
+  name: job-rrhh-solicitudes
+  schedule_cron: "0 * * * *"
+  sla_hours_warning: 24
+  check_minimum_coverage: true

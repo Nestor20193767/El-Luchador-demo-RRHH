@@ -8,11 +8,22 @@ import { DashboardPage } from './pages/DashboardPage';
 import { EmployeesPage } from './pages/EmployeesPage';
 import { AlertsPage, AuditPage, ProductivityPage } from './pages/OperationsPages';
 import { PayrollPage } from './pages/PayrollPage';
+import { PublicRequestPage } from './pages/PublicRequestPage';
+import { RequestsInboxPage } from './pages/RequestsInboxPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { VacationsPage } from './pages/VacationsPage';
 import type { Employee, GlobalFilters, ModuleId } from './types/rrhh';
 
 export default function App() {
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/solicitar')) {
+    return (
+      <>
+        <Toaster position="bottom-right" richColors theme="dark" />
+        <PublicRequestPage />
+      </>
+    );
+  }
+
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [darkMode, setDarkMode] = useState(true);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -91,6 +102,9 @@ export default function App() {
           />
         )}
         {activeModule === 'schedule' && <SchedulePage filters={filters} employees={employees} />}
+        {activeModule === 'requests' && (
+          <RequestsInboxPage filters={filters} onCountChanged={refreshAlerts} />
+        )}
         {activeModule === 'vacations' && (
           <VacationsPage filters={filters} employees={employees} />
         )}

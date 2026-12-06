@@ -120,4 +120,19 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ prompt, role: filters?.role || 'Gerente de Recursos Humanos', filters }),
     }),
+  getRequestsConfig: () => request<any>('/api/v1/requests/config'),
+  getRequests: (local?: string, estado?: string) =>
+    request<{ total: number; pendientes: number; items: any[] }>(
+      `/api/v1/requests${buildQuery({ local, estado })}`
+    ),
+  createPublicRequest: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/requests/public', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resolveRequest: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/api/v1/requests/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 };
