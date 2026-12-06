@@ -42,7 +42,7 @@ const NAV_GROUPS: {
       { id: 'productivity', label: 'Productividad POS', icon: TrendingUp },
       { id: 'alerts', label: 'Alertas & WhatsApp', icon: Bell },
       { id: 'audit', label: 'Auditoría', icon: FileCheck2 },
-      { id: 'agents', label: 'Hub Agentes IA', icon: Bot, badge: 'API' },
+      { id: 'agents', label: 'Asistente RRHH', icon: Bot, badge: 'IA' },
     ],
   },
 ];

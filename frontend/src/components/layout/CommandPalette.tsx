@@ -26,7 +26,7 @@ const NAV_ITEMS: { id: ModuleId; label: string; desc: string; icon: React.Elemen
   { id: 'productivity', label: 'Productividad POS', desc: 'Preparado para Etapa 2 (Ventas)', icon: TrendingUp },
   { id: 'alerts', label: 'Centro de Alertas', desc: 'Notificaciones y WhatsApp Business', icon: Bell },
   { id: 'audit', label: 'Auditoría', desc: 'Trazabilidad completa de eventos', icon: FileCheck2 },
-  { id: 'agents', label: 'Hub de Agentes IA', desc: 'Endpoints FastAPI listos para agentes', icon: Bot },
+  { id: 'agents', label: 'Asistente RRHH', desc: 'Chat inteligente sobre personal, costos y alertas', icon: Bot },
 ];
 
 export function CommandPalette({
