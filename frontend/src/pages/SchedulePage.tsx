@@ -2,18 +2,22 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertCircle,
+  AlertTriangle,
   Building2,
   CalendarDays,
   CheckCircle2,
   Clock,
+  PlusCircle,
   RefreshCw,
   Sparkles,
+  Umbrella,
   UserCheck,
+  Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import { formatDateAR } from '../lib/utils';
-import type { GlobalFilters, ScheduleResponse } from '../types/rrhh';
+import type { Employee, GlobalFilters, ScheduleResponse } from '../types/rrhh';
 import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
 
 type SelectedShift = {
@@ -39,12 +43,27 @@ function parseTurnoLabel(turno: string): { title: string; hours: string } {
   return { title: turno, hours: '' };
 }
 
-export function SchedulePage({ filters }: { filters: GlobalFilters }) {
+export function SchedulePage({
+  filters,
+  employees,
+}: {
+  filters: GlobalFilters;
+  employees: Employee[];
+}) {
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [days, setDays] = useState(7);
   const [data, setData] = useState<ScheduleResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedShift, setSelectedShift] = useState<SelectedShift | null>(null);
+
+  // Global assignment panel state
+  const [assignEmpId, setAssignEmpId] = useState('');
+  const [assignDate, setAssignDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [assignTurno, setAssignTurno] = useState('Apertura (07:00-15:00)');
+  const [assignNote, setAssignNote] = useState('');
+  const [checkData, setCheckData] = useState<any>(null);
+  const [checking, setChecking] = useState(false);
+  const [assigning, setAssigning] = useState(false);
 
   // Form state for quick reassignment / replacement inside Drawer
   const [nuevoTurno, setNuevoTurno] = useState('Apertura (07:00-15:00)');
@@ -64,11 +83,56 @@ export function SchedulePage({ filters }: { filters: GlobalFilters }) {
   }, [filters.razon_social, filters.local, filters.unidad, startDate, days]);
 
   useEffect(() => {
+    if (!assignEmpId && employees.length > 0) {
+      setAssignEmpId(employees[0].id);
+    }
+  }, [employees]);
+
+  const runCheck = (empId: string, fecha: string) => {
+    if (!empId || !fecha) return;
+    setChecking(true);
+    api
+      .checkSchedule(empId, fecha)
+      .then(setCheckData)
+      .catch(() => setCheckData(null))
+      .finally(() => setChecking(false));
+  };
+
+  useEffect(() => {
+    if (assignEmpId && assignDate) {
+      runCheck(assignEmpId, assignDate);
+    }
+  }, [assignEmpId, assignDate]);
+
+  useEffect(() => {
     if (selectedShift) {
       setNuevoTurno(selectedShift.turno);
       setReemplazoPor(selectedShift.reemplazo_por || '');
     }
   }, [selectedShift]);
+
+  const handleGlobalAssign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignEmpId) return;
+    setAssigning(true);
+    try {
+      await api.createReplacement({
+        fecha: assignDate,
+        employee_id: assignEmpId,
+        turno: assignTurno,
+        reemplazo_por: assignNote || 'Asignación global de horario',
+        rol: filters.role,
+      });
+      toast.success(`Horario asignado para el ${formatDateAR(assignDate)}`);
+      setAssignNote('');
+      load();
+      runCheck(assignEmpId, assignDate);
+    } catch (err: any) {
+      toast.error(err.message || 'No se pudo asignar el horario');
+    } finally {
+      setAssigning(false);
+    }
+  };
 
   const handleSaveReplacement = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,6 +149,7 @@ export function SchedulePage({ filters }: { filters: GlobalFilters }) {
       toast.success(`Turno actualizado para ${selectedShift.nombre} (${formatDateAR(selectedShift.fecha)})`);
       setSelectedShift(null);
       load();
+      if (assignEmpId && assignDate) runCheck(assignEmpId, assignDate);
     } catch (err: any) {
       toast.error(err.message || 'No se pudo actualizar el turno');
     } finally {
@@ -121,7 +186,7 @@ export function SchedulePage({ filters }: { filters: GlobalFilters }) {
             Planificador de Turnos & Cobertura Mínima
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Haz clic en cualquier turno para ver el horario completo, detalle de feriado o asignar un reemplazo.
+            Asigna horarios de forma global cotejando vacaciones y compañeros, o haz clic en cualquier celda.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -137,6 +202,155 @@ export function SchedulePage({ filters }: { filters: GlobalFilters }) {
           </Select>
         </div>
       </div>
+
+      {/* Asignación Global de Horarios */}
+      <Card className="p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <PlusCircle className="h-4 w-4 text-blue-500" />
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              Asignación Global de Horarios
+            </h2>
+          </div>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            Cotejo automático de vacaciones LCT, feriados AR y equipo asignado ese día
+          </span>
+        </div>
+
+        <form onSubmit={handleGlobalAssign} className="grid gap-3 md:grid-cols-12">
+          <div className="md:col-span-4">
+            <label className="mb-1 block text-xs font-medium text-slate-500">Trabajador</label>
+            <Select
+              value={assignEmpId}
+              onChange={(e) => setAssignEmpId(e.target.value)}
+              className="w-full"
+            >
+              {employees.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.id} · {e.nombre} ({e.local} - {e.unidad_negocio})
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-slate-500">Día</label>
+            <Input
+              type="date"
+              value={assignDate}
+              onChange={(e) => setAssignDate(e.target.value)}
+              required
+            />
+          </div>
+          <div className="md:col-span-3">
+            <label className="mb-1 block text-xs font-medium text-slate-500">Horario</label>
+            <Select
+              value={assignTurno}
+              onChange={(e) => setAssignTurno(e.target.value)}
+              className="w-full"
+            >
+              <option value="Apertura (07:00-15:00)">Apertura (07:00-15:00)</option>
+              <option value="Cierre (14:00-22:00)">Cierre (14:00-22:00)</option>
+              <option value="Cortado (08:30-12:30 / 16:30-20:30)">Cortado (08:30-12:30 / 16:30-20:30)</option>
+              <option value="Refuerzo (10:00-18:00)">Refuerzo (10:00-18:00)</option>
+              <option value="Descanso">Descanso</option>
+            </Select>
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-slate-500">Nota (opcional)</label>
+            <Input
+              value={assignNote}
+              onChange={(e) => setAssignNote(e.target.value)}
+              placeholder="Ej. Refuerzo feriado"
+            />
+          </div>
+          <div className="flex items-end md:col-span-1">
+            <Button type="submit" className="w-full" disabled={assigning || !assignEmpId}>
+              {assigning ? '...' : 'Asignar'}
+            </Button>
+          </div>
+        </form>
+
+        {/* Panel de cotejo en vivo */}
+        <div className="mt-4 rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50">
+          {checking || !checkData ? (
+            <Skeleton className="h-16 w-full" />
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-2">
+              {/* Estado de vacaciones y feriado */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <CalendarDays className="h-4 w-4 text-blue-500" />
+                  <span>
+                    {checkData.dia_semana} {formatDateAR(checkData.fecha)} · {checkData.employee.local} ({checkData.employee.unidad_negocio})
+                  </span>
+                  {checkData.es_feriado && (
+                    <Badge variant="warning">Feriado AR: {checkData.feriado_nombre}</Badge>
+                  )}
+                </div>
+
+                {checkData.vacaciones_conflicto.length > 0 ? (
+                  <div className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-700 dark:text-rose-300">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div>
+                      <span className="font-bold">Conflicto de vacaciones / licencia:</span>{' '}
+                      {checkData.vacaciones_conflicto
+                        .map((v: any) => `${v.tipo} (${v.estado}, ${formatDateAR(v.inicio)} al ${formatDateAR(v.fin)})`)
+                        .join('; ')}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                    <Umbrella className="h-3.5 w-3.5" />
+                    Sin vacaciones ni licencias programadas para esta fecha.
+                  </div>
+                )}
+
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  Turno actual registrado:{' '}
+                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                    {checkData.turno_actual.turno}
+                  </span>{' '}
+                  · Cobertura en {checkData.employee.unidad_negocio}:{' '}
+                  <span className="font-mono font-bold">
+                    {checkData.activos_misma_unidad}/{checkData.minimo_unidad}
+                  </span>{' '}
+                  compañeros activos.
+                </div>
+              </div>
+
+              {/* Compañeros asignados ese día */}
+              <div>
+                <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  <span className="flex items-center gap-1.5">
+                    <Users className="h-3.5 w-3.5 text-blue-500" />
+                    Con quiénes más le tocaría ese día ({checkData.companeros_dia.length})
+                  </span>
+                </div>
+                {checkData.companeros_dia.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-300 p-3 text-xs text-slate-500 dark:border-slate-700">
+                    Aún no hay otros trabajadores asignados ese día en {checkData.employee.local}.
+                  </div>
+                ) : (
+                  <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                    {checkData.companeros_dia.map((c: any) => (
+                      <span
+                        key={c.employee_id}
+                        title={`${c.rol} · ${c.turno}`}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-800/80"
+                      >
+                        <span className="font-semibold text-slate-800 dark:text-slate-100">{c.nombre}</span>
+                        <span className="text-slate-400">·</span>
+                        <span className="text-blue-600 dark:text-blue-400">{c.unidad_negocio}</span>
+                        <span className="font-mono text-[10px] text-slate-500">({parseTurnoLabel(c.turno).title})</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </Card>
 
       {/* Cobertura Mínima */}
       {data && data.cobertura.length > 0 && (
@@ -264,7 +478,6 @@ export function SchedulePage({ filters }: { filters: GlobalFilters }) {
       >
         {selectedShift && (
           <div className="space-y-6">
-            {/* Fecha y Feriado */}
             <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
@@ -287,7 +500,6 @@ export function SchedulePage({ filters }: { filters: GlobalFilters }) {
               )}
             </div>
 
-            {/* Horario completo */}
             <div className="space-y-3">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                 <Clock className="h-3.5 w-3.5" /> Detalle del Turno Asignado
@@ -310,7 +522,6 @@ export function SchedulePage({ filters }: { filters: GlobalFilters }) {
               </div>
             </div>
 
-            {/* Reasignación rápida / Reemplazo */}
             <form onSubmit={handleSaveReplacement} className="space-y-4 border-t border-slate-200 pt-5 dark:border-slate-800">
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
                 <RefreshCw className="h-3.5 w-3.5" /> Modificar Turno o Asignar Reemplazo

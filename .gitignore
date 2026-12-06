@@ -19,6 +19,7 @@ dist/
 !.env.example
 backend/.env
 frontend/.env
+contexto/
 
 # Runtime local state & OS files
 backend/data/runtime_state.json

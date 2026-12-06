@@ -74,6 +74,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  checkSchedule: (employee_id: string, fecha: string) =>
+    request<any>(`/api/v1/schedule/check${buildQuery({ employee_id, fecha })}`),
   getVacations: (local?: string) =>
     request<{ solicitudes: VacationRequest[]; saldos: VacationBalance[] }>(
       `/api/v1/vacations${buildQuery({ local })}`

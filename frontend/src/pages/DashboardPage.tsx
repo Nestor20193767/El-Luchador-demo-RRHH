@@ -187,6 +187,7 @@ export function DashboardPage({
                 <XAxis dataKey="local" tick={{ fontSize: 12, fill: '#94a3b8' }} />
                 <YAxis tick={{ fontSize: 12, fill: '#94a3b8' }} />
                 <Tooltip
+                  cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
                   contentStyle={{
                     backgroundColor: '#0f172a',
                     border: '1px solid #1e293b',
@@ -194,6 +195,8 @@ export function DashboardPage({
                     color: '#f8fafc',
                     fontSize: '12px',
                   }}
+                  labelStyle={{ color: '#f8fafc', fontWeight: 700, marginBottom: '2px' }}
+                  itemStyle={{ color: '#60a5fa', fontWeight: 600 }}
                 />
                 <Bar dataKey="headcount" name="Empleados" radius={[8, 8, 0, 0]}>
                   {data.por_sucursal.map((_, i) => (
@@ -228,6 +231,7 @@ export function DashboardPage({
                 <XAxis type="number" tick={{ fontSize: 12, fill: '#94a3b8' }} />
                 <YAxis dataKey="unidad" type="category" width={120} tick={{ fontSize: 11, fill: '#94a3b8' }} />
                 <Tooltip
+                  cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
                   contentStyle={{
                     backgroundColor: '#0f172a',
                     border: '1px solid #1e293b',
@@ -235,6 +239,8 @@ export function DashboardPage({
                     color: '#f8fafc',
                     fontSize: '12px',
                   }}
+                  labelStyle={{ color: '#f8fafc', fontWeight: 700, marginBottom: '2px' }}
+                  itemStyle={{ color: '#60a5fa', fontWeight: 600 }}
                 />
                 <Bar dataKey="headcount" name="Empleados" fill="#2563EB" radius={[0, 8, 8, 0]} />
               </BarChart>

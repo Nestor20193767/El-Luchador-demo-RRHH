@@ -406,6 +406,77 @@ def create_replacement(payload: ReplacementCreate):
     )
 
 
+@router.get("/schedule/check")
+def check_schedule_assignment(employee_id: str, fecha: str):
+    """Coteja vacaciones, feriados AR y compañeros asignados ese día en la misma sucursal."""
+    all_emps = get_all_employees()
+    emp = next((e for e in all_emps if e["id"] == employee_id), None)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Empleado no encontrado.")
+
+    d = date.fromisoformat(fecha)
+    feriados = feriados_argentina(d.year)
+    es_feriado = fecha in feriados
+    feriado_nombre = feriados.get(fecha)
+
+    # Cotejar vacaciones/licencias programadas (aprobadas o pendientes)
+    vacaciones_conflicto = [
+        {
+            "id": v["id"],
+            "tipo": v["tipo"],
+            "inicio": v["inicio"],
+            "fin": v["fin"],
+            "estado": v["estado"],
+        }
+        for v in store.data.get("vacations", [])
+        if v["employee_id"] == employee_id and v["inicio"] <= fecha <= v["fin"] and v["estado"] != "Rechazada"
+    ]
+
+    turno_actual = _turno_efectivo(emp, d)
+
+    # Compañeros en la misma sucursal que trabajan ese día
+    companeros = []
+    activos_misma_unidad = 0
+    for other in all_emps:
+        if other["local"] != emp["local"] or other["id"] == employee_id:
+            continue
+        eff = _turno_efectivo(other, d)
+        if eff["tipo"] in ("laboral", "reemplazo"):
+            if other["unidad_negocio"] == emp["unidad_negocio"]:
+                activos_misma_unidad += 1
+            companeros.append(
+                {
+                    "employee_id": other["id"],
+                    "nombre": other["nombre"],
+                    "rol": other["rol"],
+                    "unidad_negocio": other["unidad_negocio"],
+                    "turno": eff["turno"],
+                    "tipo": eff["tipo"],
+                }
+            )
+
+    minimo_unidad = DOTACION_MINIMA_DEFECTO.get(emp["unidad_negocio"], 1)
+
+    return {
+        "employee": {
+            "id": emp["id"],
+            "nombre": emp["nombre"],
+            "local": emp["local"],
+            "unidad_negocio": emp["unidad_negocio"],
+            "rol": emp["rol"],
+        },
+        "fecha": fecha,
+        "dia_semana": DIAS_SEMANA[d.weekday()],
+        "es_feriado": es_feriado,
+        "feriado_nombre": feriado_nombre,
+        "turno_actual": turno_actual,
+        "vacaciones_conflicto": vacaciones_conflicto,
+        "companeros_dia": companeros,
+        "activos_misma_unidad": activos_misma_unidad,
+        "minimo_unidad": minimo_unidad,
+    }
+
+
 @router.get("/vacations")
 def list_vacations(local: Optional[str] = None):
     emps = get_all_employees()

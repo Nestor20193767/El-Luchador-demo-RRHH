@@ -90,7 +90,7 @@ export default function App() {
             onClearInitial={() => setSelectedFromCommand(null)}
           />
         )}
-        {activeModule === 'schedule' && <SchedulePage filters={filters} />}
+        {activeModule === 'schedule' && <SchedulePage filters={filters} employees={employees} />}
         {activeModule === 'vacations' && (
           <VacationsPage filters={filters} employees={employees} />
         )}
