@@ -1,4 +1,6 @@
 import os
+import re
+import sqlite3
 from typing import Any
 import urllib.request
 import json
@@ -10,7 +12,113 @@ from app.routers import rrhh
 
 router = APIRouter(prefix="/api/v1/agents", tags=["Agentes IA"])
 
-AGENT_SERVICE_URL = os.getenv("AGENT_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")
+AGENT_SERVICE_URL = os.getenv("AGENT_SERVICE_URL", "").rstrip("/")
+FOUNDRY_ENDPOINT = os.getenv("FOUNDRY_ENDPOINT", "").strip()
+FOUNDRY_API_KEY = os.getenv("FOUNDRY_API_KEY", "").strip()
+FOUNDRY_API_VERSION = os.getenv("FOUNDRY_API_VERSION", "2024-12-01-preview").strip()
+FOUNDRY_DEPLOYMENT = os.getenv("FOUNDRY_DEPLOYMENT", "gpt-4.1-mini").strip()
+
+_FORBIDDEN_SQL = re.compile(
+    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|EXEC|EXECUTE|MERGE|GRANT|REVOKE|PRAGMA|ATTACH)\b",
+    re.IGNORECASE,
+)
+
+
+def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any]:
+    q = sql_query.strip().rstrip(";").strip()
+    if not q or ";" in q or not re.match(r"^(SELECT|WITH)\b", q, re.IGNORECASE) or _FORBIDDEN_SQL.search(q):
+        raise ValueError("Solo se permiten consultas SELECT de solo lectura.")
+    if user_role == "Supervisor de Área" and "mensual_ars" in q.lower():
+        raise ValueError("Acceso denegado: Supervisor de Área no puede consultar columnas salariales.")
+
+    conn = sqlite3.connect(":memory:")
+    cur = conn.cursor()
+    cur.execute(
+        """CREATE TABLE empleados (
+            id TEXT, nombre TEXT, dni TEXT, razon_social TEXT, local TEXT,
+            unidad_negocio TEXT, rol TEXT, fecha_ingreso TEXT, antiguedad_anios INTEGER,
+            dias_vacaciones_lct INTEGER, jornada_horaria TEXT, dias_laborables TEXT,
+            mensual_ars REAL, estado_laboral TEXT
+        )"""
+    )
+    for e in rrhh.get_all_employees():
+        cur.execute(
+            "INSERT INTO empleados VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                e["id"], e["nombre"], e["dni"], e["razon_social"], e["local"],
+                e["unidad_negocio"], e["rol"], e["fecha_ingreso"], e["antiguedad_anios"],
+                e["dias_vacaciones_lct"], e["jornada_horaria"], e["dias_laborables"],
+                e["mensual_ars"], e["estado_laboral"],
+            ),
+        )
+    cur.execute(q)
+    cols = [d[0] for d in cur.description] if cur.description else []
+    rows = [dict(zip(cols, r)) for r in cur.fetchmany(100)]
+    conn.close()
+    return {"sql": q, "columns": cols, "row_count": len(rows), "rows": rows}
+
+
+def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
+    from openai import AzureOpenAI
+
+    client = AzureOpenAI(
+        azure_endpoint=FOUNDRY_ENDPOINT,
+        api_key=FOUNDRY_API_KEY,
+        api_version=FOUNDRY_API_VERSION,
+    )
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "run_readonly_sql",
+                "description": "Ejecuta un SELECT de solo lectura sobre la tabla empleados (id, nombre, dni, razon_social, local, unidad_negocio, rol, fecha_ingreso, antiguedad_anios, dias_vacaciones_lct, jornada_horaria, dias_laborables, mensual_ars, estado_laboral).",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"sql_query": {"type": "string"}},
+                    "required": ["sql_query"],
+                },
+            },
+        }
+    ]
+    messages: list[dict[str, Any]] = [
+        {
+            "role": "system",
+            "content": (
+                "Eres el Agente de RRHH de El Luchador. Responde en español de forma clara y precisa "
+                "usando run_readonly_sql sobre la tabla empleados. Rol del usuario: " + user_role
+            ),
+        },
+        {"role": "user", "content": prompt},
+    ]
+    executed_sql = None
+    for _ in range(3):
+        resp = client.chat.completions.create(
+            model=FOUNDRY_DEPLOYMENT,
+            messages=messages,
+            tools=tools,
+            tool_choice="auto",
+            temperature=0.1,
+        )
+        msg = resp.choices[0].message
+        if not msg.tool_calls:
+            return {
+                "answer": msg.content or "Sin respuesta.",
+                "tools_used": ["run_readonly_sql"] if executed_sql else [],
+                "sql_ejecutado": executed_sql,
+                "mode": "microsoft_foundry",
+                "model": FOUNDRY_DEPLOYMENT,
+                "ready_for_llm": True,
+            }
+        messages.append(msg.model_dump())
+        for tc in msg.tool_calls:
+            args = json.loads(tc.function.arguments or "{}")
+            try:
+                res = _run_in_memory_readonly_sql(args.get("sql_query", ""), user_role=user_role)
+                executed_sql = res["sql"]
+            except Exception as exc:
+                res = {"error": str(exc)}
+            messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(res, ensure_ascii=False)})
+    return {"answer": "Límite de consultas alcanzado.", "tools_used": [], "sql_ejecutado": executed_sql, "ready_for_llm": True}
 
 AGENT_TOOLS = [
     {
@@ -141,6 +249,17 @@ def query_agent_gateway(payload: AgentQueryRequest):
     Si el servicio independiente agente-rrhh está disponible en AGENT_SERVICE_URL,
     delega la consulta a Microsoft Foundry + Tool SQL; si no, usa el fallback determinista.
     """
+    if FOUNDRY_ENDPOINT and FOUNDRY_API_KEY:
+        res = _query_foundry_direct(payload.prompt, user_role=payload.role)
+        rrhh.store.add_audit(
+            usuario="AgentGateway",
+            rol=payload.role,
+            accion="AGENT_FOUNDRY_SQL",
+            entidad="MicrosoftFoundry",
+            detalle=f"Prompt: '{payload.prompt[:70]}' | SQL: {str(res.get('sql_ejecutado') or '')[:80]}",
+        )
+        return res
+
     if AGENT_SERVICE_URL:
         try:
             body = json.dumps(
