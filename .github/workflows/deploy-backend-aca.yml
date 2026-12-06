@@ -1,4 +1,4 @@
-name: Build & Deploy Backend to Azure Container Apps (via ghcr.io)
+name: Build & Push Backend Image to ghcr.io
 
 on:
   push:
@@ -31,17 +31,3 @@ jobs:
           context: ./backend
           push: true
           tags: ghcr.io/nestor20193767/luchador-rrhh-api:latest
-
-      - name: Azure Login
-        if: ${{ secrets.AZURE_CREDENTIALS != '' }}
-        uses: azure/login@v2
-        with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
-
-      - name: Update Azure Container App
-        if: ${{ secrets.AZURE_CREDENTIALS != '' }}
-        run: |
-          az containerapp update \
-            --name ca-luchador-rrhh-api \
-            --resource-group rg-luchador-rrhh \
-            --image ghcr.io/${{ github.repository_owner }}/luchador-rrhh-api:latest
