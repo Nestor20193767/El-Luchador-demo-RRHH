@@ -8,6 +8,7 @@ notifications:
     # Correos que reciben las solicitudes nuevas y alertas del Job
     recipients:
       - nestor.allende@outlook.com
+      - daang0406@gmail.com
     # Opcional: correos específicos por sucursal
     by_branch:
       Entrada:
