@@ -54,7 +54,7 @@ export default function App() {
       .then((res) => setEmployees(res.items))
       .catch(() => {});
     refreshAlerts();
-  }, [filters.razon_social, filters.local, filters.unidad]);
+  }, [filters.razon_social, filters.local, filters.unidad, activeModule]);
 
   return (
     <>

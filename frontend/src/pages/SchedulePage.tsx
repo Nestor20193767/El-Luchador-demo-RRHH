@@ -82,11 +82,26 @@ export function SchedulePage({
     load();
   }, [filters.razon_social, filters.local, filters.unidad, startDate, days]);
 
+  const employeeOptions =
+    employees.length > 0
+      ? employees.map((e) => ({
+          id: e.id,
+          nombre: e.nombre,
+          local: e.local,
+          unidad_negocio: e.unidad_negocio,
+        }))
+      : (data?.matrix || []).map((m) => ({
+          id: m.employee_id,
+          nombre: m.nombre,
+          local: m.local,
+          unidad_negocio: m.unidad_negocio,
+        }));
+
   useEffect(() => {
-    if (!assignEmpId && employees.length > 0) {
-      setAssignEmpId(employees[0].id);
+    if (!assignEmpId && employeeOptions.length > 0) {
+      setAssignEmpId(employeeOptions[0].id);
     }
-  }, [employees]);
+  }, [employeeOptions.length, assignEmpId]);
 
   const runCheck = (empId: string, fecha: string) => {
     if (!empId || !fecha) return;
@@ -225,7 +240,8 @@ export function SchedulePage({
               onChange={(e) => setAssignEmpId(e.target.value)}
               className="w-full"
             >
-              {employees.map((e) => (
+              {employeeOptions.length === 0 && <option value="">Cargando trabajadores...</option>}
+              {employeeOptions.map((e) => (
                 <option key={e.id} value={e.id}>
                   {e.id} · {e.nombre} ({e.local} - {e.unidad_negocio})
                 </option>
