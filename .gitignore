@@ -19,6 +19,9 @@ dist/
 !.env.example
 backend/.env
 frontend/.env
+agente-rrhh/.env
+agente-rrhh/.venv/
+agente-rrhh/agent_local.db
 contexto/
 
 # Runtime local state & OS files

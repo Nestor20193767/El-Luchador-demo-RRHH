@@ -1,4 +1,7 @@
+import os
 from typing import Any
+import urllib.request
+import json
 from fastapi import APIRouter, HTTPException
 
 from app.lct import norm
@@ -6,6 +9,8 @@ from app.models import AgentQueryRequest, AgentToolCallRequest
 from app.routers import rrhh
 
 router = APIRouter(prefix="/api/v1/agents", tags=["Agentes IA"])
+
+AGENT_SERVICE_URL = os.getenv("AGENT_SERVICE_URL", "http://127.0.0.1:8001").rstrip("/")
 
 AGENT_TOOLS = [
     {
@@ -132,10 +137,47 @@ def execute_agent_tool(payload: AgentToolCallRequest):
 @router.post("/query")
 def query_agent_gateway(payload: AgentQueryRequest):
     """
-    Endpoint de consulta conversacional listo para conectar un LLM/Agente.
-    Actualmente resuelve consultas deterministas sobre los datos reales de RRHH
-    y devuelve trazabilidad de herramientas invocadas.
+    Endpoint de consulta conversacional.
+    Si el servicio independiente agente-rrhh está disponible en AGENT_SERVICE_URL,
+    delega la consulta a Microsoft Foundry + Tool SQL; si no, usa el fallback determinista.
     """
+    if AGENT_SERVICE_URL:
+        try:
+            body = json.dumps(
+                {
+                    "prompt": payload.prompt,
+                    "session_id": payload.session_id,
+                    "usuario": "Usuario Web",
+                    "rol": payload.role,
+                }
+            ).encode("utf-8")
+            req = urllib.request.Request(
+                f"{AGENT_SERVICE_URL}/api/agent/chat",
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                agent_res = json.loads(resp.read().decode("utf-8"))
+                rrhh.store.add_audit(
+                    usuario="AgentGateway",
+                    rol=payload.role,
+                    accion="AGENT_FOUNDRY_QUERY",
+                    entidad="agente-rrhh",
+                    detalle=f"Prompt: '{payload.prompt[:80]}' | SQL: {str(agent_res.get('sql_ejecutado') or '')[:80]}",
+                )
+                return {
+                    "answer": agent_res.get("answer", ""),
+                    "tools_used": ["run_readonly_sql"] if agent_res.get("sql_ejecutado") else [],
+                    "sql_ejecutado": agent_res.get("sql_ejecutado"),
+                    "mode": agent_res.get("mode"),
+                    "model": agent_res.get("model"),
+                    "session_id": agent_res.get("session_id"),
+                    "ready_for_llm": True,
+                }
+        except Exception:
+            pass
+
     q = norm(payload.prompt)
     filters = payload.filters or {}
     local = filters.get("local")
