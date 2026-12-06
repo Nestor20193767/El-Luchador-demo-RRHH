@@ -10,6 +10,7 @@ export function PublicRequestPage() {
   const [tipo, setTipo] = useState('Solicitud de Feriado');
   const [fecha, setFecha] = useState(() => new Date().toISOString().slice(0, 10));
   const [horario, setHorario] = useState('Apertura (07:00-15:00)');
+  const [monto, setMonto] = useState('150000');
   const [motivo, setMotivo] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<any>(null);
@@ -24,6 +25,7 @@ export function PublicRequestPage() {
         tipo,
         fecha,
         horario_solicitado: tipo === 'Cambio de Horario' ? horario : undefined,
+        monto_solicitado: tipo === 'Anticipo de Sueldo' ? Number(monto) : undefined,
         motivo: motivo.trim(),
       });
       setReceipt(res);
@@ -112,6 +114,7 @@ export function PublicRequestPage() {
                     <option value="Solicitud de Feriado">Solicitud de Feriado</option>
                     <option value="Cambio de Horario">Cambio de Horario</option>
                     <option value="Vacaciones LCT">Vacaciones LCT</option>
+                    <option value="Anticipo de Sueldo">Anticipo de Sueldo</option>
                   </Select>
                 </div>
                 <div>
@@ -135,6 +138,20 @@ export function PublicRequestPage() {
                     <option value="Refuerzo (10:00-18:00)">Refuerzo (10:00-18:00)</option>
                     <option value="Descanso">Descanso</option>
                   </Select>
+                </div>
+              )}
+
+              {tipo === 'Anticipo de Sueldo' && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-300">Monto solicitado (ARS)</label>
+                  <Input
+                    type="number"
+                    min={1000}
+                    step={1000}
+                    value={monto}
+                    onChange={(e) => setMonto(e.target.value)}
+                    required
+                  />
                 </div>
               )}
 

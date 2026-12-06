@@ -106,10 +106,10 @@ export default function App() {
           <RequestsInboxPage filters={filters} onCountChanged={refreshAlerts} />
         )}
         {activeModule === 'vacations' && (
-          <VacationsPage filters={filters} employees={employees} />
+          <VacationsPage filters={filters} onNavigate={setActiveModule} />
         )}
         {activeModule === 'payroll' && (
-          <PayrollPage filters={filters} employees={employees} />
+          <PayrollPage filters={filters} onNavigate={setActiveModule} />
         )}
         {activeModule === 'productivity' && <ProductivityPage filters={filters} />}
         {activeModule === 'alerts' && (

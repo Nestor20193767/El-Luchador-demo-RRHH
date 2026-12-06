@@ -162,6 +162,7 @@ export function RequestsInboxPage({
                         {a.dia_semana} {formatDateAR(req.fecha)}
                       </span>
                       {req.horario_solicitado && ` · Horario: ${req.horario_solicitado}`}
+                      {req.monto_solicitado && ` · Monto: $ ${Number(req.monto_solicitado).toLocaleString('es-AR')}`}
                     </div>
                     {req.motivo && (
                       <p className="mt-1.5 text-xs italic text-slate-600 dark:text-slate-300">
@@ -207,7 +208,8 @@ export function RequestsInboxPage({
                   </div>
                 </div>
 
-                {/* Compañeros ese día */}
+                {/* Compañeros ese día (solo para turnos/feriados/vacaciones) */}
+                {req.tipo !== 'Anticipo de Sueldo' && (
                 <div>
                   <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
                     <Users className="h-3.5 w-3.5 text-blue-500" />
@@ -235,6 +237,7 @@ export function RequestsInboxPage({
                     </div>
                   )}
                 </div>
+                )}
               </Card>
             );
           })}

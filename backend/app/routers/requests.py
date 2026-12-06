@@ -32,9 +32,10 @@ def load_notifications_config() -> dict[str, Any]:
 
 class PublicRequestCreate(BaseModel):
     identificador: str = Field(..., min_length=2, description="DNI o ID de empleado (ej. S1-E01)")
-    tipo: str = Field(..., description="Solicitud de Feriado | Cambio de Horario | Vacaciones LCT")
+    tipo: str = Field(..., description="Solicitud de Feriado | Cambio de Horario | Vacaciones LCT | Anticipo de Sueldo")
     fecha: str = Field(..., description="YYYY-MM-DD")
     horario_solicitado: Optional[str] = None
+    monto_solicitado: Optional[float] = Field(default=None, gt=0)
     motivo: str = ""
 
 
@@ -84,6 +85,34 @@ def _build_executive_summary(req: dict[str, Any], all_emps: list[dict[str, Any]]
             )
 
     minimo_unidad = DOTACION_MINIMA_DEFECTO.get(emp["unidad_negocio"], 1)
+
+    if req["tipo"] == "Anticipo de Sueldo":
+        monto = req.get("monto_solicitado") or 0
+        mensual = emp.get("mensual_ars") or 0
+        pct = round((monto / mensual) * 100, 1) if mensual > 0 else None
+        riesgo = bool(pct is not None and pct > 30.0)
+        if riesgo:
+            recomendacion = "Supera tope 30%"
+            resumen = f"El anticipo de ARS {monto:,.0f} representa el {pct}% del sueldo mensual (supera el tope sugerido del 30%)."
+        else:
+            recomendacion = "Adecuado aprobar"
+            resumen = (
+                f"El anticipo de ARS {monto:,.0f} representa el {pct}% del sueldo mensual (dentro del tope del 30%)."
+                if pct is not None
+                else f"Anticipo solicitado por ARS {monto:,.0f} (sin sueldo mensual de referencia cargado)."
+            )
+        return {
+            "dia_semana": DIAS_SEMANA[d.weekday()],
+            "es_feriado": es_feriado,
+            "feriado_nombre": feriado_nombre,
+            "companeros_dia": [],
+            "activos_unidad": activos_otros_unidad + 1,
+            "minimo_unidad": minimo_unidad,
+            "riesgo_cobertura": riesgo,
+            "recomendacion": recomendacion,
+            "resumen_ejecutivo": resumen,
+        }
+
     # Si pide ausentarse (feriado o vacaciones), quedan activos_otros_unidad; si pide cambio de horario, sigue activo
     es_ausencia = req["tipo"] in ("Solicitud de Feriado", "Vacaciones LCT")
     activos_resultantes = activos_otros_unidad if es_ausencia else activos_otros_unidad + 1
@@ -159,6 +188,7 @@ def create_public_request(payload: PublicRequestCreate):
         "tipo": payload.tipo,
         "fecha": payload.fecha,
         "horario_solicitado": payload.horario_solicitado or "",
+        "monto_solicitado": payload.monto_solicitado,
         "motivo": payload.motivo,
         "estado": "Pendiente",
         "notificado_a": emails,
@@ -232,6 +262,31 @@ def resolve_request(req_id: str, payload: RequestResolution):
                 usuario=payload.usuario,
                 rol=payload.rol,
             )
+        elif target["tipo"] == "Anticipo de Sueldo" and target.get("monto_solicitado"):
+            emp = next((e for e in rrhh.get_all_employees() if e["id"] == target["employee_id"]), None)
+            if emp:
+                adv = rrhh.store.create_advance(
+                    employee=emp,
+                    monto=float(target["monto_solicitado"]),
+                    fecha_pago_prevista=target["fecha"],
+                    motivo=target.get("motivo") or f"Aprobado vía {req_id}",
+                    usuario=payload.usuario,
+                    rol=payload.rol,
+                )
+                rrhh.store.update_advance_status(adv["id"], "Aprobado", payload.usuario, payload.rol)
+        elif target["tipo"] == "Vacaciones LCT":
+            emp = next((e for e in rrhh.get_all_employees() if e["id"] == target["employee_id"]), None)
+            if emp:
+                vac = rrhh.store.create_vacation(
+                    employee=emp,
+                    tipo="Vacaciones LCT",
+                    inicio=target["fecha"],
+                    fin=target["fecha"],
+                    observacion=target.get("motivo") or f"Aprobado vía {req_id}",
+                    usuario=payload.usuario,
+                    rol=payload.rol,
+                )
+                rrhh.store.update_vacation_status(vac["id"], "Aprobada", "", payload.usuario, payload.rol)
 
     rrhh.store.add_audit(
         usuario=payload.usuario,
