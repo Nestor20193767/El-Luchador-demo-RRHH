@@ -131,7 +131,7 @@ export function DashboardPage({
             Ver Legajos
           </Button>
           <Button size="sm" onClick={() => onNavigate('agents')}>
-            Consultar Agente IA
+            Consultale a Lucha
           </Button>
         </div>
       </div>

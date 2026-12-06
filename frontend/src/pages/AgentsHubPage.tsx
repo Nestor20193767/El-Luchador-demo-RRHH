@@ -1,9 +1,21 @@
 import React, { useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bot, RotateCcw, Send, Sparkles, User } from 'lucide-react';
+import { BarChart3, Bot, RotateCcw, Send, Sparkles, User } from 'lucide-react';
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { api } from '../lib/api';
 import type { GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Input } from '../components/ui/primitives';
+
+const CHART_COLORS = ['#2563EB', '#EA580C', '#10B981', '#8B5CF6', '#06B6D4', '#F59E0B'];
 
 const FRIENDLY_TOOL_NAMES: Record<string, string> = {
   run_readonly_sql: 'Consulta de Nómina',
@@ -11,27 +23,36 @@ const FRIENDLY_TOOL_NAMES: Record<string, string> = {
   search_employees: 'Legajos Digitales',
   get_pending_alerts: 'Centro de Alertas',
   get_vacation_balances: 'Vacaciones LCT',
+  render_visual_report: 'Gráfico Interactivo',
 };
 
 const QUICK_PROMPTS = [
-  '¿Cuántos cortadores hay y en qué sucursales están?',
+  'Muéstrame con un gráfico cuántos trabajadores hay por sucursal',
   '¿Cuál es la masa salarial mensual y el costo laboral total?',
+  '¿Cuántos cortadores hay y en qué sucursales están?',
   '¿Qué alertas pendientes tenemos hoy?',
-  '¿Quiénes tienen más días de vacaciones disponibles?',
 ];
+
+type VisualReport = {
+  title: string;
+  cards?: { label: string; value: string; subtitle?: string }[];
+  chart_data?: { name: string; value: number }[];
+  value_label?: string;
+};
 
 type ChatMessage = {
   id: string;
   role: 'assistant' | 'user';
   content: string;
   tools?: string[];
+  visual?: VisualReport | null;
 };
 
 const WELCOME_MESSAGE: ChatMessage = {
   id: 'welcome',
   role: 'assistant',
   content:
-    '¡Hola! Soy el Asistente de RRHH de El Luchador. Puedes preguntarme en lenguaje natural sobre tu equipo y te responderé con datos actualizados:\n\n' +
+    '¡Hola! Soy Lucha, tu asistente de RRHH de El Luchador. Puedes preguntarme en lenguaje natural sobre tu equipo y te responderé con datos actualizados, tarjetas y gráficos interactivos:\n\n' +
     '• Personal y sucursales: cuántos empleados hay por local, puesto o unidad de negocio.\n' +
     '• Costos y salarios: masa salarial mensual, cargas sociales, provisión de aguinaldo (SAC) y anticipos.\n' +
     '• Vacaciones LCT: días correspondientes por antigüedad, saldos disponibles y plus vacacional.\n' +
@@ -66,6 +87,7 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
         role: 'assistant',
         content: res.answer || 'No encontré información suficiente para responder esa consulta.',
         tools: res.tools_used || [],
+        visual: res.visual || null,
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch {
@@ -96,10 +118,10 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
             <Sparkles className="h-3 w-3" /> Asistente Inteligente
           </Badge>
           <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Asistente de Recursos Humanos
+            Lucha · Asistente de Recursos Humanos
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Consulta indicadores, dotación, vacaciones y alertas conversando de forma simple.
+            Consultale a Lucha sobre dotación, costos, vacaciones, alertas y gráficos interactivos.
           </p>
         </div>
 
@@ -114,7 +136,7 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
       </div>
 
       {/* Chat container */}
-      <Card className="flex h-[65vh] min-h-[480px] flex-col overflow-hidden">
+      <Card className="flex h-[68vh] min-h-[500px] flex-col overflow-hidden">
         {/* Messages */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {messages.map((m) => (
@@ -125,19 +147,86 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
               className={`flex gap-3 ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
             >
               {m.role === 'assistant' && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
-                  <Bot className="h-4 w-4" />
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-orange-500 text-xs font-extrabold text-white shadow-xs">
+                  L
                 </div>
               )}
 
               <div
-                className={`max-w-[82%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                   m.role === 'user'
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'border border-slate-200/80 bg-slate-50/90 text-slate-800 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100'
                 }`}
               >
                 <div className="whitespace-pre-wrap">{m.content}</div>
+
+                {/* Visual report (KPI Cards + BarChart) */}
+                {m.visual && (
+                  <div className="mt-4 space-y-3 rounded-xl border border-slate-200/80 bg-white p-4 dark:border-slate-800 dark:bg-[#0B0F1A]">
+                    <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-100">
+                      <BarChart3 className="h-4 w-4 text-blue-500" />
+                      {m.visual.title}
+                    </div>
+
+                    {m.visual.cards && m.visual.cards.length > 0 && (
+                      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                        {m.visual.cards.map((c, idx) => (
+                          <div
+                            key={idx}
+                            className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/70"
+                          >
+                            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                              {c.label}
+                            </div>
+                            <div className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-white">
+                              {c.value}
+                            </div>
+                            {c.subtitle && (
+                              <div className="mt-0.5 text-[11px] text-slate-500">{c.subtitle}</div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {m.visual.chart_data && m.visual.chart_data.length > 0 && (
+                      <div className="h-52 w-full pt-2">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart
+                            data={m.visual.chart_data}
+                            margin={{ top: 6, right: 12, left: -10, bottom: 0 }}
+                          >
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                            <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                            <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                            <Tooltip
+                              cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
+                              contentStyle={{
+                                backgroundColor: '#0f172a',
+                                border: '1px solid #1e293b',
+                                borderRadius: '12px',
+                                color: '#f8fafc',
+                                fontSize: '12px',
+                              }}
+                              labelStyle={{ color: '#f8fafc', fontWeight: 700 }}
+                              itemStyle={{ color: '#60a5fa', fontWeight: 600 }}
+                            />
+                            <Bar
+                              dataKey="value"
+                              name={m.visual.value_label || 'Valor'}
+                              radius={[8, 8, 0, 0]}
+                            >
+                              {m.visual.chart_data.map((_, i) => (
+                                <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+                              ))}
+                            </Bar>
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {m.tools && m.tools.length > 0 && (
                   <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-200/60 pt-2 dark:border-slate-800/80">
@@ -161,11 +250,11 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
 
           {loading && (
             <div className="flex items-center gap-3">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-600 text-white">
-                <Bot className="h-4 w-4 animate-pulse" />
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-orange-500 text-xs font-extrabold text-white animate-pulse">
+                L
               </div>
               <div className="rounded-2xl border border-slate-200/80 bg-slate-50 px-4 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
-                Consultando información de RRHH...
+                Lucha está analizando los datos...
               </div>
             </div>
           )}
@@ -195,7 +284,7 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
           <Input
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="Escribe tu pregunta sobre empleados, horarios, vacaciones o costos..."
+            placeholder="Consultale a Lucha sobre empleados, costos, horarios o gráficos..."
             disabled={loading}
           />
           <Button type="submit" disabled={loading || !prompt.trim()}>

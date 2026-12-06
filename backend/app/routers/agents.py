@@ -79,6 +79,46 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
                 },
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "render_visual_report",
+                "description": "Genera tarjetas KPI interactivas y/o un gráfico de barras dentro del chat para mostrar visualmente resultados de costos, salarios, dotación por sucursal o unidad de negocio.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Título del gráfico o panel visual"},
+                        "cards": {
+                            "type": "array",
+                            "description": "Tarjetas KPI resumidas (máx 4)",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "value": {"type": "string"},
+                                    "subtitle": {"type": "string"},
+                                },
+                                "required": ["label", "value"],
+                            },
+                        },
+                        "chart_data": {
+                            "type": "array",
+                            "description": "Datos para gráfico de barras interactivo",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {"type": "string"},
+                                    "value": {"type": "number"},
+                                },
+                                "required": ["name", "value"],
+                            },
+                        },
+                        "value_label": {"type": "string", "description": "Nombre de la métrica (ej. Empleados o ARS)"},
+                    },
+                    "required": ["title"],
+                },
+            },
+        },
         *[
             {
                 "type": "function",
@@ -96,18 +136,19 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
         {
             "role": "system",
             "content": (
-                "Eres el Agente de RRHH de El Luchador. Responde en español de forma clara y precisa "
-                "usando las herramientas disponibles (run_readonly_sql para consultas SQL libres, "
-                "get_rrhh_kpis para KPIs/costos/SAC, get_pending_alerts para alertas activas, "
-                "get_vacation_balances para vacaciones LCT/plus vacacional y search_employees para legajos). "
+                "Eres Lucha, el asistente inteligente de RRHH de El Luchador. Responde en español de forma clara, cercana y ejecutiva "
+                "usando las herramientas disponibles (run_readonly_sql, get_rrhh_kpis, get_pending_alerts, "
+                "get_vacation_balances, search_employees). Siempre que respondas con comparaciones numéricas de costos, salarios, "
+                "sucursales o cantidad de trabajadores, invoca también render_visual_report para mostrar tarjetas KPI y/o un gráfico interactivo. "
                 "Rol del usuario: " + user_role
             ),
         },
         {"role": "user", "content": prompt},
     ]
     executed_sql = None
+    visual_payload = None
     used_tools: list[str] = []
-    for _ in range(4):
+    for _ in range(5):
         resp = client.chat.completions.create(
             model=FOUNDRY_DEPLOYMENT,
             messages=messages,
@@ -121,6 +162,7 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
                 "answer": msg.content or "Sin respuesta.",
                 "tools_used": list(dict.fromkeys(used_tools)),
                 "sql_ejecutado": executed_sql,
+                "visual": visual_payload,
                 "mode": "microsoft_foundry",
                 "model": FOUNDRY_DEPLOYMENT,
                 "ready_for_llm": True,
@@ -131,7 +173,15 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
             used_tools.append(fname)
             args = json.loads(tc.function.arguments or "{}")
             try:
-                if fname == "run_readonly_sql":
+                if fname == "render_visual_report":
+                    visual_payload = {
+                        "title": args.get("title", "Resumen Visual"),
+                        "cards": args.get("cards", []),
+                        "chart_data": args.get("chart_data", []),
+                        "value_label": args.get("value_label", "Valor"),
+                    }
+                    res = {"status": "ok", "rendered": True}
+                elif fname == "run_readonly_sql":
                     res = _run_in_memory_readonly_sql(args.get("sql_query", ""), user_role=user_role)
                     executed_sql = res["sql"]
                 elif fname == "get_rrhh_kpis":
