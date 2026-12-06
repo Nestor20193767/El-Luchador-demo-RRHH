@@ -78,20 +78,36 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
                     "required": ["sql_query"],
                 },
             },
-        }
+        },
+        *[
+            {
+                "type": "function",
+                "function": {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "parameters": t["parameters"],
+                },
+            }
+            for t in AGENT_TOOLS
+            if t["name"] != "run_readonly_sql"
+        ],
     ]
     messages: list[dict[str, Any]] = [
         {
             "role": "system",
             "content": (
                 "Eres el Agente de RRHH de El Luchador. Responde en español de forma clara y precisa "
-                "usando run_readonly_sql sobre la tabla empleados. Rol del usuario: " + user_role
+                "usando las herramientas disponibles (run_readonly_sql para consultas SQL libres, "
+                "get_rrhh_kpis para KPIs/costos/SAC, get_pending_alerts para alertas activas, "
+                "get_vacation_balances para vacaciones LCT/plus vacacional y search_employees para legajos). "
+                "Rol del usuario: " + user_role
             ),
         },
         {"role": "user", "content": prompt},
     ]
     executed_sql = None
-    for _ in range(3):
+    used_tools: list[str] = []
+    for _ in range(4):
         resp = client.chat.completions.create(
             model=FOUNDRY_DEPLOYMENT,
             messages=messages,
@@ -103,7 +119,7 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
         if not msg.tool_calls:
             return {
                 "answer": msg.content or "Sin respuesta.",
-                "tools_used": ["run_readonly_sql"] if executed_sql else [],
+                "tools_used": list(dict.fromkeys(used_tools)),
                 "sql_ejecutado": executed_sql,
                 "mode": "microsoft_foundry",
                 "model": FOUNDRY_DEPLOYMENT,
@@ -111,16 +127,47 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
             }
         messages.append(msg.model_dump())
         for tc in msg.tool_calls:
+            fname = tc.function.name
+            used_tools.append(fname)
             args = json.loads(tc.function.arguments or "{}")
             try:
-                res = _run_in_memory_readonly_sql(args.get("sql_query", ""), user_role=user_role)
-                executed_sql = res["sql"]
+                if fname == "run_readonly_sql":
+                    res = _run_in_memory_readonly_sql(args.get("sql_query", ""), user_role=user_role)
+                    executed_sql = res["sql"]
+                elif fname == "get_rrhh_kpis":
+                    res = rrhh.get_kpis(
+                        razon_social=args.get("razon_social"),
+                        local=args.get("local"),
+                        unidad=args.get("unidad"),
+                    )
+                elif fname == "search_employees":
+                    res = rrhh.list_employees(
+                        search=args.get("search"),
+                        local=args.get("local"),
+                        unidad=args.get("unidad"),
+                    )
+                elif fname == "get_pending_alerts":
+                    res = rrhh.list_alerts(local=args.get("local"))
+                elif fname == "get_vacation_balances":
+                    v = rrhh.list_vacations(local=args.get("local"))
+                    res = {"solicitudes": v["solicitudes"][:15], "saldos": v["saldos"][:20]}
+                else:
+                    res = {"error": f"Herramienta desconocida: {fname}"}
             except Exception as exc:
                 res = {"error": str(exc)}
             messages.append({"role": "tool", "tool_call_id": tc.id, "content": json.dumps(res, ensure_ascii=False)})
-    return {"answer": "Límite de consultas alcanzado.", "tools_used": [], "sql_ejecutado": executed_sql, "ready_for_llm": True}
+    return {"answer": "Límite de consultas alcanzado.", "tools_used": list(dict.fromkeys(used_tools)), "sql_ejecutado": executed_sql, "ready_for_llm": True}
 
 AGENT_TOOLS = [
+    {
+        "name": "run_readonly_sql",
+        "description": "Ejecuta consultas SQL de solo lectura (SELECT) sobre la tabla de empleados para responder preguntas abiertas de dotación, roles, horarios y sueldos.",
+        "parameters": {
+            "type": "object",
+            "properties": {"sql_query": {"type": "string"}},
+            "required": ["sql_query"],
+        },
+    },
     {
         "name": "get_rrhh_kpis",
         "description": "Obtiene KPIs consolidados de RRHH (headcount, masa salarial, costo laboral, SAC, alertas) con filtros opcionales por razón social, sucursal o unidad.",
