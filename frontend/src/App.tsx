@@ -30,6 +30,7 @@ export default function App() {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selectedFromCommand, setSelectedFromCommand] = useState<Employee | null>(null);
   const [alertCount, setAlertCount] = useState(0);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [filters, setFilters] = useState<GlobalFilters>({
     razon_social: 'Todas',
     local: 'Todas',
@@ -56,6 +57,10 @@ export default function App() {
     api
       .getAlerts(filters.local)
       .then((res) => setAlertCount(res.items.filter((a) => a.estado !== 'Resuelto').length))
+      .catch(() => {});
+    api
+      .getRequests(filters.local, 'Pendiente')
+      .then((res) => setPendingRequestsCount(res.pendientes || 0))
       .catch(() => {});
   };
 
@@ -90,6 +95,7 @@ export default function App() {
         onToggleTheme={() => setDarkMode((d) => !d)}
         onOpenCommand={() => setCommandOpen(true)}
         alertCount={alertCount}
+        pendingRequestsCount={pendingRequestsCount}
       >
         {activeModule === 'dashboard' && (
           <DashboardPage filters={filters} onNavigate={setActiveModule} />

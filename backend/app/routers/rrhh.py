@@ -317,6 +317,10 @@ def get_kpis(
     emp_ids = {e["id"] for e in emps}
     vacaciones_pendientes = sum(
         1 for v in store.data.get("vacations", []) if v["employee_id"] in emp_ids and v["estado"] == "Pendiente"
+    ) + sum(
+        1
+        for r in store.data.get("employee_requests", [])
+        if r["employee_id"] in emp_ids and r["estado"] == "Pendiente" and r["tipo"] == "Vacaciones LCT"
     )
     vacaciones_aprobadas = sum(
         1 for v in store.data.get("vacations", []) if v["employee_id"] in emp_ids and v["estado"] == "Aprobada"

@@ -56,6 +56,7 @@ export function AppShell({
   onToggleTheme,
   onOpenCommand,
   alertCount,
+  pendingRequestsCount = 0,
   children,
 }: {
   activeModule: ModuleId;
@@ -66,6 +67,7 @@ export function AppShell({
   onToggleTheme: () => void;
   onOpenCommand: () => void;
   alertCount: number;
+  pendingRequestsCount?: number;
   children: React.ReactNode;
 }) {
   return (
@@ -111,6 +113,16 @@ export function AppShell({
                         <Icon className={cn('h-4 w-4', active ? 'text-white' : 'text-slate-400 group-hover:text-slate-600 dark:group-hover:text-slate-200')} />
                         {item.label}
                       </span>
+                      {item.id === 'requests' && pendingRequestsCount > 0 && (
+                        <span
+                          className={cn(
+                            'rounded-full px-1.5 py-0.5 text-[10px] font-bold',
+                            active ? 'bg-white/20 text-white' : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                          )}
+                        >
+                          {pendingRequestsCount}
+                        </span>
+                      )}
                       {item.id === 'alerts' && alertCount > 0 && (
                         <span
                           className={cn(
