@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
+  Bot,
   Building2,
   CalendarCheck2,
   ShieldAlert,
@@ -131,6 +132,7 @@ export function DashboardPage({
             Ver Legajos
           </Button>
           <Button size="sm" onClick={() => onNavigate('agents')}>
+            <Bot className="h-4 w-4" />
             Consultale a Lucha
           </Button>
         </div>
