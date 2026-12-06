@@ -71,7 +71,15 @@ export function PayrollPage({
                     <span className="font-mono text-xs font-bold text-blue-600 dark:text-blue-400">{a.id}</span>
                     <span className="font-semibold text-slate-900 dark:text-white">{a.nombre}</span>
                     <span className="font-mono text-sm font-bold tabular-nums">{formatARS(a.monto)}</span>
-                    <Badge variant={a.estado === 'Pagado' || a.estado === 'Aprobado' ? 'success' : 'warning'}>
+                    <Badge
+                      variant={
+                        a.estado === 'Pagado' || a.estado === 'Aprobado' || a.estado === 'Descontado'
+                          ? 'success'
+                          : a.estado === 'Rechazado'
+                          ? 'danger'
+                          : 'warning'
+                      }
+                    >
                       {a.estado}
                     </Badge>
                     {a.supera_tope_30 && (

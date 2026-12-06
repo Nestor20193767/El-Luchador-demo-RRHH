@@ -119,7 +119,7 @@ export default function App() {
         )}
         {activeModule === 'productivity' && <ProductivityPage filters={filters} />}
         {activeModule === 'alerts' && (
-          <AlertsPage filters={filters} onAlertsChanged={refreshAlerts} />
+          <AlertsPage filters={filters} employees={employees} onAlertsChanged={refreshAlerts} />
         )}
         {activeModule === 'audit' && <AuditPage />}
         {activeModule === 'agents' && <AgentsHubPage filters={filters} />}

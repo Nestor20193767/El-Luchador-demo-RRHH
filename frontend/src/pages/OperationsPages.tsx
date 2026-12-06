@@ -4,7 +4,7 @@ import { Bell, CheckCircle2, FileCheck2, Mail, MessageSquare, Plus, Send, Trendi
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import { formatARS } from '../lib/utils';
-import type { AlertItem, AuditEntry, GlobalFilters } from '../types/rrhh';
+import type { AlertItem, AuditEntry, Employee, GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Input, Select, Skeleton } from '../components/ui/primitives';
 
 export function ProductivityPage({ filters }: { filters: GlobalFilters }) {
@@ -78,9 +78,11 @@ export function ProductivityPage({ filters }: { filters: GlobalFilters }) {
 
 export function AlertsPage({
   filters,
+  employees = [],
   onAlertsChanged,
 }: {
   filters: GlobalFilters;
+  employees?: Employee[];
   onAlertsChanged: () => void;
 }) {
   const [alerts, setAlerts] = useState<any[]>([]);
@@ -91,6 +93,8 @@ export function AlertsPage({
   const [nuevoTipo, setNuevoTipo] = useState('Comunicado');
   const [nuevaSucursal, setNuevaSucursal] = useState('Todas');
   const [canal, setCanal] = useState('correo');
+  const [destinatarioTipo, setDestinatarioTipo] = useState<'todos' | 'empleado' | 'manual'>('todos');
+  const [destinatarioValor, setDestinatarioValor] = useState('');
   const [mensaje, setMensaje] = useState('');
   const [sending, setSending] = useState(false);
 
@@ -111,20 +115,22 @@ export function AlertsPage({
     if (!mensaje.trim()) return;
     setSending(true);
     try {
-      await api.createCustomAlert({
+      const created = await api.createCustomAlert({
         tipo: nuevoTipo,
         local: nuevaSucursal,
         canal,
+        destinatario_tipo: destinatarioTipo,
+        destinatario_valor: destinatarioValor,
         mensaje: mensaje.trim(),
         rol: filters.role,
       });
-      toast.success(
-        canal === 'ambos'
-          ? 'Notificación enviada por Correo y WhatsApp'
-          : canal === 'whatsapp'
-          ? 'Notificación enviada por WhatsApp'
-          : 'Notificación enviada por Correo (nestor.allende@outlook.com)'
-      );
+      if (created.enviada_correo) {
+        toast.success('Correo real enviado vía Azure Communication Services');
+      } else if (canal === 'whatsapp') {
+        toast.success('Notificación WhatsApp registrada');
+      } else {
+        toast.warning(created.email_detalle?.reason || 'Alerta registrada (correo pendiente de configuración ACS)');
+      }
       setMensaje('');
       load();
       onAlertsChanged();
@@ -191,7 +197,51 @@ export function AlertsPage({
               <option value="ambos">Correo + WhatsApp</option>
             </Select>
           </div>
-          <div className="md:col-span-4">
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs text-slate-500">Destinatario</label>
+            <Select
+              value={destinatarioTipo}
+              onChange={(e) => {
+                setDestinatarioTipo(e.target.value as any);
+                setDestinatarioValor('');
+              }}
+              className="w-full"
+            >
+              <option value="todos">Todos (YAML)</option>
+              <option value="empleado">Empleado específico</option>
+              <option value="manual">Correo / Nro. manual</option>
+            </Select>
+          </div>
+          {destinatarioTipo === 'empleado' && (
+            <div className="md:col-span-4">
+              <label className="mb-1 block text-xs text-slate-500">Seleccionar empleado</label>
+              <Select
+                value={destinatarioValor}
+                onChange={(e) => setDestinatarioValor(e.target.value)}
+                className="w-full"
+                required
+              >
+                <option value="">Elegir trabajador...</option>
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.id} · {emp.nombre} ({emp.local})
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+          {destinatarioTipo === 'manual' && (
+            <div className="md:col-span-4">
+              <label className="mb-1 block text-xs text-slate-500">Correo o número de WhatsApp</label>
+              <Input
+                value={destinatarioValor}
+                onChange={(e) => setDestinatarioValor(e.target.value)}
+                placeholder="Ej. correo@ejemplo.com o +54 9 11..."
+                required
+              />
+            </div>
+          )}
+          <div className={destinatarioTipo === 'todos' ? 'md:col-span-4' : 'md:col-span-10'}>
             <label className="mb-1 block text-xs text-slate-500">Mensaje</label>
             <Input
               value={mensaje}

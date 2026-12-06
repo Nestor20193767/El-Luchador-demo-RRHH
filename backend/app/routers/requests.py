@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.config import BASE_DIR, DIAS_SEMANA, DOTACION_MINIMA_DEFECTO
 from app.lct import ahora_ar_str, feriados_argentina, norm
+from app.notifier import send_email_acs
 from app.routers import rrhh
 
 router = APIRouter(prefix="/api/v1/requests", tags=["Solicitudes & Job"])
@@ -197,18 +198,42 @@ def create_public_request(payload: PublicRequestCreate):
         "observacion_resolucion": "",
     }
     rrhh.store.data.setdefault("employee_requests", []).insert(0, req_item)
+
+    # Envío real de correo vía Azure Communication Services
+    extra_txt = (
+        f"Monto solicitado: ARS {payload.monto_solicitado:,.0f}\n"
+        if payload.monto_solicitado
+        else (f"Horario solicitado: {payload.horario_solicitado}\n" if payload.horario_solicitado else "")
+    )
+    email_res = send_email_acs(
+        to_emails=emails,
+        subject=f"[El Luchador RRHH] Nueva solicitud {req_item['id']} — {payload.tipo} ({emp['nombre']})",
+        plain_text=(
+            f"Se registró una nueva solicitud en la plataforma de RRHH:\n\n"
+            f"Ticket: {req_item['id']}\n"
+            f"Empleado: {emp['nombre']} ({emp['id']})\n"
+            f"Sucursal / Unidad: {emp['local']} — {emp['unidad_negocio']}\n"
+            f"Tipo: {payload.tipo}\n"
+            f"Fecha solicitada: {payload.fecha}\n"
+            f"{extra_txt}"
+            f"Motivo: {payload.motivo or 'Sin motivo especificado'}\n\n"
+            f"Revisar y aprobar/rechazar en: https://witty-island-0859de90f.4.azurestaticapps.net"
+        ),
+    )
+
     rrhh.store.add_audit(
         usuario=emp["nombre"],
         rol="Empleado (Formulario Público)",
         accion="NUEVA_SOLICITUD_PUBLICA",
         entidad=req_item["id"],
-        detalle=f"{payload.tipo} para el {payload.fecha} ({emp['local']}). Destino correo: {', '.join(emails)}",
+        detalle=f"{payload.tipo} para el {payload.fecha} ({emp['local']}). Correo: {', '.join(emails)} (enviado={email_res.get('sent')})",
     )
     return {
         "status": "ok",
         "ticket": req_item["id"],
         "empleado": emp["nombre"],
         "notificado_a": emails,
+        "email_enviado": email_res.get("sent", False),
         "item": req_item,
     }
 
@@ -287,6 +312,18 @@ def resolve_request(req_id: str, payload: RequestResolution):
                     rol=payload.rol,
                 )
                 rrhh.store.update_vacation_status(vac["id"], "Aprobada", "", payload.usuario, payload.rol)
+    elif payload.estado == "Rechazada" and target["tipo"] == "Anticipo de Sueldo" and target.get("monto_solicitado"):
+        emp = next((e for e in rrhh.get_all_employees() if e["id"] == target["employee_id"]), None)
+        if emp:
+            adv = rrhh.store.create_advance(
+                employee=emp,
+                monto=float(target["monto_solicitado"]),
+                fecha_pago_prevista=target["fecha"],
+                motivo=target.get("motivo") or f"Rechazado vía {req_id}",
+                usuario=payload.usuario,
+                rol=payload.rol,
+            )
+            rrhh.store.update_advance_status(adv["id"], "Rechazado", payload.usuario, payload.rol)
 
     rrhh.store.add_audit(
         usuario=payload.usuario,

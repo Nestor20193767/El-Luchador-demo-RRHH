@@ -653,13 +653,50 @@ def resolve_alert(alert_id: str, payload: AlertAction):
 @router.post("/alerts/custom")
 def create_custom_alert(payload: dict[str, Any]):
     import uuid
+    from app.notifier import send_email_acs
+    from app.routers.requests import load_notifications_config
+
     canal = payload.get("canal", "correo")  # correo | whatsapp | ambos
     local = payload.get("local", "Todas")
     tipo = payload.get("tipo", "Comunicado")
     prioridad = payload.get("prioridad", "Media")
+    destinatario_tipo = payload.get("destinatario_tipo", "todos")  # todos | empleado | manual
+    destinatario_valor = str(payload.get("destinatario_valor", "")).strip()
     mensaje = str(payload.get("mensaje", "")).strip()
     if not mensaje:
         raise HTTPException(status_code=400, detail="El mensaje es obligatorio.")
+
+    cfg = load_notifications_config()
+    default_emails = cfg.get("notifications", {}).get("email", {}).get("recipients", ["nestor.allende@outlook.com"])
+    target_emails: list[str] = []
+    destinatario_label = "Todos (YAML)"
+
+    if destinatario_tipo == "manual" and destinatario_valor:
+        destinatario_label = destinatario_valor
+        if "@" in destinatario_valor:
+            target_emails = [destinatario_valor]
+        else:
+            target_emails = default_emails
+    elif destinatario_tipo == "empleado" and destinatario_valor:
+        emp = next((e for e in get_all_employees() if e["id"] == destinatario_valor), None)
+        destinatario_label = f"{emp['nombre']} ({emp['id']})" if emp else destinatario_valor
+        target_emails = default_emails
+    else:
+        target_emails = default_emails
+
+    email_result = {"sent": False, "reason": "Canal sin correo"}
+    if canal in ("correo", "ambos"):
+        email_result = send_email_acs(
+            to_emails=target_emails,
+            subject=f"[El Luchador RRHH] {tipo} — {destinatario_label}",
+            plain_text=(
+                f"Aviso desde el Centro de Alertas de El Luchador RRHH:\n\n"
+                f"Tipo: {tipo}\n"
+                f"Sucursal: {local}\n"
+                f"Destinatario: {destinatario_label}\n"
+                f"Mensaje:\n{mensaje}\n"
+            ),
+        )
 
     aid = f"ALR-MAN-{str(uuid.uuid4())[:6].upper()}"
     item = {
@@ -667,13 +704,14 @@ def create_custom_alert(payload: dict[str, Any]):
         "tipo": tipo,
         "prioridad": prioridad,
         "local": local,
-        "empleado": "Aviso RRHH",
-        "employee_id": None,
-        "mensaje": mensaje,
+        "empleado": destinatario_label,
+        "employee_id": destinatario_valor if destinatario_tipo == "empleado" else None,
+        "mensaje": f"[Para: {destinatario_label}] {mensaje}",
         "estado": "Pendiente",
         "canal": canal,
         "enviada_whatsapp": canal in ("whatsapp", "ambos"),
-        "enviada_correo": canal in ("correo", "ambos"),
+        "enviada_correo": email_result.get("sent", False),
+        "email_detalle": email_result,
     }
     store.data.setdefault("custom_alerts", []).insert(0, item)
     store.add_audit(
@@ -681,7 +719,7 @@ def create_custom_alert(payload: dict[str, Any]):
         rol=payload.get("rol", "Gerente de Recursos Humanos"),
         accion="CREAR_ALERTA_MANUAL",
         entidad=aid,
-        detalle=f"[{tipo}] Canal: {canal} | Sucursal: {local} | {mensaje[:80]}",
+        detalle=f"[{tipo}] Para: {destinatario_label} | Canal: {canal} | Email enviado: {email_result.get('sent')}",
     )
     return item
 
