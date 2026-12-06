@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Bell, CheckCircle2, FileCheck2, MessageSquare, TrendingUp } from 'lucide-react';
+import { Bell, CheckCircle2, FileCheck2, Mail, MessageSquare, Plus, Send, TrendingUp } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import { formatARS } from '../lib/utils';
 import type { AlertItem, AuditEntry, GlobalFilters } from '../types/rrhh';
-import { Badge, Button, Card, Skeleton } from '../components/ui/primitives';
+import { Badge, Button, Card, Input, Select, Skeleton } from '../components/ui/primitives';
 
 export function ProductivityPage({ filters }: { filters: GlobalFilters }) {
   const [items, setItems] = useState<any[]>([]);
@@ -83,8 +83,16 @@ export function AlertsPage({
   filters: GlobalFilters;
   onAlertsChanged: () => void;
 }) {
-  const [alerts, setAlerts] = useState<AlertItem[]>([]);
+  const [alerts, setAlerts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [tipoFiltro, setTipoFiltro] = useState('Todas');
+
+  // Form para crear nueva alerta/notificación
+  const [nuevoTipo, setNuevoTipo] = useState('Comunicado');
+  const [nuevaSucursal, setNuevaSucursal] = useState('Todas');
+  const [canal, setCanal] = useState('correo');
+  const [mensaje, setMensaje] = useState('');
+  const [sending, setSending] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -98,6 +106,35 @@ export function AlertsPage({
     load();
   }, [filters.local]);
 
+  const handleCreateCustom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mensaje.trim()) return;
+    setSending(true);
+    try {
+      await api.createCustomAlert({
+        tipo: nuevoTipo,
+        local: nuevaSucursal,
+        canal,
+        mensaje: mensaje.trim(),
+        rol: filters.role,
+      });
+      toast.success(
+        canal === 'ambos'
+          ? 'Notificación enviada por Correo y WhatsApp'
+          : canal === 'whatsapp'
+          ? 'Notificación enviada por WhatsApp'
+          : 'Notificación enviada por Correo (nestor.allende@outlook.com)'
+      );
+      setMensaje('');
+      load();
+      onAlertsChanged();
+    } catch (err: any) {
+      toast.error(err.message || 'No se pudo enviar la notificación');
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleAction = async (id: string, estado: string, whatsapp: boolean) => {
     await api.resolveAlert(id, { estado, enviar_whatsapp: whatsapp, rol: filters.role });
     toast.success(whatsapp ? 'Notificación WhatsApp enviada (simulación)' : `Alerta marcada como ${estado}`);
@@ -105,22 +142,94 @@ export function AlertsPage({
     onAlertsChanged();
   };
 
+  const tiposDisponibles = ['Todas', ...Array.from(new Set(alerts.map((a) => a.tipo)))];
+  const filtered = tipoFiltro === 'Todas' ? alerts : alerts.filter((a) => a.tipo === tipoFiltro);
+
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
       <div>
-        <Badge variant="primary">Motor de Alertas & WhatsApp Business</Badge>
+        <Badge variant="primary">Motor de Alertas · Correo & WhatsApp</Badge>
         <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
           Centro de Alertas Operativas
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Gestión centralizada de vencimientos, aprobaciones pendientes y notificaciones vía WhatsApp Cloud API.
+          Centraliza notificaciones de nuevas solicitudes (por tipo), vencimientos de ART/domicilio y envíos manuales por Correo o WhatsApp.
         </p>
+      </div>
+
+      {/* Crear y enviar nueva notificación */}
+      <Card className="p-5">
+        <h3 className="mb-3 flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+          <Plus className="h-4 w-4 text-blue-500" /> Crear y Enviar Nueva Notificación / Aviso
+        </h3>
+        <form onSubmit={handleCreateCustom} className="grid gap-3 md:grid-cols-12">
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs text-slate-500">Tipo</label>
+            <Select value={nuevoTipo} onChange={(e) => setNuevoTipo(e.target.value)} className="w-full">
+              <option value="Comunicado">Comunicado</option>
+              <option value="Solicitud de Feriado">Feriado</option>
+              <option value="Cambio de Horario">Horario</option>
+              <option value="Anticipo de Sueldo">Anticipo</option>
+              <option value="Cobertura">Cobertura</option>
+            </Select>
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs text-slate-500">Sucursal</label>
+            <Select value={nuevaSucursal} onChange={(e) => setNuevaSucursal(e.target.value)} className="w-full">
+              <option value="Todas">Todas</option>
+              <option value="Entrada">Entrada</option>
+              <option value="Ruta 26">Ruta 26</option>
+              <option value="Colectora">Colectora</option>
+              <option value="Savio">Savio</option>
+            </Select>
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs text-slate-500">Canal de envío</label>
+            <Select value={canal} onChange={(e) => setCanal(e.target.value)} className="w-full">
+              <option value="correo">Solo Correo</option>
+              <option value="whatsapp">Solo WhatsApp</option>
+              <option value="ambos">Correo + WhatsApp</option>
+            </Select>
+          </div>
+          <div className="md:col-span-4">
+            <label className="mb-1 block text-xs text-slate-500">Mensaje</label>
+            <Input
+              value={mensaje}
+              onChange={(e) => setMensaje(e.target.value)}
+              placeholder="Ej. Recordatorio: confirmar turnos del feriado..."
+              required
+            />
+          </div>
+          <div className="flex items-end md:col-span-2">
+            <Button type="submit" className="w-full" disabled={sending}>
+              <Send className="h-3.5 w-3.5" /> {sending ? '...' : 'Enviar'}
+            </Button>
+          </div>
+        </form>
+      </Card>
+
+      {/* Filtros por tipo */}
+      <div className="flex flex-wrap gap-2">
+        {tiposDisponibles.map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => setTipoFiltro(t)}
+            className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+              tipoFiltro === t
+                ? 'bg-blue-600 text-white'
+                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            {t}
+          </button>
+        ))}
       </div>
 
       <div className="space-y-3">
         {loading
           ? Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-24 w-full" />)
-          : alerts.map((a) => (
+          : filtered.map((a) => (
               <Card key={a.id} className="flex flex-wrap items-center justify-between gap-4 p-4">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -131,11 +240,14 @@ export function AlertsPage({
                     >
                       {a.prioridad}
                     </Badge>
-                    <Badge variant="outline">{a.tipo}</Badge>
+                    <Badge variant="primary">{a.tipo}</Badge>
                     <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">{a.local}</span>
-                    {a.enviada_whatsapp && (
-                      <Badge variant="success">WhatsApp enviado</Badge>
+                    {a.enviada_correo && (
+                      <Badge variant="outline">
+                        <Mail className="h-3 w-3 text-blue-500" /> Correo
+                      </Badge>
                     )}
+                    {a.enviada_whatsapp && <Badge variant="success">WhatsApp enviado</Badge>}
                   </div>
                   <p className="text-sm text-slate-800 dark:text-slate-100">{a.mensaje}</p>
                 </div>

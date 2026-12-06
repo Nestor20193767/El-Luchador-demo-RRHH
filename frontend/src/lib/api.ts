@@ -109,6 +109,11 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  createCustomAlert: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/alerts/custom', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getAudit: (limit = 100) =>
     request<{ items: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`),
   getProductivity: (local?: string) =>

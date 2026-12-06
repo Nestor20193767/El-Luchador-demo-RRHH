@@ -111,6 +111,44 @@ def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
     alerts: list[dict[str, Any]] = []
     states = store.data.get("alerts_state", {})
 
+    # 0. Solicitudes públicas/pendientes de empleados (separadas por tipo exacto)
+    for req in store.data.get("employee_requests", []):
+        if req["estado"] == "Pendiente":
+            aid = f"ALR-REQ-{req['id']}"
+            st = states.get(aid, {})
+            extra = (
+                f" — Monto: ARS {req['monto_solicitado']:,.0f}"
+                if req.get("monto_solicitado")
+                else (f" — {req['horario_solicitado']}" if req.get("horario_solicitado") else "")
+            )
+            alerts.append(
+                {
+                    "id": aid,
+                    "tipo": req["tipo"],
+                    "prioridad": "Alta",
+                    "local": req["local"],
+                    "empleado": req["nombre"],
+                    "employee_id": req["employee_id"],
+                    "mensaje": f"Nueva solicitud {req['id']} de {req['nombre']} ({req['unidad_negocio']}) para el {req['fecha']}{extra}.",
+                    "estado": st.get("estado", "Pendiente"),
+                    "enviada_whatsapp": st.get("enviada_whatsapp", False),
+                    "enviada_correo": True,
+                    "whatsapp_enviado_en": st.get("whatsapp_enviado_en"),
+                }
+            )
+
+    # 0b. Alertas / comunicados manuales creados desde el Centro de Alertas
+    for custom in store.data.get("custom_alerts", []):
+        aid = custom["id"]
+        st = states.get(aid, {})
+        alerts.append(
+            {
+                **custom,
+                "estado": st.get("estado", custom.get("estado", "Pendiente")),
+                "enviada_whatsapp": st.get("enviada_whatsapp", custom.get("enviada_whatsapp", False)),
+            }
+        )
+
     # 1. Vacaciones pendientes
     for vac in store.data.get("vacations", []):
         if vac["estado"] == "Pendiente":
@@ -606,6 +644,42 @@ def resolve_alert(alert_id: str, payload: AlertAction):
         usuario=payload.usuario,
         rol=payload.rol,
     )
+
+
+@router.post("/alerts/custom")
+def create_custom_alert(payload: dict[str, Any]):
+    import uuid
+    canal = payload.get("canal", "correo")  # correo | whatsapp | ambos
+    local = payload.get("local", "Todas")
+    tipo = payload.get("tipo", "Comunicado")
+    prioridad = payload.get("prioridad", "Media")
+    mensaje = str(payload.get("mensaje", "")).strip()
+    if not mensaje:
+        raise HTTPException(status_code=400, detail="El mensaje es obligatorio.")
+
+    aid = f"ALR-MAN-{str(uuid.uuid4())[:6].upper()}"
+    item = {
+        "id": aid,
+        "tipo": tipo,
+        "prioridad": prioridad,
+        "local": local,
+        "empleado": "Aviso RRHH",
+        "employee_id": None,
+        "mensaje": mensaje,
+        "estado": "Pendiente",
+        "canal": canal,
+        "enviada_whatsapp": canal in ("whatsapp", "ambos"),
+        "enviada_correo": canal in ("correo", "ambos"),
+    }
+    store.data.setdefault("custom_alerts", []).insert(0, item)
+    store.add_audit(
+        usuario=payload.get("usuario", "Administrador"),
+        rol=payload.get("rol", "Gerente de Recursos Humanos"),
+        accion="CREAR_ALERTA_MANUAL",
+        entidad=aid,
+        detalle=f"[{tipo}] Canal: {canal} | Sucursal: {local} | {mensaje[:80]}",
+    )
+    return item
 
 
 @router.get("/audit")
