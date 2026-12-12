@@ -6,6 +6,7 @@ import { api } from './lib/api';
 import { AgentsHubPage } from './pages/AgentsHubPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EmployeesPage } from './pages/EmployeesPage';
+import { MonitorPage } from './pages/MonitorPage';
 import { AlertsPage, AuditPage, ProductivityPage } from './pages/OperationsPages';
 import { PayrollPage } from './pages/PayrollPage';
 import { PublicRequestPage } from './pages/PublicRequestPage';
@@ -26,6 +27,7 @@ export default function App() {
 
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [darkMode, setDarkMode] = useState(true);
+  const [anonymize, setAnonymize] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selectedFromCommand, setSelectedFromCommand] = useState<Employee | null>(null);
@@ -93,12 +95,17 @@ export default function App() {
         onFiltersChange={setFilters}
         darkMode={darkMode}
         onToggleTheme={() => setDarkMode((d) => !d)}
+        anonymize={anonymize}
+        onToggleAnonymize={() => setAnonymize((a) => !a)}
         onOpenCommand={() => setCommandOpen(true)}
         alertCount={alertCount}
         pendingRequestsCount={pendingRequestsCount}
       >
         {activeModule === 'dashboard' && (
           <DashboardPage filters={filters} onNavigate={setActiveModule} />
+        )}
+        {activeModule === 'monitor' && (
+          <MonitorPage filters={filters} anonymize={anonymize} />
         )}
         {activeModule === 'employees' && (
           <EmployeesPage

@@ -140,4 +140,20 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  getAbsenteeismMonitor: (f: Partial<GlobalFilters>, anonymize = false) =>
+    request<any>(
+      `/api/v1/monitor/absenteeism${buildQuery({
+        razon_social: f.razon_social,
+        local: f.local,
+        anonymize: anonymize ? 'true' : 'false',
+      })}`
+    ),
+  getSanitaryMonitor: (f: Partial<GlobalFilters>, anonymize = false) =>
+    request<any>(
+      `/api/v1/monitor/sanitary${buildQuery({
+        razon_social: f.razon_social,
+        local: f.local,
+        anonymize: anonymize ? 'true' : 'false',
+      })}`
+    ),
 };

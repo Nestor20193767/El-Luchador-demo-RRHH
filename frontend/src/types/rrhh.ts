@@ -202,6 +202,7 @@ export interface GlobalFilters {
 
 export type ModuleId =
   | 'dashboard'
+  | 'monitor'
   | 'employees'
   | 'schedule'
   | 'requests'

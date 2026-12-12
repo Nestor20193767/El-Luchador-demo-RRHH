@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import STATE_PATH
+from .database import load_sql_state, save_sql_state
 from .lct import ahora_ar_str, hoy_ar
 
 
@@ -24,7 +25,10 @@ class RuntimeStateStore:
         self._load()
 
     def _load(self) -> None:
-        if self.path.exists():
+        sql_loaded = load_sql_state()
+        if isinstance(sql_loaded, dict):
+            self.data.update(sql_loaded)
+        elif self.path.exists():
             try:
                 loaded = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(loaded, dict):
@@ -37,15 +41,19 @@ class RuntimeStateStore:
                 rol="Administrador General",
                 accion="INICIALIZACION",
                 entidad="Plataforma RRHH",
-                detalle="Backend FastAPI inicializado con origen local sueldos.xlsx (preparado para Microsoft Fabric).",
+                detalle="Backend FastAPI inicializado con persistencia SQL (Azure SQL / SQLite).",
             )
 
     def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(
-            json.dumps(self.data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        save_sql_state(self.data)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.write_text(
+                json.dumps(self.data, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
 
     def add_audit(self, usuario: str, rol: str, accion: str, entidad: str, detalle: str) -> dict[str, Any]:
         entry = {

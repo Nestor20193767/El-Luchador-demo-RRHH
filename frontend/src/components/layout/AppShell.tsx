@@ -1,11 +1,14 @@
 import React from 'react';
 import {
+  Activity,
   Bell,
   Bot,
   Building2,
   CalendarDays,
   CreditCard,
   Database,
+  Eye,
+  EyeOff,
   FileCheck2,
   Inbox,
   LayoutDashboard,
@@ -29,6 +32,7 @@ const NAV_GROUPS: {
     title: 'Operación RRHH',
     items: [
       { id: 'dashboard', label: 'Resumen Ejecutivo', icon: LayoutDashboard },
+      { id: 'monitor', label: 'Monitor V4', icon: Activity },
       { id: 'employees', label: 'Legajos Digitales', icon: Users },
       { id: 'schedule', label: 'Turnos & Feriados', icon: CalendarDays },
       { id: 'requests', label: 'Solicitudes', icon: Inbox },
@@ -54,6 +58,8 @@ export function AppShell({
   onFiltersChange,
   darkMode,
   onToggleTheme,
+  anonymize = false,
+  onToggleAnonymize,
   onOpenCommand,
   alertCount,
   pendingRequestsCount = 0,
@@ -65,6 +71,8 @@ export function AppShell({
   onFiltersChange: (next: GlobalFilters) => void;
   darkMode: boolean;
   onToggleTheme: () => void;
+  anonymize?: boolean;
+  onToggleAnonymize?: () => void;
   onOpenCommand: () => void;
   alertCount: number;
   pendingRequestsCount?: number;
@@ -224,6 +232,22 @@ export function AppShell({
                 <option value="Asesor Laboral / Auditor">Auditor Laboral</option>
               </Select>
             </div>
+
+            {onToggleAnonymize && (
+              <button
+                onClick={onToggleAnonymize}
+                title={anonymize ? 'Mostrar nombres reales' : 'Modo Privacidad (ocultar nombres en presentaciones)'}
+                className={cn(
+                  'flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors cursor-pointer',
+                  anonymize
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
+                )}
+              >
+                {anonymize ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">{anonymize ? 'Privado' : 'Nombres'}</span>
+              </button>
+            )}
 
             <button
               onClick={onToggleTheme}
