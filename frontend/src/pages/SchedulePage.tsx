@@ -510,7 +510,72 @@ export function SchedulePage({
             ))}
           </div>
         ) : viewMode === 'hours' ? (
-          <div className="overflow-x-auto">
+          <>
+            {/* Vista Mobile: Agenda vertical por día */}
+            <div className="space-y-3 p-3 md:hidden">
+              {data.fechas.map((f, fIdx) => (
+                <div
+                  key={f.fecha}
+                  className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50"
+                >
+                  <div className="mb-2.5 flex items-center justify-between border-b border-slate-200/70 pb-2 dark:border-slate-800">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      {f.dia_semana} {f.fecha.slice(8, 10)}/{f.fecha.slice(5, 7)}
+                    </div>
+                    {f.es_feriado && (
+                      <Badge variant="warning" className="text-[10px]">
+                        Feriado AR
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="space-y-2.5">
+                    {TIME_SLOTS.map((slot) => {
+                      const assigned = data.matrix
+                        .map((row) => ({ row, cell: row.cells[fIdx] }))
+                        .filter(({ cell }) => cell && classifySlot(cell.turno, cell.tipo) === slot.key);
+                      if (assigned.length === 0) return null;
+                      return (
+                        <div key={slot.key}>
+                          <div className="mb-1 text-[11px] font-semibold text-slate-500">
+                            {slot.label} <span className="font-mono text-[10px]">({slot.hours})</span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {assigned.map(({ row, cell }) => (
+                              <button
+                                key={row.employee_id}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedShift({
+                                    employee_id: row.employee_id,
+                                    nombre: row.nombre,
+                                    local: row.local,
+                                    unidad_negocio: row.unidad_negocio,
+                                    rol: row.rol,
+                                    fecha: cell.fecha,
+                                    dia_semana: f.dia_semana,
+                                    es_feriado: cell.es_feriado,
+                                    feriado_nombre: cell.feriado_nombre,
+                                    turno: cell.turno,
+                                    tipo: cell.tipo,
+                                    reemplazo_por: cell.reemplazo_por,
+                                  })
+                                }
+                                className={`rounded-lg border px-2.5 py-1.5 text-left text-[11px] font-semibold cursor-pointer ${slot.color}`}
+                              >
+                                {row.nombre}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Vista Desktop: Tabla por Franja Horaria */}
+            <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 bg-slate-50/80 dark:border-slate-800 dark:bg-slate-900/60">
                 <tr>
@@ -591,6 +656,7 @@ export function SchedulePage({
               </tbody>
             </table>
           </div>
+          </>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">

@@ -192,7 +192,7 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
         </Card>
       ) : (
       /* Chat container */
-      <Card className="flex h-[68vh] min-h-[500px] flex-col overflow-hidden">
+      <Card className="flex h-[calc(100dvh-13rem)] min-h-[460px] flex-col overflow-hidden sm:h-[68vh]">
         {/* Messages */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {messages.map((m) => (
@@ -318,14 +318,14 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
         </div>
 
         {/* Quick prompts */}
-        <div className="flex flex-wrap gap-2 border-t border-slate-200/70 bg-slate-50/60 px-5 py-2.5 dark:border-slate-800/70 dark:bg-slate-900/40">
+        <div className="flex flex-nowrap gap-2 overflow-x-auto border-t border-slate-200/70 bg-slate-50/60 px-4 py-2.5 sm:flex-wrap sm:px-5 dark:border-slate-800/70 dark:bg-slate-900/40">
           {QUICK_PROMPTS.map((q) => (
             <button
               key={q}
               type="button"
               disabled={loading}
               onClick={() => sendPrompt(q)}
-              className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition-colors hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-400 cursor-pointer disabled:opacity-50"
+              className="shrink-0 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition-colors hover:border-blue-400 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-400 cursor-pointer disabled:opacity-50"
             >
               {q}
             </button>

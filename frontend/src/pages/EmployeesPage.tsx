@@ -116,7 +116,48 @@ export function EmployeesPage({
       </div>
 
       <Card className="overflow-hidden">
-        <div className="overflow-x-auto">
+        {/* Vista Mobile: Tarjetas limpias */}
+        <div className="divide-y divide-slate-200/70 md:hidden dark:divide-slate-800/70">
+          {loading
+            ? Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="p-4">
+                  <Skeleton className="h-16 w-full" />
+                </div>
+              ))
+            : employees.map((emp) => (
+                <button
+                  key={emp.id}
+                  type="button"
+                  onClick={() => setSelected(emp)}
+                  className="flex w-full items-center justify-between gap-3 p-4 text-left hover:bg-blue-50/50 dark:hover:bg-blue-500/10 cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] font-bold text-blue-600 dark:text-blue-400">
+                        {emp.id}
+                      </span>
+                      <span className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                        {anonymize ? `Trabajador ${emp.id}` : emp.nombre}
+                      </span>
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      {emp.local} · {emp.unidad_negocio} ({emp.rol})
+                    </div>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <div className="font-mono text-xs font-bold text-slate-900 dark:text-white">
+                      {formatARS(emp.mensual_ars)}
+                    </div>
+                    <Badge variant="success" className="mt-1 text-[10px]">
+                      {emp.dias_vacaciones_lct ?? '—'}d LCT
+                    </Badge>
+                  </div>
+                </button>
+              ))}
+        </div>
+
+        {/* Vista Desktop: Tabla */}
+        <div className="hidden overflow-x-auto md:block">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
               <tr>
