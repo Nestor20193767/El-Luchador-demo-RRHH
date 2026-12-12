@@ -9,10 +9,12 @@ import { Badge, Button, Card, Drawer, Input, Skeleton } from '../components/ui/p
 
 export function EmployeesPage({
   filters,
+  anonymize = false,
   initialSelected,
   onClearInitial,
 }: {
   filters: GlobalFilters;
+  anonymize?: boolean;
   initialSelected?: Employee | null;
   onClearInitial?: () => void;
 }) {
@@ -146,9 +148,11 @@ export function EmployeesPage({
                         {emp.id}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900 dark:text-white">{emp.nombre}</div>
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {anonymize ? `Trabajador ${emp.id}` : emp.nombre}
+                        </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400">
-                          DNI: {emp.dni || 'Sin registrar'}
+                          DNI: {anonymize ? '••••••••' : emp.dni || 'Sin registrar'}
                         </div>
                       </td>
                       <td className="px-4 py-3">

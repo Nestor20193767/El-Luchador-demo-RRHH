@@ -110,6 +110,7 @@ export default function App() {
         {activeModule === 'employees' && (
           <EmployeesPage
             filters={filters}
+            anonymize={anonymize}
             initialSelected={selectedFromCommand}
             onClearInitial={() => setSelectedFromCommand(null)}
           />

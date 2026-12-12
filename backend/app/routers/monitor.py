@@ -2,10 +2,22 @@ from datetime import date
 from typing import Any, Optional
 from fastapi import APIRouter
 
-from app.database import AusentismoEventoSQL, LibretaSanitariaSQL, SessionLocal
+from app.database import AusentismoEventoSQL, LibretaSanitariaSQL, SessionLocal, init_sql_database
 from app.lct import hoy_ar
+from app.routers import rrhh
 
 router = APIRouter(prefix="/api/v1/monitor", tags=["Monitor Gerencial V4"])
+
+_tables_ready = False
+
+
+def _ensure_tables() -> None:
+    global _tables_ready
+    if _tables_ready:
+        return
+    res = init_sql_database(rrhh.repo.load_employees())
+    if res.get("ok"):
+        _tables_ready = True
 
 
 def _mask_name(emp_id: str, nombre: str, anonymize: bool) -> str:
@@ -21,6 +33,7 @@ def get_absenteeism_monitor(
     anonymize: bool = False,
 ):
     """Monitor Gerencial de Ausentismo (Top 10 por razón social, tendencia mensual y ETC)."""
+    _ensure_tables()
     db = SessionLocal()
     try:
         q = db.query(AusentismoEventoSQL)
@@ -96,6 +109,7 @@ def get_sanitary_certificates(
     anonymize: bool = False,
 ):
     """Control de Libretas Sanitarias (vencidas, próximas a vencer en 30 días y vigentes)."""
+    _ensure_tables()
     db = SessionLocal()
     try:
         q = db.query(LibretaSanitariaSQL)
