@@ -6,7 +6,10 @@ import {
   Building2,
   CalendarDays,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
+  LayoutGrid,
   PlusCircle,
   RefreshCw,
   Sparkles,
@@ -43,6 +46,30 @@ function parseTurnoLabel(turno: string): { title: string; hours: string } {
   return { title: turno, hours: '' };
 }
 
+const MESES_CAL = [
+  'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+  'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+];
+
+const TIME_SLOTS = [
+  { key: 'apertura', label: 'Apertura', hours: '07:00-15:00', color: 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300' },
+  { key: 'cortado', label: 'Cortado', hours: '08:30-12:30 / 16:30-20:30', color: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-700 dark:text-cyan-300' },
+  { key: 'refuerzo', label: 'Refuerzo / Otro', hours: '10:00-18:00', color: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300' },
+  { key: 'cierre', label: 'Cierre', hours: '14:00-22:00', color: 'border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300' },
+  { key: 'licencia', label: 'Vacaciones / Licencias', hours: 'LCT / Médica', color: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300' },
+  { key: 'descanso', label: 'Descanso', hours: 'Franco semanal', color: 'border-slate-300 bg-slate-100 text-slate-600 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-400' },
+];
+
+function classifySlot(turno: string, tipo: string): string {
+  if (tipo === 'licencia') return 'licencia';
+  if (tipo === 'descanso' || turno.toLowerCase().includes('descanso')) return 'descanso';
+  const t = turno.toLowerCase();
+  if (t.includes('apertura') || t.includes('07:00')) return 'apertura';
+  if (t.includes('cortado') || t.includes('08:30')) return 'cortado';
+  if (t.includes('cierre') || t.includes('14:00')) return 'cierre';
+  return 'refuerzo';
+}
+
 export function SchedulePage({
   filters,
   employees,
@@ -52,9 +79,24 @@ export function SchedulePage({
 }) {
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [days, setDays] = useState(7);
+  const [viewMode, setViewMode] = useState<'hours' | 'employees'>('hours');
   const [data, setData] = useState<ScheduleResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedShift, setSelectedShift] = useState<SelectedShift | null>(null);
+
+  const currentYear = Number(startDate.slice(0, 4)) || 2026;
+  const currentMonth = Number(startDate.slice(5, 7)) - 1;
+
+  const shiftDays = (delta: number) => {
+    const d = new Date(startDate + 'T12:00:00');
+    d.setDate(d.getDate() + delta);
+    setStartDate(d.toISOString().slice(0, 10));
+  };
+
+  const selectMonth = (year: number, monthIdx: number) => {
+    const m = String(monthIdx + 1).padStart(2, '0');
+    setStartDate(`${year}-${m}-01`);
+  };
 
   // Global assignment panel state
   const [assignEmpId, setAssignEmpId] = useState('');
@@ -204,16 +246,83 @@ export function SchedulePage({
             Asigna horarios de forma global cotejando vacaciones y compañeros, o haz clic en cualquier celda.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-xl border border-slate-200 bg-white p-0.5 dark:border-slate-800 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setViewMode('hours')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                viewMode === 'hours'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              <LayoutGrid className="mr-1 inline h-3.5 w-3.5" />
+              Por Horario
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('employees')}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                viewMode === 'employees'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              <Users className="mr-1 inline h-3.5 w-3.5" />
+              Por Trabajador
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <Button type="button" variant="outline" size="sm" onClick={() => shiftDays(-days)} title="Período anterior">
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setStartDate(new Date().toISOString().slice(0, 10))}
+            >
+              Hoy
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => shiftDays(days)} title="Período siguiente">
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+
+          <Select
+            value={currentMonth}
+            onChange={(e) => selectMonth(currentYear, Number(e.target.value))}
+            className="h-9 text-xs"
+          >
+            {MESES_CAL.map((m, idx) => (
+              <option key={m} value={idx}>
+                {m}
+              </option>
+            ))}
+          </Select>
+
+          <Select
+            value={currentYear}
+            onChange={(e) => selectMonth(Number(e.target.value), currentMonth)}
+            className="h-9 text-xs"
+          >
+            <option value={2026}>2026</option>
+            <option value={2027}>2027</option>
+          </Select>
+
           <Input
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="w-40"
+            className="w-36 text-xs"
           />
-          <Select value={days} onChange={(e) => setDays(Number(e.target.value))}>
-            <option value={7}>Vista 7 días</option>
-            <option value={14}>Vista 14 días</option>
+
+          <Select value={days} onChange={(e) => setDays(Number(e.target.value))} className="h-9 text-xs">
+            <option value={7}>7 días</option>
+            <option value={14}>14 días</option>
+            <option value={31}>Mes completo</option>
           </Select>
         </div>
       </div>
@@ -392,13 +501,95 @@ export function SchedulePage({
         </div>
       )}
 
-      {/* Matriz */}
+      {/* Matriz / Calendario */}
       <Card className="overflow-hidden">
         {loading || !data ? (
           <div className="space-y-3 p-5">
             {Array.from({ length: 6 }).map((_, i) => (
               <Skeleton key={i} className="h-10 w-full" />
             ))}
+          </div>
+        ) : viewMode === 'hours' ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50/80 dark:border-slate-800 dark:bg-slate-900/60">
+                <tr>
+                  <th className="sticky left-0 z-10 min-w-[175px] bg-slate-50 px-4 py-3 font-semibold text-slate-600 dark:bg-slate-900 dark:text-slate-300">
+                    Franja Horaria
+                  </th>
+                  {data.fechas.map((f) => (
+                    <th key={f.fecha} className="min-w-[155px] px-2.5 py-3 text-center">
+                      <div className="font-semibold text-slate-800 dark:text-slate-200">
+                        {f.dia_semana.slice(0, 3)} {f.fecha.slice(8, 10)}/{f.fecha.slice(5, 7)}
+                      </div>
+                      {f.es_feriado && (
+                        <span
+                          title={f.feriado_nombre || 'Feriado Nacional'}
+                          className="mt-0.5 inline-block rounded bg-orange-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-orange-600 dark:text-orange-400"
+                        >
+                          Feriado AR
+                        </span>
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+                {TIME_SLOTS.map((slot) => (
+                  <tr key={slot.key} className="align-top">
+                    <td className="sticky left-0 z-10 bg-white px-4 py-3 dark:bg-[#111623]">
+                      <div className="font-bold text-slate-900 dark:text-white">{slot.label}</div>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-500">{slot.hours}</div>
+                    </td>
+                    {data.fechas.map((f, fIdx) => {
+                      const assigned = data.matrix
+                        .map((row) => ({ row, cell: row.cells[fIdx] }))
+                        .filter(({ cell }) => cell && classifySlot(cell.turno, cell.tipo) === slot.key);
+                      return (
+                        <td key={f.fecha} className="p-2">
+                          <div className="flex flex-col gap-1.5">
+                            {assigned.length === 0 ? (
+                              <span className="py-2 text-center text-[11px] text-slate-400">—</span>
+                            ) : (
+                              assigned.map(({ row, cell }) => (
+                                <button
+                                  key={row.employee_id}
+                                  type="button"
+                                  onClick={() =>
+                                    setSelectedShift({
+                                      employee_id: row.employee_id,
+                                      nombre: row.nombre,
+                                      local: row.local,
+                                      unidad_negocio: row.unidad_negocio,
+                                      rol: row.rol,
+                                      fecha: cell.fecha,
+                                      dia_semana: f.dia_semana,
+                                      es_feriado: cell.es_feriado,
+                                      feriado_nombre: cell.feriado_nombre,
+                                      turno: cell.turno,
+                                      tipo: cell.tipo,
+                                      reemplazo_por: cell.reemplazo_por,
+                                    })
+                                  }
+                                  className={`w-full rounded-lg border px-2.5 py-1.5 text-left transition-all hover:scale-[1.02] hover:shadow-xs cursor-pointer ${slot.color}`}
+                                >
+                                  <div className="truncate text-[11px] font-bold leading-tight">
+                                    {row.nombre}
+                                  </div>
+                                  <div className="truncate text-[10px] opacity-80">
+                                    {row.local} · {row.unidad_negocio}
+                                  </div>
+                                </button>
+                              ))
+                            )}
+                          </div>
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
           <div className="overflow-x-auto">

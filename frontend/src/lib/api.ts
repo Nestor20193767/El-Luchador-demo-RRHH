@@ -118,6 +118,7 @@ export const api = {
     request<{ items: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`),
   getProductivity: (local?: string) =>
     request<{ items: any[] }>(`/api/v1/productivity${buildQuery({ local })}`),
+  getAgentStatus: () => request<any>('/api/v1/agents/status'),
   getAgentManifest: () => request<any>('/api/v1/agents/manifest'),
   getAgentTools: () => request<{ tools: any[] }>('/api/v1/agents/tools'),
   queryAgent: (prompt: string, filters?: Partial<GlobalFilters>) =>

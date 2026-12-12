@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { BarChart3, Bot, RotateCcw, Send, Sparkles, User } from 'lucide-react';
+import { BarChart3, Bot, Lock, Mail, RotateCcw, Send, Sparkles, User } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -64,7 +64,12 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
+  const [license, setLicense] = useState<any>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api.getAgentStatus().then(setLicense).catch(() => {});
+  }, []);
 
   const sendPrompt = async (text: string) => {
     const clean = text.trim();
@@ -114,9 +119,16 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Badge variant="primary">
-            <Sparkles className="h-3 w-3" /> Asistente Inteligente
-          </Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="primary">
+              <Sparkles className="h-3 w-3" /> Asistente Inteligente
+            </Badge>
+            {license && !license.licensed && !license.expired && (
+              <Badge variant="outline">
+                Prueba activa hasta {license.trial_until?.split('-').reverse().join('/')}
+              </Badge>
+            )}
+          </div>
           <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
             Lucha · Asistente de Recursos Humanos
           </h1>
@@ -125,17 +137,61 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
           </p>
         </div>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => setMessages([WELCOME_MESSAGE])}
-          disabled={loading}
-        >
-          <RotateCcw className="h-3.5 w-3.5" /> Nueva conversación
-        </Button>
+        {!license?.expired && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setMessages([WELCOME_MESSAGE])}
+            disabled={loading}
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Nueva conversación
+          </Button>
+        )}
       </div>
 
-      {/* Chat container */}
+      {/* Pantalla amigable cuando vence la prueba de Lucha */}
+      {license?.expired ? (
+        <Card className="relative overflow-hidden p-8 sm:p-12 text-center">
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-blue-600/10 via-transparent to-orange-500/10" />
+          <div className="relative mx-auto max-w-lg space-y-5">
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-600 to-orange-500 text-white shadow-lg shadow-blue-600/25">
+              <Bot className="h-8 w-8" />
+            </div>
+            <div className="flex justify-center">
+              <Badge variant="warning">
+                <Lock className="h-3 w-3" /> Período de prueba finalizado
+              </Badge>
+            </div>
+            <h2 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+              ¡Si te gustó interactuar con Lucha, contáctate con el equipo para adquirirla!
+            </h2>
+            <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+              Tu demostración gratuita de Lucha finalizó el{' '}
+              <span className="font-mono font-semibold">
+                {license.trial_until?.split('-').reverse().join('/')}
+              </span>
+              . Activa el módulo de Inteligencia Artificial para seguir consultando KPIs, costos laborales,
+              horarios y gráficos interactivos en lenguaje natural.
+            </p>
+            <div className="grid gap-2 text-left text-xs sm:grid-cols-2">
+              <div className="rounded-xl border border-slate-200/80 bg-white/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                <span className="font-bold text-blue-600 dark:text-blue-400">Consultas ilimitadas</span> sobre nómina, sucursales y vacaciones LCT.
+              </div>
+              <div className="rounded-xl border border-slate-200/80 bg-white/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                <span className="font-bold text-orange-500">Gráficos y tarjetas KPI</span> generados al instante en cada respuesta.
+              </div>
+            </div>
+            <div className="pt-2">
+              <a href="mailto:nestor.allende@outlook.com?subject=Adquirir%20Lucha%20-%20Asistente%20IA%20RRHH">
+                <Button size="lg">
+                  <Mail className="h-4 w-4" /> Contactar al equipo para adquirir Lucha
+                </Button>
+              </a>
+            </div>
+          </div>
+        </Card>
+      ) : (
+      /* Chat container */
       <Card className="flex h-[68vh] min-h-[500px] flex-col overflow-hidden">
         {/* Messages */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
@@ -293,6 +349,7 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
           </Button>
         </form>
       </Card>
+      )}
     </motion.div>
   );
 }

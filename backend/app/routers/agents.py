@@ -1,3 +1,4 @@
+from datetime import date
 import os
 import re
 import sqlite3
@@ -6,7 +7,7 @@ import urllib.request
 import json
 from fastapi import APIRouter, HTTPException
 
-from app.lct import norm
+from app.lct import hoy_ar, norm
 from app.models import AgentQueryRequest, AgentToolCallRequest
 from app.routers import rrhh
 
@@ -17,6 +18,38 @@ FOUNDRY_ENDPOINT = os.getenv("FOUNDRY_ENDPOINT", "").strip()
 FOUNDRY_API_KEY = os.getenv("FOUNDRY_API_KEY", "").strip()
 FOUNDRY_API_VERSION = os.getenv("FOUNDRY_API_VERSION", "2024-12-01-preview").strip()
 FOUNDRY_DEPLOYMENT = os.getenv("FOUNDRY_DEPLOYMENT", "gpt-4.1-mini").strip()
+
+# Control de licencia / prueba de Lucha en backend
+LUCHA_TRIAL_UNTIL = os.getenv("LUCHA_TRIAL_UNTIL", "2026-12-31").strip()
+LUCHA_LICENSE_ACTIVE = os.getenv("LUCHA_LICENSE_ACTIVE", "false").strip().lower() in ("1", "true", "yes")
+LUCHA_LOCKED_MESSAGE = "¡Si te gustó interactuar con Lucha, contáctate con el equipo para adquirirla!"
+
+
+def get_lucha_license_status() -> dict[str, Any]:
+    if LUCHA_LICENSE_ACTIVE:
+        return {
+            "active": True,
+            "expired": False,
+            "licensed": True,
+            "trial_until": None,
+            "days_remaining": None,
+            "message": "Licencia completa activa.",
+        }
+    try:
+        until = date.fromisoformat(LUCHA_TRIAL_UNTIL)
+    except Exception:
+        until = date(2026, 12, 31)
+    hoy = hoy_ar()
+    days_left = (until - hoy).days
+    expired = hoy > until
+    return {
+        "active": not expired,
+        "expired": expired,
+        "licensed": False,
+        "trial_until": until.isoformat(),
+        "days_remaining": max(0, days_left),
+        "message": LUCHA_LOCKED_MESSAGE if expired else f"Período de prueba activo hasta el {until.strftime('%d/%m/%Y')}.",
+    }
 
 _FORBIDDEN_SQL = re.compile(
     r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|TRUNCATE|CREATE|EXEC|EXECUTE|MERGE|GRANT|REVOKE|PRAGMA|ATTACH)\b",
@@ -265,6 +298,12 @@ AGENT_TOOLS = [
 ]
 
 
+@router.get("/status")
+def get_agent_status():
+    """Devuelve si Lucha está activa, en período de prueba o bloqueada por vencimiento."""
+    return get_lucha_license_status()
+
+
 @router.get("/manifest")
 def get_agent_manifest():
     """Manifiesto de capacidades para conectar agentes externos (Azure AI Foundry, Copilot Studio, LangGraph, MCP)."""
@@ -343,9 +382,18 @@ def execute_agent_tool(payload: AgentToolCallRequest):
 def query_agent_gateway(payload: AgentQueryRequest):
     """
     Endpoint de consulta conversacional.
-    Si el servicio independiente agente-rrhh está disponible en AGENT_SERVICE_URL,
-    delega la consulta a Microsoft Foundry + Tool SQL; si no, usa el fallback determinista.
+    Valida primero la vigencia de la prueba/licencia de Lucha en backend.
     """
+    status = get_lucha_license_status()
+    if status["expired"]:
+        return {
+            "locked": True,
+            "answer": LUCHA_LOCKED_MESSAGE,
+            "tools_used": [],
+            "trial_until": status["trial_until"],
+            "ready_for_llm": False,
+        }
+
     if FOUNDRY_ENDPOINT and FOUNDRY_API_KEY:
         res = _query_foundry_direct(payload.prompt, user_role=payload.role)
         rrhh.store.add_audit(
