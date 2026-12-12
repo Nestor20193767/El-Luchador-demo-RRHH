@@ -274,15 +274,25 @@ export function AppShell({
         </nav>
 
         <div className="border-t border-slate-200/80 p-3 dark:border-slate-800/80">
-          <div className="rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-              <Database className="h-3.5 w-3.5 text-emerald-500" />
-              Origen: Excel Local
+          <button
+            type="button"
+            onClick={() => onNavigate('agents')}
+            className="group w-full rounded-xl border border-blue-500/20 bg-gradient-to-br from-blue-600/10 via-transparent to-orange-500/10 p-3 text-left transition-all hover:border-blue-500/40 hover:shadow-sm cursor-pointer"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 to-orange-500 text-xs font-extrabold text-white shadow-xs">
+                <Bot className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 group-hover:text-blue-600 dark:text-white dark:group-hover:text-blue-400">
+                  Consultale a Lucha
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  KPIs, turnos y gráficos al instante
+                </div>
+              </div>
             </div>
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Listo para migrar a tabla <span className="font-mono text-blue-600 dark:text-blue-400">Microsoft Fabric</span> + Azure Static Web Apps.
-            </p>
-          </div>
+          </button>
         </div>
       </aside>
 
