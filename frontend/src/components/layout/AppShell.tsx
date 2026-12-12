@@ -32,7 +32,7 @@ const NAV_GROUPS: {
     title: 'Operación RRHH',
     items: [
       { id: 'dashboard', label: 'Resumen Ejecutivo', icon: LayoutDashboard },
-      { id: 'monitor', label: 'Monitor V4', icon: Activity },
+      { id: 'monitor', label: 'Monitor Gerencial', icon: Activity },
       { id: 'employees', label: 'Legajos Digitales', icon: Users },
       { id: 'schedule', label: 'Turnos & Feriados', icon: CalendarDays },
       { id: 'requests', label: 'Solicitudes', icon: Inbox },

@@ -63,7 +63,7 @@ export function MonitorPage({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="primary">Monitor Gerencial V4</Badge>
+            <Badge variant="primary">Monitor Gerencial</Badge>
             <Badge variant="outline">Misión (Azul) · Il Comendatori (Naranja)</Badge>
             {anonymize && (
               <Badge variant="warning">
