@@ -149,6 +149,74 @@ def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
 
+    # 0c. Libretas Sanitarias vencidas o próximas a vencer (<= 30 días) desde SQL
+    try:
+        from app.database import LibretaSanitariaSQL, SessionLocal
+
+        hoy = hoy_ar()
+        db = SessionLocal()
+        try:
+            for lib in db.query(LibretaSanitariaSQL).all():
+                venc = date.fromisoformat(lib.fecha_vencimiento)
+                dias_rest = (venc - hoy).days
+                if dias_rest <= 30:
+                    aid = f"ALR-LIB-{lib.employee_id}"
+                    st = states.get(aid, {})
+                    es_venc = dias_rest < 0
+                    alerts.append(
+                        {
+                            "id": aid,
+                            "tipo": "Libreta Sanitaria",
+                            "prioridad": "Alta" if es_venc else "Media",
+                            "local": lib.local,
+                            "empleado": lib.nombre,
+                            "employee_id": lib.employee_id,
+                            "mensaje": (
+                                f"Libreta sanitaria VENCIDA hace {abs(dias_rest)} días ({lib.fecha_vencimiento}) — {lib.nombre} ({lib.unidad_negocio})."
+                                if es_venc
+                                else f"Libreta sanitaria vence en {dias_rest} días ({lib.fecha_vencimiento}) — {lib.nombre} ({lib.unidad_negocio})."
+                            ),
+                            "estado": st.get("estado", "Pendiente"),
+                            "enviada_whatsapp": st.get("enviada_whatsapp", False),
+                            "enviada_correo": st.get("enviada_correo", False),
+                        }
+                    )
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+    # 0d. Pólizas ART con fecha de vencimiento vencida o <= 30 días
+    hoy = hoy_ar()
+    for emp in employees:
+        art_v = emp.get("art_vencimiento")
+        if art_v:
+            try:
+                dias_art = (date.fromisoformat(art_v) - hoy).days
+                if dias_art <= 30:
+                    aid = f"ALR-ARTVENC-{emp['id']}"
+                    st = states.get(aid, {})
+                    alerts.append(
+                        {
+                            "id": aid,
+                            "tipo": "Vencimiento ART",
+                            "prioridad": "Alta" if dias_art < 0 else "Media",
+                            "local": emp["local"],
+                            "empleado": emp["nombre"],
+                            "employee_id": emp["id"],
+                            "mensaje": (
+                                f"Póliza ART vencida ({art_v}) — {emp['nombre']}."
+                                if dias_art < 0
+                                else f"Póliza ART vence en {dias_art} días ({art_v}) — {emp['nombre']}."
+                            ),
+                            "estado": st.get("estado", "Pendiente"),
+                            "enviada_whatsapp": st.get("enviada_whatsapp", False),
+                            "enviada_correo": st.get("enviada_correo", False),
+                        }
+                    )
+            except Exception:
+                pass
+
     # 1. Vacaciones pendientes
     for vac in store.data.get("vacations", []):
         if vac["estado"] == "Pendiente":
@@ -333,6 +401,43 @@ def get_kpis(
     sin_domicilio_conf = sum(1 for e in emps if not e.get("ultima_confirmacion_domicilio"))
     identidad_incompleta = sum(1 for e in emps if not e.get("identidad_completa"))
 
+    # Cobertura operativa REAL hoy (unidades que cumplen mínimo / total unidades evaluadas)
+    hoy = hoy_ar()
+    total_units = 0
+    ok_units = 0
+    for loc in sorted({e["local"] for e in emps}):
+        sub_loc = [e for e in emps if e["local"] == loc]
+        for u, minimo in DOTACION_MINIMA_DEFECTO.items():
+            sub_u = [e for e in sub_loc if e["unidad_negocio"] == u]
+            if not sub_u:
+                continue
+            total_units += 1
+            activos = sum(1 for e in sub_u if _turno_efectivo(e, hoy)["tipo"] in ("laboral", "reemplazo"))
+            if activos >= minimo:
+                ok_units += 1
+    cobertura_real_pct = round((ok_units / total_units) * 100, 1) if total_units > 0 else 100.0
+
+    # Libretas sanitarias vencidas / próximas
+    libretas_vencidas = 0
+    libretas_proximas = 0
+    try:
+        from app.database import LibretaSanitariaSQL, SessionLocal
+
+        db = SessionLocal()
+        try:
+            for lib in db.query(LibretaSanitariaSQL).all():
+                if lib.employee_id not in emp_ids:
+                    continue
+                d_rest = (date.fromisoformat(lib.fecha_vencimiento) - hoy).days
+                if d_rest < 0:
+                    libretas_vencidas += 1
+                elif d_rest <= 30:
+                    libretas_proximas += 1
+        finally:
+            db.close()
+    except Exception:
+        pass
+
     masa_mensual = round(sum(mensuales), 2)
     costo_mensual_total = round(sum(costos_totales), 2)
 
@@ -348,11 +453,13 @@ def get_kpis(
         "anticipos_en_circulacion": round(anticipos_activos, 2),
         "vacaciones_pendientes": vacaciones_pendientes,
         "vacaciones_aprobadas": vacaciones_aprobadas,
-        "cobertura_operativa_pct": 94.5 if headcount > 0 else 0.0,
+        "cobertura_operativa_pct": cobertura_real_pct,
         "semaforo": {
             "sin_art": sin_art,
             "sin_domicilio_confirmado": sin_domicilio_conf,
             "identidad_incompleta": identidad_incompleta,
+            "libretas_vencidas": libretas_vencidas,
+            "libretas_proximas": libretas_proximas,
         },
         "por_sucursal": sorted(by_local.values(), key=lambda x: x["headcount"], reverse=True),
         "por_unidad": sorted(by_unit.values(), key=lambda x: x["headcount"], reverse=True),
@@ -648,6 +755,35 @@ def resolve_alert(alert_id: str, payload: AlertAction):
         usuario=payload.usuario,
         rol=payload.rol,
     )
+
+
+@router.post("/alerts/dispatch-digest")
+def dispatch_alerts_digest():
+    """Envía por correo real (YAML) un resumen de las alertas críticas/pendientes activas."""
+    from app.notifier import send_email_acs
+    from app.routers.requests import load_notifications_config
+
+    alerts = [a for a in build_alerts(get_all_employees()) if a["estado"] != "Resuelto"]
+    criticas = [a for a in alerts if a["prioridad"] in ("Alta", "Media")]
+    if not criticas:
+        return {"sent": False, "reason": "No hay alertas críticas o medias pendientes."}
+
+    cfg = load_notifications_config()
+    emails = cfg.get("notifications", {}).get("email", {}).get("recipients", ["nestor.allende@outlook.com"])
+    lines = [f"- [{a['prioridad']}] ({a['tipo']} · {a['local']}) {a['mensaje']}" for a in criticas[:25]]
+    res = send_email_acs(
+        to_emails=emails,
+        subject=f"[El Luchador RRHH] Resumen de {len(criticas)} alertas activas (vencimientos y solicitudes)",
+        plain_text="Resumen automático de alertas activas en El Luchador RRHH:\n\n" + "\n".join(lines) + "\n\nVer en: https://witty-island-0859de90f.4.azurestaticapps.net",
+    )
+    store.add_audit(
+        usuario="Sistema",
+        rol="Motor de Alertas",
+        accion="DESPACHO_RESUMEN_ALERTAS",
+        entidad="Centro de Alertas",
+        detalle=f"{len(criticas)} alertas enviadas a {', '.join(emails)} (sent={res.get('sent')})",
+    )
+    return {"count": len(criticas), "recipients": emails, **res}
 
 
 @router.post("/alerts/custom")

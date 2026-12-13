@@ -73,6 +73,46 @@ class EstadoOperativoSQL(Base):
     actualizado_en = Column(DateTime, default=datetime.utcnow)
 
 
+class LegajoDocumentoSQL(Base):
+    __tablename__ = "legajo_documentos"
+
+    id = Column(String(40), primary_key=True)
+    employee_id = Column(String(40), index=True, nullable=False)
+    categoria = Column(String(80), nullable=False)
+    nombre_archivo = Column(String(255), nullable=False)
+    blob_path = Column(String(400), nullable=False)
+    content_type = Column(String(120))
+    tamano_bytes = Column(Integer, default=0)
+    fecha_vencimiento = Column(String(20), nullable=True)
+    subido_por = Column(String(120), default="Administrador")
+    fecha_subida = Column(DateTime, default=datetime.utcnow)
+
+
+class LegajoUniformeSQL(Base):
+    __tablename__ = "legajo_uniformes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    employee_id = Column(String(40), index=True, nullable=False)
+    fecha = Column(String(20), nullable=False)
+    tipo_epp = Column(String(120), nullable=False)
+    cantidad = Column(Integer, default=1)
+    registrado_por = Column(String(120), default="Administrador")
+    creado_en = Column(DateTime, default=datetime.utcnow)
+
+
+class LegajoEventoSQL(Base):
+    __tablename__ = "legajo_eventos_historial"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    employee_id = Column(String(40), index=True, nullable=False)
+    clase_evento = Column(String(80), nullable=False)
+    fecha = Column(String(20), nullable=False)
+    detalle = Column(Text, default="")
+    es_sancion = Column(Integer, default=0)
+    registrado_por = Column(String(120), default="Administrador")
+    creado_en = Column(DateTime, default=datetime.utcnow)
+
+
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Toaster } from 'sonner';
+import React, { useEffect, useRef, useState } from 'react';
+import { Toaster, toast } from 'sonner';
 import { AppShell } from './components/layout/AppShell';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { api } from './lib/api';
@@ -33,6 +33,7 @@ export default function App() {
   const [selectedFromCommand, setSelectedFromCommand] = useState<Employee | null>(null);
   const [alertCount, setAlertCount] = useState(0);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const notifiedPopupRef = useRef(false);
   const [filters, setFilters] = useState<GlobalFilters>({
     razon_social: 'Todas',
     local: 'Todas',
@@ -58,7 +59,21 @@ export default function App() {
   const refreshAlerts = () => {
     api
       .getAlerts(filters.local)
-      .then((res) => setAlertCount(res.items.filter((a) => a.estado !== 'Resuelto').length))
+      .then((res) => {
+        const active = res.items.filter((a) => a.estado !== 'Resuelto');
+        setAlertCount(active.length);
+        const altas = active.filter((a) => a.prioridad === 'Alta');
+        if (altas.length > 0 && !notifiedPopupRef.current) {
+          notifiedPopupRef.current = true;
+          toast.warning(`Tienes ${altas.length} alertas prioritarias (vencimientos / solicitudes)`, {
+            duration: 7000,
+            action: {
+              label: 'Ver Alertas',
+              onClick: () => setActiveModule('alerts'),
+            },
+          });
+        }
+      })
       .catch(() => {});
     api
       .getRequests(filters.local, 'Pendiente')
@@ -113,6 +128,7 @@ export default function App() {
             anonymize={anonymize}
             initialSelected={selectedFromCommand}
             onClearInitial={() => setSelectedFromCommand(null)}
+            onDataChanged={refreshAlerts}
           />
         )}
         {activeModule === 'schedule' && <SchedulePage filters={filters} employees={employees} />}

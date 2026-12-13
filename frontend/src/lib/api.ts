@@ -114,6 +114,31 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  dispatchAlertsDigest: () =>
+    request<any>('/api/v1/alerts/dispatch-digest', { method: 'POST' }),
+  getEmployeeDocuments: (id: string) => request<any>(`/api/v1/employees/${id}/documents`),
+  uploadEmployeeDocument: async (id: string, formData: FormData) => {
+    const res = await fetch(`${API_BASE}/api/v1/employees/${id}/documents`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) throw new Error(await res.text());
+    return res.json();
+  },
+  deleteEmployeeDocument: (id: string, docId: string) =>
+    request<any>(`/api/v1/employees/${id}/documents/${docId}`, { method: 'DELETE' }),
+  getEmployeeUniforms: (id: string) => request<any>(`/api/v1/employees/${id}/uniforms`),
+  createEmployeeUniform: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/api/v1/employees/${id}/uniforms`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getEmployeeHistory: (id: string) => request<any>(`/api/v1/employees/${id}/history`),
+  createEmployeeHistory: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/api/v1/employees/${id}/history`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getAudit: (limit = 100) =>
     request<{ items: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`),
   getProductivity: (local?: string) =>

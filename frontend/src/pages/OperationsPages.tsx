@@ -153,14 +153,27 @@ export function AlertsPage({
 
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
-      <div>
-        <Badge variant="primary">Motor de Alertas · Correo & WhatsApp</Badge>
-        <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-          Centro de Alertas Operativas
-        </h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Centraliza notificaciones de nuevas solicitudes (por tipo), vencimientos de ART/domicilio y envíos manuales por Correo o WhatsApp.
-        </p>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <Badge variant="primary">Motor de Alertas · Correo & WhatsApp</Badge>
+          <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            Centro de Alertas Operativas
+          </h1>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Centraliza notificaciones de vencimientos (Libretas Sanitarias, ART, domicilios), solicitudes y envíos por Correo o WhatsApp.
+          </p>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={async () => {
+            const res = await api.dispatchAlertsDigest();
+            if (res.sent) toast.success(`Resumen de ${res.count} alertas enviado a ${res.recipients?.join(', ')}`);
+            else toast.warning(res.reason || 'No se pudo enviar el resumen');
+          }}
+        >
+          <Mail className="h-3.5 w-3.5 text-blue-500" /> Enviar Resumen por Correo (YAML)
+        </Button>
       </div>
 
       {/* Crear y enviar nueva notificación */}

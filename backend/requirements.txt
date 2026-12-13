@@ -11,3 +11,4 @@ openai>=1.65.0
 azure-communication-email>=1.0.0
 sqlalchemy>=2.0.36
 pymssql>=2.3.1
+azure-storage-blob>=12.24.0

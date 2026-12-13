@@ -1,39 +1,99 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { CheckCircle2, FileText, MapPin, Phone, Search, ShieldCheck, User } from 'lucide-react';
+import {
+  Briefcase,
+  CheckCircle2,
+  Download,
+  FileText,
+  History,
+  Paperclip,
+  Plus,
+  Search,
+  ShieldCheck,
+  Shirt,
+  Trash2,
+  Upload,
+  User,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import { formatARS, formatDateAR } from '../lib/utils';
 import type { Employee, GlobalFilters } from '../types/rrhh';
-import { Badge, Button, Card, Drawer, Input, Skeleton } from '../components/ui/primitives';
+import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
+
+type ModalTab = 'personales' | 'laborales' | 'salud' | 'documentos' | 'uniformes' | 'historial';
+
+const DOC_CATEGORIES = [
+  'DNI',
+  'Constancia CUIL',
+  'Contrato',
+  'Libreta Sanitaria',
+  'Póliza ART',
+  'Certificado Médico',
+  'Recibo Firmado',
+  'Otro',
+];
 
 export function EmployeesPage({
   filters,
   anonymize = false,
   initialSelected,
   onClearInitial,
+  onDataChanged,
 }: {
   filters: GlobalFilters;
   anonymize?: boolean;
   initialSelected?: Employee | null;
   onClearInitial?: () => void;
+  onDataChanged?: () => void;
 }) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [unitFilter, setUnitFilter] = useState('Todas');
+  const [statusFilter, setStatusFilter] = useState('Todos');
+  const [docFilter, setDocFilter] = useState('Todos');
+
   const [selected, setSelected] = useState<Employee | null>(initialSelected || null);
+  const [activeTab, setActiveTab] = useState<ModalTab>('personales');
   const [saving, setSaving] = useState(false);
 
-  // Form state for Drawer
+  // Form state for employee fields
   const [form, setForm] = useState({
     cuil: '',
     domicilio: '',
     celular: '',
     art_aseguradora: '',
     art_poliza: '',
+    art_vencimiento: '',
     obra_social: '',
+    prepaga: '',
+    estado_laboral: 'Activo',
     contacto_emergencia: '',
   });
+
+  // ART payment simulator
+  const [artDiasSim, setArtDiasSim] = useState(15);
+
+  // Per-employee Documents, Uniforms, History
+  const [docs, setDocs] = useState<any[]>([]);
+  const [libretaInfo, setLibretaInfo] = useState<any>(null);
+  const [storageBackend, setStorageBackend] = useState('local_disk');
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadCat, setUploadCat] = useState('DNI');
+  const [uploadVenc, setUploadVenc] = useState('');
+  const [uploading, setUploading] = useState(false);
+
+  const [uniforms, setUniforms] = useState<any[]>([]);
+  const [uniFecha, setUniFecha] = useState(() => new Date().toISOString().slice(0, 10));
+  const [uniTipo, setUniTipo] = useState('Delantal / Chaquetilla');
+  const [uniCant, setUniCant] = useState(1);
+
+  const [history, setHistory] = useState<any[]>([]);
+  const [histClase, setHistClase] = useState('Traslado');
+  const [histFecha, setHistFecha] = useState(() => new Date().toISOString().slice(0, 10));
+  const [histDetalle, setHistDetalle] = useState('');
+  const [histSancion, setHistSancion] = useState(false);
 
   useEffect(() => {
     if (initialSelected) {
@@ -55,19 +115,34 @@ export function EmployeesPage({
     return () => clearTimeout(t);
   }, [filters.razon_social, filters.local, filters.unidad, search]);
 
+  const loadEmployeeExtras = (empId: string) => {
+    api.getEmployeeDocuments(empId).then((r) => {
+      setDocs(r.items || []);
+      setLibretaInfo(r.libreta_sanitaria || null);
+      setStorageBackend(r.storage_backend || 'local_disk');
+    }).catch(() => {});
+    api.getEmployeeUniforms(empId).then((r) => setUniforms(r.items || [])).catch(() => {});
+    api.getEmployeeHistory(empId).then((r) => setHistory(r.items || [])).catch(() => {});
+  };
+
   useEffect(() => {
     if (selected) {
+      setActiveTab('personales');
       setForm({
         cuil: selected.cuil === 'Sin registrar' ? '' : selected.cuil,
         domicilio: selected.domicilio === 'Sin registrar' ? '' : selected.domicilio,
         celular: selected.celular || '',
         art_aseguradora: selected.art_aseguradora === 'Sin registrar' ? '' : selected.art_aseguradora,
         art_poliza: selected.art_poliza === 'Sin registrar' ? '' : selected.art_poliza,
+        art_vencimiento: selected.art_vencimiento || '',
         obra_social: selected.obra_social === 'Sin registrar' ? '' : selected.obra_social,
+        prepaga: selected.prepaga === 'Sin registrar' ? '' : selected.prepaga,
+        estado_laboral: selected.estado_laboral || 'Activo',
         contacto_emergencia: selected.contacto_emergencia === 'Sin registrar' ? '' : selected.contacto_emergencia,
       });
+      loadEmployeeExtras(selected.id);
     }
-  }, [selected]);
+  }, [selected?.id]);
 
   const handleSave = async (confirmarDomicilio = false) => {
     if (!selected) return;
@@ -75,11 +150,13 @@ export function EmployeesPage({
     try {
       const updated = await api.updateEmployee(selected.id, {
         ...form,
+        art_vencimiento: form.art_vencimiento || null,
         confirmar_domicilio: confirmarDomicilio,
         rol: filters.role,
       });
       setSelected(updated);
       setEmployees((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+      onDataChanged?.();
       toast.success(
         confirmarDomicilio
           ? `Domicilio confirmado para ${updated.nombre}`
@@ -92,28 +169,133 @@ export function EmployeesPage({
     }
   };
 
+  const handleUploadDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !uploadFile) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', uploadFile);
+      fd.append('categoria', uploadCat);
+      if (uploadVenc) fd.append('fecha_vencimiento', uploadVenc);
+      fd.append('rol', filters.role);
+      await api.uploadEmployeeDocument(selected.id, fd);
+      toast.success(`Documento "${uploadFile.name}" subido al legajo ${selected.id}`);
+      setUploadFile(null);
+      setUploadVenc('');
+      loadEmployeeExtras(selected.id);
+      onDataChanged?.();
+    } catch (err: any) {
+      toast.error(err.message || 'Error al subir el documento');
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleDeleteDoc = async (docId: string) => {
+    if (!selected) return;
+    await api.deleteEmployeeDocument(selected.id, docId);
+    toast.success('Documento eliminado');
+    loadEmployeeExtras(selected.id);
+  };
+
+  const handleAddUniform = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    await api.createEmployeeUniform(selected.id, {
+      fecha: uniFecha,
+      tipo_epp: uniTipo,
+      cantidad: Number(uniCant),
+      rol: filters.role,
+    });
+    toast.success('Entrega de uniforme / EPP registrada');
+    loadEmployeeExtras(selected.id);
+  };
+
+  const handleAddHistory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || !histDetalle.trim()) return;
+    await api.createEmployeeHistory(selected.id, {
+      clase_evento: histSancion ? 'Sanción disciplinaria' : histClase,
+      fecha: histFecha,
+      detalle: histDetalle.trim(),
+      es_sancion: histSancion,
+      rol: filters.role,
+    });
+    toast.success(histSancion ? 'Sanción registrada en historial' : 'Evento laboral registrado');
+    setHistDetalle('');
+    setHistSancion(false);
+    loadEmployeeExtras(selected.id);
+  };
+
+  // Client-side advanced filters
+  const units = ['Todas', ...Array.from(new Set(employees.map((e) => e.unidad_negocio)))];
+  const filteredEmployees = employees.filter((e) => {
+    if (unitFilter !== 'Todas' && e.unidad_negocio !== unitFilter) return false;
+    if (statusFilter !== 'Todos' && e.estado_laboral !== statusFilter) return false;
+    if (docFilter === 'Sin ART' && e.art_aseguradora !== 'Sin registrar' && e.art_aseguradora !== '') return false;
+    if (docFilter === 'Sin Domicilio' && e.ultima_confirmacion_domicilio) return false;
+    return true;
+  });
+
+  // ART payment simulator values
+  const jornalArt = selected?.mensual_ars ? selected.mensual_ars / 30 : 0;
+  const diasEmpleador = Math.min(artDiasSim, 10);
+  const diasAseguradora = Math.max(0, artDiasSim - 10);
+
+  const TABS: { id: ModalTab; label: string; icon: React.ElementType }[] = [
+    { id: 'personales', label: 'Personales', icon: User },
+    { id: 'laborales', label: 'Laborales', icon: Briefcase },
+    { id: 'salud', label: 'Salud & ART', icon: ShieldCheck },
+    { id: 'documentos', label: `Documentos (${docs.length})`, icon: Paperclip },
+    { id: 'uniformes', label: 'Uniformes', icon: Shirt },
+    { id: 'historial', label: 'Historial', icon: History },
+  ];
+
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Badge variant="primary">Legajo Digital</Badge>
+          <Badge variant="primary">Legajo Digital Integral</Badge>
           <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
             Directorio y Fichas de Personal
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Haz clic en cualquier trabajador para abrir su ficha completa, cobertura ART y confirmación de domicilio.
+            Haz clic en cualquier trabajador para abrir su ficha completa en 6 pestañas (documentos, ART, uniformes e historial).
           </p>
         </div>
-        <div className="relative w-full sm:w-72">
+      </div>
+
+      {/* Barra de filtros avanzados */}
+      <Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filtrar por nombre, DNI, rol..."
+            placeholder="Buscar nombre, DNI, rol..."
             className="pl-9"
           />
         </div>
-      </div>
+        <Select value={unitFilter} onChange={(e) => setUnitFilter(e.target.value)}>
+          {units.map((u) => (
+            <option key={u} value={u}>
+              {u === 'Todas' ? 'Todas las Unidades' : u}
+            </option>
+          ))}
+        </Select>
+        <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="Todos">Todos los Estados</option>
+          <option value="Activo">Activo</option>
+          <option value="Licencia">Licencia</option>
+          <option value="Desvinculado">Desvinculado</option>
+        </Select>
+        <Select value={docFilter} onChange={(e) => setDocFilter(e.target.value)}>
+          <option value="Todos">Estado Documental: Todos</option>
+          <option value="Sin ART">Sin póliza ART cargada</option>
+          <option value="Sin Domicilio">Domicilio sin confirmar</option>
+        </Select>
+      </Card>
 
       <Card className="overflow-hidden">
         {/* Vista Mobile: Tarjetas limpias */}
@@ -124,7 +306,7 @@ export function EmployeesPage({
                   <Skeleton className="h-16 w-full" />
                 </div>
               ))
-            : employees.map((emp) => (
+            : filteredEmployees.map((emp) => (
                 <button
                   key={emp.id}
                   type="button"
@@ -179,7 +361,7 @@ export function EmployeesPage({
                       </td>
                     </tr>
                   ))
-                : employees.map((emp) => (
+                : filteredEmployees.map((emp) => (
                     <tr
                       key={emp.id}
                       onClick={() => setSelected(emp)}
@@ -220,152 +402,399 @@ export function EmployeesPage({
         </div>
       </Card>
 
-      {/* Drawer de Ficha del Trabajador */}
+      {/* Modal Centrado Amplio de 6 Pestañas por Empleado */}
       <Drawer
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
-        title={selected?.nombre || ''}
+        title={selected ? (anonymize ? `Trabajador ${selected.id}` : selected.nombre) : ''}
         subtitle={
           selected ? `${selected.id} · ${selected.rol} · ${selected.local} (${selected.razon_social})` : ''
         }
       >
         {selected && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                <div className="text-[11px] uppercase text-slate-400">Fecha Ingreso</div>
-                <div className="mt-1 font-mono text-sm font-semibold">{formatDateAR(selected.fecha_ingreso)}</div>
-                <div className="text-xs text-slate-500">{selected.antiguedad_texto}</div>
-              </div>
-              <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                <div className="text-[11px] uppercase text-slate-400">Vacaciones LCT</div>
-                <div className="mt-1 font-mono text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-                  {selected.dias_vacaciones_lct ?? '—'} días corridos
-                </div>
-                <div className="text-xs text-slate-500">Edad: {selected.edad ?? '—'} años</div>
-              </div>
+          <div className="space-y-5">
+            {/* Tabs horizontales */}
+            <div className="flex flex-nowrap gap-1.5 overflow-x-auto border-b border-slate-200 pb-3 dark:border-slate-800">
+              {TABS.map((t) => {
+                const Icon = t.icon;
+                const active = activeTab === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setActiveTab(t.id)}
+                    className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800/80 dark:text-slate-300 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    {t.label}
+                  </button>
+                );
+              })}
             </div>
 
-            <div className="space-y-3">
-              <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                <User className="h-3.5 w-3.5" /> Datos Personales y Contacto
-              </h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">CUIL</label>
-                  <Input
-                    value={form.cuil}
-                    onChange={(e) => setForm({ ...form, cuil: e.target.value })}
-                    placeholder="20-XXXXXXXX-X"
-                  />
+            {/* TAB 1: PERSONALES */}
+            {activeTab === 'personales' && (
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="text-[11px] uppercase text-slate-400">DNI</div>
+                    <div className="mt-1 font-mono text-sm font-semibold">
+                      {anonymize ? '••••••••' : selected.dni || 'Sin registrar'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="text-[11px] uppercase text-slate-400">Edad / Nacimiento</div>
+                    <div className="mt-1 font-mono text-sm font-semibold">
+                      {selected.edad ?? '—'} años ({formatDateAR(selected.fecha_nacimiento)})
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="text-[11px] uppercase text-slate-400">Confirmación Domicilio</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-emerald-500">
+                      {formatDateAR(selected.ultima_confirmacion_domicilio)}
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">Celular</label>
-                  <Input
-                    value={form.celular}
-                    onChange={(e) => setForm({ ...form, celular: e.target.value })}
-                    placeholder="+54 9 11..."
-                  />
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">CUIL</label>
+                    <Input value={form.cuil} onChange={(e) => setForm({ ...form, cuil: e.target.value })} placeholder="20-XXXXXXXX-X" />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Celular</label>
+                    <Input value={form.celular} onChange={(e) => setForm({ ...form, celular: e.target.value })} placeholder="+54 9 11..." />
+                  </div>
                 </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Domicilio Actual</label>
-                <div className="flex gap-2">
-                  <Input
-                    value={form.domicilio}
-                    onChange={(e) => setForm({ ...form, domicilio: e.target.value })}
-                    placeholder="Calle, número, localidad"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => handleSave(true)}
-                    disabled={saving}
-                    title="Confirmar domicilio semestral"
-                  >
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    Confirmar
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Domicilio Actual</label>
+                  <div className="flex gap-2">
+                    <Input value={form.domicilio} onChange={(e) => setForm({ ...form, domicilio: e.target.value })} placeholder="Calle, número, localidad" />
+                    <Button type="button" variant="outline" size="sm" onClick={() => handleSave(true)} disabled={saving}>
+                      <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Confirmar
+                    </Button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Contacto de Emergencia</label>
+                  <Input value={form.contacto_emergencia} onChange={(e) => setForm({ ...form, contacto_emergencia: e.target.value })} placeholder="Nombre y teléfono" />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button onClick={() => handleSave(false)} disabled={saving}>
+                    {saving ? 'Guardando...' : 'Guardar Datos Personales'}
                   </Button>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Última confirmación semestral:{' '}
-                  <span className="font-mono">{formatDateAR(selected.ultima_confirmacion_domicilio)}</span>
-                </p>
               </div>
-            </div>
+            )}
 
-            <div className="space-y-3">
-              <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-500">
-                <ShieldCheck className="h-3.5 w-3.5" /> Cobertura Médica y ART
-              </h3>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">Aseguradora ART</label>
-                  <Input
-                    value={form.art_aseguradora}
-                    onChange={(e) => setForm({ ...form, art_aseguradora: e.target.value })}
-                    placeholder="Ej. Prevención ART"
-                  />
+            {/* TAB 2: LABORALES & REINGRESOS */}
+            {activeTab === 'laborales' && (
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="text-[11px] uppercase text-slate-400">Fecha Ingreso</div>
+                    <div className="mt-1 font-mono text-sm font-semibold">{formatDateAR(selected.fecha_ingreso)}</div>
+                    <div className="text-xs text-slate-500">Antigüedad: {selected.antiguedad_texto}</div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="text-[11px] uppercase text-slate-400">Reingreso 1 / Reingreso 2</div>
+                    <div className="mt-1 font-mono text-xs font-semibold">
+                      {formatDateAR(selected.fecha_reingreso_1)} / {formatDateAR(selected.fecha_reingreso_2)}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="text-[11px] uppercase text-slate-400">Vacaciones LCT</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-emerald-500">
+                      {selected.dias_vacaciones_lct ?? '—'} días corridos
+                    </div>
+                  </div>
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">Nro. Póliza ART</label>
-                  <Input
-                    value={form.art_poliza}
-                    onChange={(e) => setForm({ ...form, art_poliza: e.target.value })}
-                    placeholder="Ej. POL-2026-001"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">Obra Social</label>
-                  <Input
-                    value={form.obra_social}
-                    onChange={(e) => setForm({ ...form, obra_social: e.target.value })}
-                    placeholder="Ej. OSECAC"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">Contacto Emergencia</label>
-                  <Input
-                    value={form.contacto_emergencia}
-                    onChange={(e) => setForm({ ...form, contacto_emergencia: e.target.value })}
-                    placeholder="Nombre y teléfono"
-                  />
-                </div>
-              </div>
-            </div>
 
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-              <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
-                <FileText className="h-4 w-4 text-blue-500" />
-                Resumen Remuneración & Costo Laboral
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                <div className="text-slate-500">Mensual Referencia:</div>
-                <div className="text-right font-mono font-semibold">{formatARS(selected.mensual_ars)}</div>
-                <div className="text-slate-500">Cargas + ART + SAC:</div>
-                <div className="text-right font-mono font-semibold">
-                  {formatARS(
-                    selected.costo_laboral.costo_total_mensual && selected.mensual_ars
-                      ? selected.costo_laboral.costo_total_mensual - selected.mensual_ars
-                      : null
-                  )}
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Estado Laboral</label>
+                    <Select value={form.estado_laboral} onChange={(e) => setForm({ ...form, estado_laboral: e.target.value })} className="w-full">
+                      <option value="Activo">Activo</option>
+                      <option value="Licencia">Licencia</option>
+                      <option value="Desvinculado">Desvinculado</option>
+                    </Select>
+                  </div>
+                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                    <div className="text-[11px] uppercase text-slate-400">Jornada / Días Laborables</div>
+                    <div className="mt-1 text-xs font-semibold">
+                      {selected.jornada_horaria || 'Sin registrar'} · {selected.dias_laborables || 'Estándar'}
+                    </div>
+                  </div>
                 </div>
-                <div className="font-semibold text-slate-700 dark:text-slate-200">Costo Total Mensual:</div>
-                <div className="text-right font-mono font-bold text-blue-600 dark:text-blue-400">
-                  {formatARS(selected.costo_laboral.costo_total_mensual)}
-                </div>
-              </div>
-            </div>
 
-            <div className="flex justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
-              <Button variant="outline" onClick={() => setSelected(null)}>
-                Cerrar
-              </Button>
-              <Button onClick={() => handleSave(false)} disabled={saving}>
-                {saving ? 'Guardando...' : 'Guardar Cambios'}
-              </Button>
-            </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                    <FileText className="h-4 w-4 text-blue-500" /> Resumen Remuneración & Costo Laboral
+                  </div>
+                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                    <div className="text-slate-500">Mensual Referencia:</div>
+                    <div className="text-right font-mono font-semibold">{formatARS(selected.mensual_ars)}</div>
+                    <div className="text-slate-500">Costo Total Mensual (cargas + ART + SAC):</div>
+                    <div className="text-right font-mono font-bold text-blue-600 dark:text-blue-400">
+                      {formatARS(selected.costo_laboral.costo_total_mensual)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <Button onClick={() => handleSave(false)} disabled={saving}>
+                    {saving ? 'Guardando...' : 'Guardar Estado Laboral'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: SALUD & ART */}
+            {activeTab === 'salud' && (
+              <div className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Aseguradora ART</label>
+                    <Input value={form.art_aseguradora} onChange={(e) => setForm({ ...form, art_aseguradora: e.target.value })} placeholder="Ej. Prevención ART" />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Nro. Póliza ART</label>
+                    <Input value={form.art_poliza} onChange={(e) => setForm({ ...form, art_poliza: e.target.value })} placeholder="Ej. POL-2026-001" />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Vencimiento Póliza ART</label>
+                    <Input type="date" value={form.art_vencimiento} onChange={(e) => setForm({ ...form, art_vencimiento: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Obra Social / Prepaga</label>
+                    <Input value={form.obra_social} onChange={(e) => setForm({ ...form, obra_social: e.target.value })} placeholder="Ej. OSECAC" />
+                  </div>
+                </div>
+
+                {/* Simulador pago ART (10 días empleador / resto ART) */}
+                <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                      Simulador de Pago por Licencia ART (Ley 24.557)
+                    </span>
+                    <div className="flex items-center gap-2 text-xs">
+                      <span>Días:</span>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={180}
+                        value={artDiasSim}
+                        onChange={(e) => setArtDiasSim(Math.max(1, Number(e.target.value)))}
+                        className="h-7 w-20 text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-2 text-xs">
+                    <div className="rounded-lg bg-white/70 p-2.5 dark:bg-slate-900/70">
+                      <div className="text-slate-500">A cargo Empleador (hasta 10d): <b>{diasEmpleador}d</b></div>
+                      <div className="mt-1 font-mono font-bold">{formatARS(jornalArt * diasEmpleador)}</div>
+                    </div>
+                    <div className="rounded-lg bg-white/70 p-2.5 dark:bg-slate-900/70">
+                      <div className="text-slate-500">A cargo Aseguradora ART: <b>{diasAseguradora}d</b></div>
+                      <div className="mt-1 font-mono font-bold text-emerald-500">{formatARS(jornalArt * diasAseguradora)}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <Button onClick={() => handleSave(false)} disabled={saving}>
+                    {saving ? 'Guardando...' : 'Guardar Cobertura ART'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 4: DOCUMENTOS (AZURE BLOB STORAGE) */}
+            {activeTab === 'documentos' && (
+              <div className="space-y-4">
+                {libretaInfo && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-900/60">
+                    <span>
+                      <b>Libreta Sanitaria registrada:</b> vence el{' '}
+                      <span className="font-mono font-bold">{formatDateAR(libretaInfo.fecha_vencimiento)}</span>
+                    </span>
+                    <Badge variant="outline">
+                      Almacenamiento: {storageBackend === 'azure_blob' ? 'Azure Blob Storage' : 'Local'}
+                    </Badge>
+                  </div>
+                )}
+
+                <form onSubmit={handleUploadDoc} className="grid gap-3 rounded-xl border border-dashed border-blue-500/40 bg-blue-500/5 p-4 sm:grid-cols-12">
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Categoría</label>
+                    <Select value={uploadCat} onChange={(e) => setUploadCat(e.target.value)} className="w-full">
+                      {DOC_CATEGORIES.map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Vencimiento (opcional)</label>
+                    <Input type="date" value={uploadVenc} onChange={(e) => setUploadVenc(e.target.value)} />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Archivo (PDF, PNG, JPG)</label>
+                    <input
+                      type="file"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp"
+                      onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                      className="block w-full text-xs text-slate-500 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500"
+                      required
+                    />
+                  </div>
+                  <div className="flex items-end sm:col-span-2">
+                    <Button type="submit" size="sm" className="w-full" disabled={uploading || !uploadFile}>
+                      <Upload className="h-3.5 w-3.5" /> {uploading ? '...' : 'Subir'}
+                    </Button>
+                  </div>
+                </form>
+
+                {docs.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500 dark:border-slate-800">
+                    Aún no hay archivos adjuntos para este trabajador. Sube un PDF o imagen arriba.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {docs.map((d) => (
+                      <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Badge variant="primary">{d.categoria}</Badge>
+                            <span className="font-semibold text-slate-900 dark:text-white">{d.nombre_archivo}</span>
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            Subido: {d.fecha_subida} · {Math.round((d.tamano_bytes || 0) / 1024)} KB
+                            {d.fecha_vencimiento ? ` · Vence: ${formatDateAR(d.fecha_vencimiento)}` : ''}
+                          </div>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <a href={d.download_url} target="_blank" rel="noreferrer">
+                            <Button type="button" size="sm" variant="outline">
+                              <Download className="h-3.5 w-3.5" /> Ver
+                            </Button>
+                          </a>
+                          <Button type="button" size="sm" variant="ghost" onClick={() => handleDeleteDoc(d.id)}>
+                            <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 5: UNIFORMES / EPP */}
+            {activeTab === 'uniformes' && (
+              <div className="space-y-4">
+                <form onSubmit={handleAddUniform} className="grid gap-3 sm:grid-cols-12">
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-xs text-slate-500">Fecha</label>
+                    <Input type="date" value={uniFecha} onChange={(e) => setUniFecha(e.target.value)} required />
+                  </div>
+                  <div className="sm:col-span-5">
+                    <label className="mb-1 block text-xs text-slate-500">Prenda / EPP</label>
+                    <Input value={uniTipo} onChange={(e) => setUniTipo(e.target.value)} placeholder="Ej. Botas de seguridad, delantal..." required />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs text-slate-500">Cant.</label>
+                    <Input type="number" min={1} max={20} value={uniCant} onChange={(e) => setUniCant(Number(e.target.value))} required />
+                  </div>
+                  <div className="flex items-end sm:col-span-2">
+                    <Button type="submit" size="sm" className="w-full">
+                      <Plus className="h-3.5 w-3.5" /> Registrar
+                    </Button>
+                  </div>
+                </form>
+
+                {uniforms.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500 dark:border-slate-800">
+                    Sin entregas de uniformes o EPP registradas todavía.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {uniforms.map((u) => (
+                      <div key={u.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+                        <div>
+                          <span className="font-semibold text-slate-900 dark:text-white">{u.cantidad} × {u.tipo_epp}</span>
+                          <div className="text-[11px] text-slate-500">Fecha: {formatDateAR(u.fecha)} · Por: {u.registrado_por}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB 6: HISTORIAL & SANCIONES */}
+            {activeTab === 'historial' && (
+              <div className="space-y-4">
+                <form onSubmit={handleAddHistory} className="grid gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-12 dark:border-slate-800">
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-xs text-slate-500">Evento</label>
+                    <Select value={histClase} onChange={(e) => setHistClase(e.target.value)} className="w-full" disabled={histSancion}>
+                      <option value="Traslado">Traslado</option>
+                      <option value="Reingreso">Reingreso</option>
+                      <option value="Baja">Baja</option>
+                      <option value="Comunicación formal">Comunicación formal</option>
+                      <option value="Otro">Otro</option>
+                    </Select>
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-xs text-slate-500">Fecha</label>
+                    <Input type="date" value={histFecha} onChange={(e) => setHistFecha(e.target.value)} required />
+                  </div>
+                  <div className="sm:col-span-4">
+                    <label className="mb-1 block text-xs text-slate-500">Detalle</label>
+                    <Input value={histDetalle} onChange={(e) => setHistDetalle(e.target.value)} placeholder="Descripción del evento..." required />
+                  </div>
+                  <div className="flex items-end sm:col-span-2">
+                    <Button type="submit" size="sm" className="w-full">
+                      <Plus className="h-3.5 w-3.5" /> Agregar
+                    </Button>
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-rose-500 sm:col-span-12 cursor-pointer">
+                    <input type="checkbox" checked={histSancion} onChange={(e) => setHistSancion(e.target.checked)} />
+                    Registrar como sanción disciplinaria (acceso administrativo restringido)
+                  </label>
+                </form>
+
+                {history.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500 dark:border-slate-800">
+                    Sin eventos registrados en el historial laboral.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {history.map((h) => (
+                      <div key={`${h.origen}-${h.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <Badge variant={h.es_sancion ? 'danger' : h.origen === 'Solicitudes' ? 'success' : 'outline'}>
+                              {h.clase_evento}
+                            </Badge>
+                            <span className="font-mono text-[11px] text-slate-500">{formatDateAR(h.fecha)}</span>
+                          </div>
+                          {h.detalle && <p className="mt-1 text-slate-700 dark:text-slate-300">{h.detalle}</p>}
+                        </div>
+                        <span className="text-[11px] text-slate-400">{h.origen}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Drawer>

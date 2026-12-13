@@ -84,6 +84,33 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
                 e["mensual_ars"], e["estado_laboral"],
             ),
         )
+    # Cargar también libretas_sanitarias y ausentismo_eventos para que Lucha responda con datos reales
+    cur.execute(
+        "CREATE TABLE libretas_sanitarias (employee_id TEXT, nombre TEXT, razon_social TEXT, local TEXT, unidad_negocio TEXT, fecha_emision TEXT, fecha_vencimiento TEXT)"
+    )
+    cur.execute(
+        "CREATE TABLE ausentismo_eventos (employee_id TEXT, nombre TEXT, razon_social TEXT, local TEXT, unidad_negocio TEXT, tipo TEXT, mes TEXT, dias INTEGER, horas_estimadas REAL)"
+    )
+    try:
+        from app.database import AusentismoEventoSQL, LibretaSanitariaSQL, SessionLocal
+
+        db = SessionLocal()
+        try:
+            for lib in db.query(LibretaSanitariaSQL).all():
+                cur.execute(
+                    "INSERT INTO libretas_sanitarias VALUES (?,?,?,?,?,?,?)",
+                    (lib.employee_id, lib.nombre, lib.razon_social, lib.local, lib.unidad_negocio, lib.fecha_emision, lib.fecha_vencimiento),
+                )
+            for aus in db.query(AusentismoEventoSQL).all():
+                cur.execute(
+                    "INSERT INTO ausentismo_eventos VALUES (?,?,?,?,?,?,?,?,?)",
+                    (aus.employee_id, aus.nombre, aus.razon_social, aus.local, aus.unidad_negocio, aus.tipo, aus.mes, aus.dias, aus.horas_estimadas),
+                )
+        finally:
+            db.close()
+    except Exception:
+        pass
+
     cur.execute(q)
     cols = [d[0] for d in cur.description] if cur.description else []
     rows = [dict(zip(cols, r)) for r in cur.fetchmany(100)]
@@ -104,7 +131,7 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
             "type": "function",
             "function": {
                 "name": "run_readonly_sql",
-                "description": "Ejecuta un SELECT de solo lectura sobre la tabla empleados (id, nombre, dni, razon_social, local, unidad_negocio, rol, fecha_ingreso, antiguedad_anios, dias_vacaciones_lct, jornada_horaria, dias_laborables, mensual_ars, estado_laboral).",
+                "description": "Ejecuta un SELECT de solo lectura sobre las tablas: empleados (id, nombre, dni, razon_social, local, unidad_negocio, rol, fecha_ingreso, antiguedad_anios, dias_vacaciones_lct, jornada_horaria, dias_laborables, mensual_ars, estado_laboral), libretas_sanitarias (employee_id, nombre, razon_social, local, unidad_negocio, fecha_emision, fecha_vencimiento) y ausentismo_eventos (employee_id, nombre, razon_social, local, unidad_negocio, tipo, mes, dias, horas_estimadas).",
                 "parameters": {
                     "type": "object",
                     "properties": {"sql_query": {"type": "string"}},

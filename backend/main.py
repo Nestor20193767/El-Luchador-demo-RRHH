@@ -2,7 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import db_backend_name, init_sql_database
-from app.routers import rrhh, agents, requests as employee_requests, monitor
+from app.routers import rrhh, agents, requests as employee_requests, monitor, legajos
 
 app = FastAPI(
     title="El Luchador — API de Recursos Humanos & Agentes IA",
@@ -32,6 +32,7 @@ app.include_router(rrhh.router)
 app.include_router(agents.router)
 app.include_router(employee_requests.router)
 app.include_router(monitor.router)
+app.include_router(legajos.router)
 
 
 @app.on_event("startup")

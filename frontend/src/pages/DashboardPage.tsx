@@ -138,6 +138,70 @@ export function DashboardPage({
         </div>
       </div>
 
+      {/* Semáforo de Cumplimiento y Vencimientos (Prioridad Superior) */}
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
+              <ShieldAlert className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                Semáforo de Cumplimiento y Vencimientos
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Auditoría automática de legajos, pólizas ART, libretas sanitarias y domicilios.
+              </p>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => onNavigate('alerts')}>
+            Ir al Centro de Alertas
+          </Button>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/50 p-3.5 dark:border-rose-500/20 dark:bg-rose-500/5">
+            <div>
+              <div className="text-xs font-medium text-rose-700 dark:text-rose-300">Sin ART / Obra Social</div>
+              <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
+                {data.semaforo.sin_art}
+              </div>
+            </div>
+            <AlertTriangle className="h-5 w-5 text-rose-500" />
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/50 p-3.5 dark:border-rose-500/20 dark:bg-rose-500/5">
+            <div>
+              <div className="text-xs font-medium text-rose-700 dark:text-rose-300">Libretas Vencidas / ≤30d</div>
+              <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
+                {(data.semaforo as any).libretas_vencidas ?? 0} / {(data.semaforo as any).libretas_proximas ?? 0}
+              </div>
+            </div>
+            <AlertTriangle className="h-5 w-5 text-rose-500" />
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-amber-200/70 bg-amber-50/50 p-3.5 dark:border-amber-500/20 dark:bg-amber-500/5">
+            <div>
+              <div className="text-xs font-medium text-amber-700 dark:text-amber-300">Domicilio sin confirmar</div>
+              <div className="mt-1 font-mono text-xl font-bold text-amber-600 dark:text-amber-400">
+                {data.semaforo.sin_domicilio_confirmado}
+              </div>
+            </div>
+            <AlertTriangle className="h-5 w-5 text-amber-500" />
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl border border-blue-200/70 bg-blue-50/50 p-3.5 dark:border-blue-500/20 dark:bg-blue-500/5">
+            <div>
+              <div className="text-xs font-medium text-blue-700 dark:text-blue-300">Provisión SAC Semestral</div>
+              <div className="mt-1 font-mono text-xl font-bold text-blue-600 dark:text-blue-400">
+                {formatMillions(data.provision_sac_semestral)}
+              </div>
+            </div>
+            <Wallet className="h-5 w-5 text-blue-500" />
+          </div>
+        </div>
+      </Card>
+
       {/* KPI Grid */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {kpiCards.map((kpi, idx) => {
@@ -250,60 +314,6 @@ export function DashboardPage({
           </div>
         </Card>
       </div>
-
-      {/* Semáforo de Vencimientos */}
-      <Card className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
-              <ShieldAlert className="h-5 w-5" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Semáforo de Cumplimiento y Vencimientos
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Auditoría automática de legajos, pólizas ART y confirmación semestral de domicilio.
-              </p>
-            </div>
-          </div>
-          <Button variant="outline" size="sm" onClick={() => onNavigate('alerts')}>
-            Ir al Centro de Alertas
-          </Button>
-        </div>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <div className="flex items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/50 p-3.5 dark:border-rose-500/20 dark:bg-rose-500/5">
-            <div>
-              <div className="text-xs font-medium text-rose-700 dark:text-rose-300">Sin ART / Obra Social</div>
-              <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
-                {data.semaforo.sin_art}
-              </div>
-            </div>
-            <AlertTriangle className="h-5 w-5 text-rose-500" />
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-amber-200/70 bg-amber-50/50 p-3.5 dark:border-amber-500/20 dark:bg-amber-500/5">
-            <div>
-              <div className="text-xs font-medium text-amber-700 dark:text-amber-300">Domicilio sin confirmar</div>
-              <div className="mt-1 font-mono text-xl font-bold text-amber-600 dark:text-amber-400">
-                {data.semaforo.sin_domicilio_confirmado}
-              </div>
-            </div>
-            <AlertTriangle className="h-5 w-5 text-amber-500" />
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-blue-200/70 bg-blue-50/50 p-3.5 dark:border-blue-500/20 dark:bg-blue-500/5">
-            <div>
-              <div className="text-xs font-medium text-blue-700 dark:text-blue-300">Provisión SAC Semestral</div>
-              <div className="mt-1 font-mono text-xl font-bold text-blue-600 dark:text-blue-400">
-                {formatMillions(data.provision_sac_semestral)}
-              </div>
-            </div>
-            <Wallet className="h-5 w-5 text-blue-500" />
-          </div>
-        </div>
-      </Card>
     </motion.div>
   );
 }
