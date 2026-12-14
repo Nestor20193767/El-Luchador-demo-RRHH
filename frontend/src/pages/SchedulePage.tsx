@@ -22,6 +22,12 @@ import { api } from '../lib/api';
 import { formatDateAR } from '../lib/utils';
 import type { Employee, GlobalFilters, ScheduleResponse } from '../types/rrhh';
 import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
+import { AbsencesPanel, OvertimePanel } from '../components/ScheduleProductivityPanels';
+
+const BRANCHES_BY_RAZON: Record<string, string[]> = {
+  Misión: ['Entrada', 'Savio'],
+  'Il Comendatori': ['Colectora', 'Ruta 26'],
+};
 
 type SelectedShift = {
   employee_id: string;
@@ -79,6 +85,7 @@ export function SchedulePage({
 }) {
   const [startDate, setStartDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [days, setDays] = useState(7);
+  const [subTab, setSubTab] = useState<'turnos' | 'ausentismo' | 'horas_extra'>('turnos');
   const [viewMode, setViewMode] = useState<'hours' | 'employees'>('hours');
   const [data, setData] = useState<ScheduleResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -100,6 +107,7 @@ export function SchedulePage({
 
   // Global assignment panel state
   const [assignEmpId, setAssignEmpId] = useState('');
+  const [assignBranch, setAssignBranch] = useState('');
   const [assignDate, setAssignDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [assignTurno, setAssignTurno] = useState('Apertura (07:00-15:00)');
   const [assignNote, setAssignNote] = useState('');
@@ -145,11 +153,22 @@ export function SchedulePage({
     }
   }, [employeeOptions.length, assignEmpId]);
 
-  const runCheck = (empId: string, fecha: string) => {
+  const selectedAssignEmp = employees.find((e) => e.id === assignEmpId);
+  const allowedBranchesForEmp = selectedAssignEmp
+    ? BRANCHES_BY_RAZON[selectedAssignEmp.razon_social] || [selectedAssignEmp.local]
+    : ['Entrada', 'Savio', 'Colectora', 'Ruta 26'];
+
+  useEffect(() => {
+    if (selectedAssignEmp) {
+      setAssignBranch(selectedAssignEmp.local);
+    }
+  }, [assignEmpId]);
+
+  const runCheck = (empId: string, fecha: string, targetBranch?: string) => {
     if (!empId || !fecha) return;
     setChecking(true);
     api
-      .checkSchedule(empId, fecha)
+      .checkSchedule(empId, fecha, targetBranch || undefined)
       .then(setCheckData)
       .catch(() => setCheckData(null))
       .finally(() => setChecking(false));
@@ -157,9 +176,9 @@ export function SchedulePage({
 
   useEffect(() => {
     if (assignEmpId && assignDate) {
-      runCheck(assignEmpId, assignDate);
+      runCheck(assignEmpId, assignDate, assignBranch);
     }
-  }, [assignEmpId, assignDate]);
+  }, [assignEmpId, assignDate, assignBranch]);
 
   useEffect(() => {
     if (selectedShift) {
@@ -173,17 +192,26 @@ export function SchedulePage({
     if (!assignEmpId) return;
     setAssigning(true);
     try {
+      const transferTag =
+        selectedAssignEmp && assignBranch && assignBranch !== selectedAssignEmp.local
+          ? `Traslado a ${assignBranch} (${selectedAssignEmp.razon_social})`
+          : '';
+      const finalNote = [transferTag, assignNote].filter(Boolean).join(' · ') || 'Asignación global de horario';
       await api.createReplacement({
         fecha: assignDate,
         employee_id: assignEmpId,
         turno: assignTurno,
-        reemplazo_por: assignNote || 'Asignación global de horario',
+        reemplazo_por: finalNote,
         rol: filters.role,
       });
-      toast.success(`Horario asignado para el ${formatDateAR(assignDate)}`);
+      toast.success(
+        transferTag
+          ? `Horario asignado con ${transferTag} (${formatDateAR(assignDate)})`
+          : `Horario asignado para el ${formatDateAR(assignDate)}`
+      );
       setAssignNote('');
       load();
-      runCheck(assignEmpId, assignDate);
+      runCheck(assignEmpId, assignDate, assignBranch);
     } catch (err: any) {
       toast.error(err.message || 'No se pudo asignar el horario');
     } finally {
@@ -327,6 +355,33 @@ export function SchedulePage({
         </div>
       </div>
 
+      {/* Sub-navegación de Turnos, Ausentismo y Horas Extra */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+        {[
+          { id: 'turnos', label: 'Planificador de Turnos' },
+          { id: 'ausentismo', label: 'Ausentismo & Costo ARS' },
+          { id: 'horas_extra', label: 'Horas Extra (LCT AR)' },
+        ].map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setSubTab(t.id as any)}
+            className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              subTab === t.id
+                ? 'bg-blue-600 text-white shadow-sm shadow-blue-600/25'
+                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {subTab === 'ausentismo' && <AbsencesPanel filters={filters} employees={employees} />}
+      {subTab === 'horas_extra' && <OvertimePanel filters={filters} employees={employees} />}
+
+      {subTab === 'turnos' && (
+        <>
       {/* Asignación Global de Horarios */}
       <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -337,22 +392,38 @@ export function SchedulePage({
             </h2>
           </div>
           <span className="text-xs text-slate-500 dark:text-slate-400">
-            Cotejo automático de vacaciones LCT, feriados AR y equipo asignado ese día
+            Cotejo automático de vacaciones LCT, feriados AR y equipo en sucursal (misma Razón Social)
           </span>
         </div>
 
         <form onSubmit={handleGlobalAssign} className="grid gap-3 md:grid-cols-12">
-          <div className="md:col-span-4">
+          <div className="md:col-span-3">
             <label className="mb-1 block text-xs font-medium text-slate-500">Trabajador</label>
             <Select
               value={assignEmpId}
               onChange={(e) => setAssignEmpId(e.target.value)}
-              className="w-full"
+              className="w-full text-xs"
             >
               {employeeOptions.length === 0 && <option value="">Cargando trabajadores...</option>}
               {employeeOptions.map((e) => (
                 <option key={e.id} value={e.id}>
-                  {e.id} · {e.nombre} ({e.local} - {e.unidad_negocio})
+                  {e.id} · {e.nombre} ({e.local})
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="md:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-slate-500">
+              Sucursal ({selectedAssignEmp?.razon_social || 'Razón Social'})
+            </label>
+            <Select
+              value={assignBranch}
+              onChange={(e) => setAssignBranch(e.target.value)}
+              className="w-full text-xs"
+            >
+              {allowedBranchesForEmp.map((b) => (
+                <option key={b} value={b}>
+                  {b} {selectedAssignEmp && b !== selectedAssignEmp.local ? '(Traslado)' : '(Base)'}
                 </option>
               ))}
             </Select>
@@ -363,20 +434,22 @@ export function SchedulePage({
               type="date"
               value={assignDate}
               onChange={(e) => setAssignDate(e.target.value)}
+              className="text-xs"
               required
             />
           </div>
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
             <label className="mb-1 block text-xs font-medium text-slate-500">Horario</label>
             <Select
               value={assignTurno}
               onChange={(e) => setAssignTurno(e.target.value)}
-              className="w-full"
+              className="w-full text-xs"
             >
               <option value="Apertura (07:00-15:00)">Apertura (07:00-15:00)</option>
               <option value="Cierre (14:00-22:00)">Cierre (14:00-22:00)</option>
               <option value="Cortado (08:30-12:30 / 16:30-20:30)">Cortado (08:30-12:30 / 16:30-20:30)</option>
               <option value="Refuerzo (10:00-18:00)">Refuerzo (10:00-18:00)</option>
+              <option value="Domingo (07:00-13:30)">Domingo (07:00-13:30)</option>
               <option value="Descanso">Descanso</option>
             </Select>
           </div>
@@ -386,6 +459,7 @@ export function SchedulePage({
               value={assignNote}
               onChange={(e) => setAssignNote(e.target.value)}
               placeholder="Ej. Refuerzo feriado"
+              className="text-xs"
             />
           </div>
           <div className="flex items-end md:col-span-1">
@@ -839,6 +913,8 @@ export function SchedulePage({
           </div>
         )}
       </Drawer>
+        </>
+      )}
     </motion.div>
   );
 }

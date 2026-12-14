@@ -556,12 +556,14 @@ def create_replacement(payload: ReplacementCreate):
 
 
 @router.get("/schedule/check")
-def check_schedule_assignment(employee_id: str, fecha: str):
-    """Coteja vacaciones, feriados AR y compañeros asignados ese día en la misma sucursal."""
+def check_schedule_assignment(employee_id: str, fecha: str, target_branch: Optional[str] = None):
+    """Coteja vacaciones, feriados AR y compañeros asignados ese día en la sucursal origen o destino."""
     all_emps = get_all_employees()
     emp = next((e for e in all_emps if e["id"] == employee_id), None)
     if not emp:
         raise HTTPException(status_code=404, detail="Empleado no encontrado.")
+
+    eval_branch = target_branch if (target_branch and target_branch != "Todas") else emp["local"]
 
     d = date.fromisoformat(fecha)
     feriados = feriados_argentina(d.year)
@@ -583,11 +585,11 @@ def check_schedule_assignment(employee_id: str, fecha: str):
 
     turno_actual = _turno_efectivo(emp, d)
 
-    # Compañeros en la misma sucursal que trabajan ese día
+    # Compañeros en la sucursal destino (o base) que trabajan ese día
     companeros = []
     activos_misma_unidad = 0
     for other in all_emps:
-        if other["local"] != emp["local"] or other["id"] == employee_id:
+        if other["local"] != eval_branch or other["id"] == employee_id:
             continue
         eff = _turno_efectivo(other, d)
         if eff["tipo"] in ("laboral", "reemplazo"):
@@ -610,7 +612,9 @@ def check_schedule_assignment(employee_id: str, fecha: str):
         "employee": {
             "id": emp["id"],
             "nombre": emp["nombre"],
+            "razon_social": emp.get("razon_social", ""),
             "local": emp["local"],
+            "sucursal_evaluada": eval_branch,
             "unidad_negocio": emp["unidad_negocio"],
             "rol": emp["rol"],
         },

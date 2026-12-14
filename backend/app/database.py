@@ -113,6 +113,27 @@ class LegajoEventoSQL(Base):
     creado_en = Column(DateTime, default=datetime.utcnow)
 
 
+class HoraExtraSQL(Base):
+    __tablename__ = "horas_extra"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    employee_id = Column(String(40), index=True, nullable=False)
+    nombre = Column(String(160), nullable=False)
+    razon_social = Column(String(80), index=True)
+    local = Column(String(80), index=True)
+    unidad_negocio = Column(String(100))
+    fecha = Column(String(20), nullable=False)  # YYYY-MM-DD
+    mes = Column(String(20), index=True, nullable=False)  # YYYY-MM
+    horas = Column(Float, nullable=False)
+    recargo_pct = Column(Integer, default=50)  # 50 (hábil) o 100 (sáb >13h / dom / feriado)
+    valor_hora_base = Column(Float, default=0.0)
+    valor_hora_extra = Column(Float, default=0.0)
+    costo_total_ars = Column(Float, default=0.0)
+    justificacion = Column(Text, default="")
+    estado = Column(String(30), default="Pendiente")  # Pendiente | Aprobada | Rechazada
+    creado_en = Column(DateTime, default=datetime.utcnow)
+
+
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

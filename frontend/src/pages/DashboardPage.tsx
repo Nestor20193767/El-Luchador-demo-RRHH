@@ -35,15 +35,21 @@ export function DashboardPage({
   onNavigate: (m: ModuleId) => void;
 }) {
   const [data, setData] = useState<KpiResponse | null>(null);
+  const [prod, setProd] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    api
-      .getKpis(filters)
-      .then((res) => {
-        if (active) setData(res);
+    Promise.all([
+      api.getKpis(filters),
+      api.getProductivitySummary(filters).catch(() => null),
+    ])
+      .then(([res, prodRes]) => {
+        if (active) {
+          setData(res);
+          setProd(prodRes);
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -314,6 +320,70 @@ export function DashboardPage({
           </div>
         </Card>
       </div>
+
+      {/* Widget Macro: Tendencia Mensual de Gasto en Horas Extra vs Pérdida por Ausentismo */}
+      {prod && (
+        <Card className="p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Badge variant="primary">Tendencia Macro · Productividad</Badge>
+              </div>
+              <h3 className="mt-1.5 text-base font-bold text-slate-900 dark:text-white">
+                Evolución Mensual: Horas Extra vs Pérdida por Ausentismo (ARS)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Filtrado por {filters.razon_social === 'Todas' ? 'todas las razones sociales' : filters.razon_social}
+                {filters.local !== 'Todas' ? ` · ${filters.local}` : ''}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/60">
+                <span className="text-slate-500">Horas Extra: </span>
+                <strong className="text-blue-600 dark:text-blue-400">
+                  {formatARS(prod.macro?.costo_horas_extra_total_ars || 0)}
+                </strong>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/60">
+                <span className="text-slate-500">Ausentismo: </span>
+                <strong className="text-rose-600 dark:text-rose-400">
+                  {formatARS(prod.macro?.costo_ausentismo_total_ars || 0)}
+                </strong>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => onNavigate('productivity')}>
+                Ver análisis completo en Productividad POS →
+              </Button>
+            </div>
+          </div>
+
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={prod.tendencia_mensual || []} margin={{ top: 8, right: 16, left: 8, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                <XAxis dataKey="mes" tick={{ fontSize: 12, fill: '#94a3b8' }} />
+                <YAxis
+                  tick={{ fontSize: 11, fill: '#94a3b8' }}
+                  tickFormatter={(v) => `$${Math.round(Number(v) / 1000)}k`}
+                />
+                <Tooltip
+                  cursor={{ fill: 'rgba(148, 163, 184, 0.12)' }}
+                  formatter={(value: any) => formatARS(Number(value || 0))}
+                  contentStyle={{
+                    backgroundColor: '#0f172a',
+                    border: '1px solid #1e293b',
+                    borderRadius: '12px',
+                    color: '#f8fafc',
+                    fontSize: '12px',
+                  }}
+                  labelStyle={{ color: '#f8fafc', fontWeight: 700 }}
+                />
+                <Bar dataKey="costo_horas_extra_ars" name="Gasto Horas Extra (ARS)" fill="#2563EB" radius={[6, 6, 0, 0]} />
+                <Bar dataKey="costo_ausentismo_ars" name="Pérdida Ausentismo (ARS)" fill="#F43F5E" radius={[6, 6, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </Card>
+      )}
     </motion.div>
   );
 }

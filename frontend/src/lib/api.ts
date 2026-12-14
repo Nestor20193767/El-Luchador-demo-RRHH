@@ -74,8 +74,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  checkSchedule: (employee_id: string, fecha: string) =>
-    request<any>(`/api/v1/schedule/check${buildQuery({ employee_id, fecha })}`),
+  checkSchedule: (employee_id: string, fecha: string, target_branch?: string) =>
+    request<any>(`/api/v1/schedule/check${buildQuery({ employee_id, fecha, target_branch })}`),
   getVacations: (local?: string) =>
     request<{ solicitudes: VacationRequest[]; saldos: VacationBalance[] }>(
       `/api/v1/vacations${buildQuery({ local })}`
@@ -180,6 +180,46 @@ export const api = {
         razon_social: f.razon_social,
         local: f.local,
         anonymize: anonymize ? 'true' : 'false',
+      })}`
+    ),
+  getAbsences: (f: Partial<GlobalFilters>, mes?: string, horas_semanales_ref = 48) =>
+    request<any>(
+      `/api/v1/productivity/absences${buildQuery({
+        razon_social: f.razon_social,
+        local: f.local,
+        mes,
+        horas_semanales_ref,
+      })}`
+    ),
+  createAbsence: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/productivity/absences', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getOvertime: (f: Partial<GlobalFilters>, mes?: string, horas_semanales_ref = 48) =>
+    request<any>(
+      `/api/v1/productivity/overtime${buildQuery({
+        razon_social: f.razon_social,
+        local: f.local,
+        mes,
+        horas_semanales_ref,
+      })}`
+    ),
+  createOvertime: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/productivity/overtime', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateOvertimeStatus: (id: number, estado: string) =>
+    request<any>(`/api/v1/productivity/overtime/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ estado }),
+    }),
+  getProductivitySummary: (f: Partial<GlobalFilters>) =>
+    request<any>(
+      `/api/v1/productivity/summary${buildQuery({
+        razon_social: f.razon_social,
+        local: f.local,
       })}`
     ),
 };

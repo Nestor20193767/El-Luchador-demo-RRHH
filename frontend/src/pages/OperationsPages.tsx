@@ -8,68 +8,203 @@ import type { AlertItem, AuditEntry, Employee, GlobalFilters } from '../types/rr
 import { Badge, Button, Card, Input, Select, Skeleton } from '../components/ui/primitives';
 
 export function ProductivityPage({ filters }: { filters: GlobalFilters }) {
-  const [items, setItems] = useState<any[]>([]);
+  const [summary, setSummary] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setLoading(true);
     api
-      .getProductivity(filters.local)
-      .then((res) => setItems(res.items))
+      .getProductivitySummary(filters)
+      .then(setSummary)
+      .catch(() => setSummary(null))
       .finally(() => setLoading(false));
-  }, [filters.local]);
+  }, [filters.razon_social, filters.local]);
+
+  const macro = summary?.macro || {};
 
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
       <div>
-        <Badge variant="warning">Preparado para Etapa 2 (POS / Ventas)</Badge>
+        <Badge variant="primary">Productividad Laboral & POS</Badge>
         <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-          Productividad Operativa por Empleado
+          Centro de Productividad · Macro, Micro y Caja (POS)
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Estructura vinculada por <code className="font-mono text-xs">employee_id</code> lista para recibir transacciones reales desde Microsoft Fabric.
+          Análisis económico real de horas extra (LCT Art. 201) y horas perdidas por ausentismo, junto al módulo de KPIs de cajeros listo para conectar con Caja.
         </p>
       </div>
 
+      {/* KPIs Macro de Productividad */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Card className="p-4">
+          <div className="text-xs font-medium text-slate-500">Gasto en Horas Extra (ARS)</div>
+          <div className="mt-1 text-2xl font-extrabold text-blue-600 dark:text-blue-400">
+            {loading ? '—' : formatARS(macro.costo_horas_extra_total_ars || 0)}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-500">
+            {macro.horas_extra_aprobadas || 0} h aprobadas · {macro.pct_horas_extra_sobre_masa || 0}% de masa salarial
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-slate-500">Pérdida por Ausentismo (ARS)</div>
+          <div className="mt-1 text-2xl font-extrabold text-rose-600 dark:text-rose-400">
+            {loading ? '—' : formatARS(macro.costo_ausentismo_total_ars || 0)}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-500">
+            {macro.horas_ausentismo_total || 0} h perdidas · {macro.pct_ausentismo_sobre_masa || 0}% de masa salarial
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-slate-500">Impacto Económico Combinado</div>
+          <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">
+            {loading ? '—' : formatARS(macro.impacto_combinado_ars || 0)}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-500">
+            Equivalente a {macro.semanas_perdidas_eq || 0} semanas-persona (48h)
+          </div>
+        </Card>
+        <Card className="p-4">
+          <div className="text-xs font-medium text-slate-500">Ratio Horas Extra / Ausencias</div>
+          <div className="mt-1 text-2xl font-extrabold text-amber-600 dark:text-amber-400">
+            {loading ? '—' : `${macro.ratio_horas_extra_vs_ausencias || 0}×`}
+          </div>
+          <div className="mt-1 text-[11px] text-slate-500">
+            Costo prom. hora extra: {formatARS(macro.costo_promedio_hora_extra_ars || 0)}/h
+          </div>
+        </Card>
+      </div>
+
+      {/* Desglose Micro por Sucursal */}
       <Card className="overflow-hidden">
+        <div className="border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            Impacto por Sucursal y Razón Social
+          </h2>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/80 uppercase text-slate-500 dark:bg-slate-900/60">
               <tr>
-                <th className="px-4 py-3">Empleado</th>
-                <th className="px-4 py-3">Sucursal / Unidad</th>
-                <th className="px-4 py-3 text-right">Ops / Turno (Est.)</th>
-                <th className="px-4 py-3 text-right">Ticket Prom.</th>
-                <th className="px-4 py-3 text-right">Volumen Est.</th>
+                <th className="px-4 py-2.5">Sucursal</th>
+                <th className="px-4 py-2.5">Razón Social</th>
+                <th className="px-4 py-2.5 text-right">Horas Ausentismo</th>
+                <th className="px-4 py-2.5 text-right">Pérdida Ausentismo</th>
+                <th className="px-4 py-2.5 text-right">Horas Extra</th>
+                <th className="px-4 py-2.5 text-right">Costo Horas Extra</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
-              {loading
-                ? Array.from({ length: 6 }).map((_, i) => (
-                    <tr key={i}>
-                      <td colSpan={5} className="px-4 py-3">
-                        <Skeleton className="h-7 w-full" />
-                      </td>
-                    </tr>
-                  ))
-                : items.slice(0, 25).map((item) => (
-                    <tr key={item.employee_id} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40">
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
-                        {item.nombre}{' '}
-                        <span className="font-mono text-[11px] font-normal text-slate-400">{item.employee_id}</span>
-                      </td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                        {item.local} · {item.unidad_negocio}
-                      </td>
-                      <td className="px-4 py-3 text-right font-mono font-bold">{item.operaciones_turno_est}</td>
-                      <td className="px-4 py-3 text-right font-mono">{formatARS(item.ticket_promedio_est)}</td>
-                      <td className="px-4 py-3 text-right font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                        {formatARS(item.volumen_estimado_ars)}
-                      </td>
-                    </tr>
-                  ))}
+              {loading ? (
+                <tr>
+                  <td colSpan={6} className="p-4">
+                    <Skeleton className="h-20 w-full" />
+                  </td>
+                </tr>
+              ) : (
+                (summary?.por_sucursal || []).map((b: any) => (
+                  <tr key={b.local} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40">
+                    <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">{b.local}</td>
+                    <td className="px-4 py-2.5 text-slate-500">{b.razon_social}</td>
+                    <td className="px-4 py-2.5 text-right">{b.horas_ausentismo} h</td>
+                    <td className="px-4 py-2.5 text-right font-semibold text-rose-600 dark:text-rose-400">
+                      {formatARS(b.costo_ausentismo_ars)}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">{b.horas_extra} h</td>
+                    <td className="px-4 py-2.5 text-right font-semibold text-blue-600 dark:text-blue-400">
+                      {formatARS(b.costo_horas_extra_ars)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
+        </div>
+      </Card>
+
+      {/* Desglose Micro por Trabajador */}
+      <Card className="overflow-hidden">
+        <div className="border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+          <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+            Detalle Micro por Trabajador (Horas Perdidas vs Horas Extra)
+          </h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50/80 uppercase text-slate-500 dark:bg-slate-900/60">
+              <tr>
+                <th className="px-4 py-2.5">Trabajador</th>
+                <th className="px-4 py-2.5">Sucursal / Unidad</th>
+                <th className="px-4 py-2.5 text-right">Valor Hora</th>
+                <th className="px-4 py-2.5 text-right">Ausentismo (h / ARS)</th>
+                <th className="px-4 py-2.5 text-right">Horas Extra (h / ARS)</th>
+                <th className="px-4 py-2.5 text-right">Impacto Total</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
+              {(summary?.por_trabajador || []).map((t: any) => (
+                <tr key={t.employee_id} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40">
+                  <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">
+                    {t.nombre}
+                  </td>
+                  <td className="px-4 py-2.5 text-slate-500">
+                    {t.local} · {t.unidad_negocio}
+                  </td>
+                  <td className="px-4 py-2.5 text-right font-mono">{formatARS(t.valor_hora_ars)}</td>
+                  <td className="px-4 py-2.5 text-right text-rose-600 dark:text-rose-400">
+                    {t.horas_ausentismo}h · {formatARS(t.costo_ausentismo_ars)}
+                  </td>
+                  <td className="px-4 py-2.5 text-right text-blue-600 dark:text-blue-400">
+                    {t.horas_extra}h · {formatARS(t.costo_horas_extra_ars)}
+                  </td>
+                  <td className="px-4 py-2.5 text-right font-bold text-slate-900 dark:text-white">
+                    {formatARS(t.impacto_total_ars)}
+                  </td>
+                </tr>
+              ))}
+              {!loading && (summary?.por_trabajador || []).length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                    Sin movimientos registrados para este filtro.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Apartado POS: KPIs de Cajeros & Conexión con Caja (sin datos ficticios) */}
+      <Card className="border-dashed border-amber-500/40 bg-amber-500/[0.03] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <Badge variant="warning">Pendiente de conexión con Caja (POS)</Badge>
+            <h2 className="mt-2 text-base font-bold text-slate-900 dark:text-white">
+              KPIs de Cajeros y Ventas por Caja
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Estructura preparada sin datos ficticios. Se habilitará automáticamente al conectar el sistema de Caja y definir los indicadores finales con Cecilia y Eduardo.
+            </p>
+          </div>
+          <TrendingUp className="h-5 w-5 text-amber-500" />
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            { label: 'Ventas por Cajero', desc: 'Facturación total por turno' },
+            { label: 'Tickets Emitidos', desc: 'Cantidad de operaciones' },
+            { label: 'Ticket Promedio', desc: 'ARS promedio por cliente' },
+            { label: 'Venta / Hora Trabajada', desc: 'Productividad real por hora' },
+            { label: 'Diferencia de Arqueo', desc: 'Sobrante / faltante de caja' },
+          ].map((k) => (
+            <div
+              key={k.label}
+              className="rounded-xl border border-slate-200/80 bg-white/70 p-3 dark:border-slate-800 dark:bg-slate-900/50"
+            >
+              <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">{k.label}</div>
+              <div className="mt-1 text-lg font-extrabold text-slate-400">—</div>
+              <div className="text-[11px] text-slate-500">{k.desc}</div>
+            </div>
+          ))}
         </div>
       </Card>
     </motion.div>

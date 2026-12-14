@@ -40,3 +40,77 @@ def send_email_acs(
         }
     except Exception as exc:
         return {"sent": False, "reason": str(exc)}
+
+
+def send_whatsapp_meta(
+    to_phones: list[str],
+    message: str,
+) -> dict[str, Any]:
+    """Envía mensajes vía Meta WhatsApp Cloud API (o simula si faltan credenciales)."""
+    import re
+    import urllib.request
+    import json
+
+    token = os.getenv("WHATSAPP_ACCESS_TOKEN", "").strip()
+    phone_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+    api_version = os.getenv("WHATSAPP_API_VERSION", "v21.0").strip() or "v21.0"
+    default_cc = os.getenv("WHATSAPP_DEFAULT_COUNTRY_CODE", "54").strip()
+
+    clean_phones: list[str] = []
+    for raw in to_phones:
+        digits = re.sub(r"\D", "", raw or "")
+        if not digits:
+            continue
+        if len(digits) <= 10 and default_cc and not digits.startswith(default_cc):
+            digits = f"{default_cc}{digits}"
+        if 10 <= len(digits) <= 15:
+            clean_phones.append(digits)
+
+    if not clean_phones:
+        return {"sent": False, "mode": "dry_run", "reason": "Sin números de WhatsApp válidos."}
+
+    if not token or not phone_id:
+        return {
+            "sent": True,
+            "mode": "dry_run",
+            "recipients": clean_phones,
+            "reason": "Meta WhatsApp Cloud API no configurado aún (modo simulación).",
+        }
+
+    url = f"https://graph.facebook.com/{api_version}/{phone_id}/messages"
+    results: list[dict[str, Any]] = []
+    sent_count = 0
+    for phone in clean_phones:
+        payload = json.dumps(
+            {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": phone,
+                "type": "text",
+                "text": {"preview_url": False, "body": message.strip()},
+            }
+        ).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                sent_count += 1
+                results.append({"to": phone, "sent": True, "response": body})
+        except Exception as exc:
+            results.append({"to": phone, "sent": False, "error": str(exc)})
+
+    return {
+        "sent": sent_count > 0,
+        "mode": "live",
+        "sent_count": sent_count,
+        "total": len(clean_phones),
+        "results": results,
+    }

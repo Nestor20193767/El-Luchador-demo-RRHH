@@ -325,12 +325,24 @@ export function AppShell({
               <Select
                 aria-label="Razón Social"
                 value={filters.razon_social}
-                onChange={(e) => onFiltersChange({ ...filters, razon_social: e.target.value })}
+                onChange={(e) => {
+                  const nextRs = e.target.value;
+                  const allowedByRs: Record<string, string[]> = {
+                    Misión: ['Entrada', 'Savio'],
+                    'Il Comendatori': ['Ruta 26', 'Colectora'],
+                  };
+                  const allowed = allowedByRs[nextRs];
+                  const nextLocal =
+                    allowed && filters.local !== 'Todas' && !allowed.includes(filters.local)
+                      ? 'Todas'
+                      : filters.local;
+                  onFiltersChange({ ...filters, razon_social: nextRs, local: nextLocal });
+                }}
                 className="h-9 text-xs"
               >
                 <option value="Todas">Todas las Razones</option>
-                <option value="Misión">Misión</option>
-                <option value="Il Comendatori">Il Comendatori</option>
+                <option value="Misión">Misión (Entrada · Savio)</option>
+                <option value="Il Comendatori">Il Comendatori (Colectora · Ruta 26)</option>
               </Select>
 
               <Select
@@ -339,11 +351,23 @@ export function AppShell({
                 onChange={(e) => onFiltersChange({ ...filters, local: e.target.value })}
                 className="h-9 text-xs"
               >
-                <option value="Todas">Todas las Sucursales</option>
-                <option value="Entrada">Suc. 1 Entrada</option>
-                <option value="Ruta 26">Suc. 2 Ruta 26</option>
-                <option value="Colectora">Suc. 3 Colectora</option>
-                <option value="Savio">Suc. 4 Savio</option>
+                <option value="Todas">
+                  {filters.razon_social === 'Todas'
+                    ? 'Todas las Sucursales'
+                    : `Todas (${filters.razon_social})`}
+                </option>
+                {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
+                  <option value="Entrada">Suc. 1 Entrada</option>
+                )}
+                {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
+                  <option value="Ruta 26">Suc. 2 Ruta 26</option>
+                )}
+                {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
+                  <option value="Colectora">Suc. 3 Colectora</option>
+                )}
+                {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
+                  <option value="Savio">Suc. 4 Savio</option>
+                )}
               </Select>
             </div>
           </div>
