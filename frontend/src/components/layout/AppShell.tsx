@@ -20,6 +20,7 @@ import {
   Sun,
   TrendingUp,
   Umbrella,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ const NAV_GROUPS: {
       { id: 'dashboard', label: 'Resumen Ejecutivo', icon: LayoutDashboard },
       { id: 'monitor', label: 'Monitor Gerencial', icon: Activity },
       { id: 'employees', label: 'Legajos Digitales', icon: Users },
+      { id: 'hiring', label: 'Altas & Bajas', icon: UserPlus },
       { id: 'schedule', label: 'Turnos & Feriados', icon: CalendarDays },
       { id: 'requests', label: 'Solicitudes', icon: Inbox },
       { id: 'vacations', label: 'Vacaciones LCT', icon: Umbrella },

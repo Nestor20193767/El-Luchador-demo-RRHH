@@ -222,4 +222,24 @@ export const api = {
         local: f.local,
       })}`
     ),
+  hireEmployee: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/employees', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  terminateEmployee: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/api/v1/employees/${id}/terminate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reactivateEmployee: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/api/v1/employees/${id}/reactivate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateEmployeeProfile: (id: string, payload: Record<string, unknown>) =>
+    request<any>(`/api/v1/employees/${id}/profile`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
 };

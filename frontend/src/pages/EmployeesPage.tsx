@@ -21,7 +21,7 @@ import { formatARS, formatDateAR } from '../lib/utils';
 import type { Employee, GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
 
-type ModalTab = 'personales' | 'laborales' | 'salud' | 'documentos' | 'uniformes' | 'historial';
+type ModalTab = 'personales' | 'perfil' | 'laborales' | 'salud' | 'documentos' | 'uniformes' | 'historial';
 
 const DOC_CATEGORIES = [
   'DNI',
@@ -71,6 +71,19 @@ export function EmployeesPage({
     estado_laboral: 'Activo',
     contacto_emergencia: '',
   });
+
+  // Full profile editable state (PDF Datos de los trabajadores v2)
+  const [profileForm, setProfileForm] = useState({
+    nombre_oficial: '',
+    puesto_ficha: '',
+    areas_funcionales: '',
+    experiencia_previa: '',
+    actividades_text: '',
+    sugerencias_trabajador: '',
+    vacaciones_2027: '',
+    observaciones_pdf: '',
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
 
   // ART payment simulator
   const [artDiasSim, setArtDiasSim] = useState(15);
@@ -139,6 +152,20 @@ export function EmployeesPage({
         prepaga: selected.prepaga === 'Sin registrar' ? '' : selected.prepaga,
         estado_laboral: selected.estado_laboral || 'Activo',
         contacto_emergencia: selected.contacto_emergencia === 'Sin registrar' ? '' : selected.contacto_emergencia,
+      });
+      const sAny = selected as any;
+      const acts: string[] = Array.isArray(sAny.actividades_responsabilidades)
+        ? sAny.actividades_responsabilidades
+        : [];
+      setProfileForm({
+        nombre_oficial: sAny.nombre_oficial || selected.nombre || '',
+        puesto_ficha: sAny.puesto_ficha || selected.rol || '',
+        areas_funcionales: sAny.areas_funcionales || selected.unidad_negocio || '',
+        experiencia_previa: sAny.experiencia_previa || '',
+        actividades_text: acts.join('\n'),
+        sugerencias_trabajador: sAny.sugerencias_trabajador || '',
+        vacaciones_2027: sAny.vacaciones_2027 || '',
+        observaciones_pdf: sAny.observaciones_pdf || '',
       });
       loadEmployeeExtras(selected.id);
     }
@@ -245,6 +272,7 @@ export function EmployeesPage({
 
   const TABS: { id: ModalTab; label: string; icon: React.ElementType }[] = [
     { id: 'personales', label: 'Personales', icon: User },
+    { id: 'perfil', label: 'Perfil Completo', icon: FileText },
     { id: 'laborales', label: 'Laborales', icon: Briefcase },
     { id: 'salud', label: 'Salud & ART', icon: ShieldCheck },
     { id: 'documentos', label: `Documentos (${docs.length})`, icon: Paperclip },
@@ -489,6 +517,135 @@ export function EmployeesPage({
                 <div className="flex justify-end gap-2 pt-2">
                   <Button onClick={() => handleSave(false)} disabled={saving}>
                     {saving ? 'Guardando...' : 'Guardar Datos Personales'}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 1B: PERFIL COMPLETO (SIN RESUMIR — PDF + EDITABLE) */}
+            {activeTab === 'perfil' && (
+              <div className="space-y-4">
+                <div className="rounded-xl border border-blue-500/25 bg-blue-500/[0.04] p-3.5 text-xs text-slate-600 dark:text-slate-300">
+                  Ficha completa sin resumir cotejada con <strong>Datos de los trabajadores v2</strong>. Puedes completar o actualizar cualquier campo y guardarlo directamente en el legajo.
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Nombre Oficial</label>
+                    <Input
+                      value={profileForm.nombre_oficial}
+                      onChange={(e) => setProfileForm({ ...profileForm, nombre_oficial: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Puesto según Ficha</label>
+                    <Input
+                      value={profileForm.puesto_ficha}
+                      onChange={(e) => setProfileForm({ ...profileForm, puesto_ficha: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Áreas Funcionales</label>
+                    <Input
+                      value={profileForm.areas_funcionales}
+                      onChange={(e) => setProfileForm({ ...profileForm, areas_funcionales: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
+                    Experiencia Laboral Previa
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={profileForm.experiencia_previa}
+                    onChange={(e) => setProfileForm({ ...profileForm, experiencia_previa: e.target.value })}
+                    placeholder="Detalle de experiencia laboral previa del trabajador..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
+                    Actividades y Responsabilidades Completas (una por línea — sin resumir)
+                  </label>
+                  <textarea
+                    rows={8}
+                    value={profileForm.actividades_text}
+                    onChange={(e) => setProfileForm({ ...profileForm, actividades_text: e.target.value })}
+                    placeholder="Escribe o completa las actividades y responsabilidades diarias (una por línea)..."
+                    className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-relaxed text-slate-900 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100"
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">
+                      Sugerencias del Trabajador
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={profileForm.sugerencias_trabajador}
+                      onChange={(e) => setProfileForm({ ...profileForm, sugerencias_trabajador: e.target.value })}
+                      placeholder="Sugerencias o solicitudes expresadas por el trabajador..."
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">
+                      Observaciones de Auditoría / Identidad
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={profileForm.observaciones_pdf}
+                      onChange={(e) => setProfileForm({ ...profileForm, observaciones_pdf: e.target.value })}
+                      placeholder="Observaciones administrativas, discrepancias o notas..."
+                      className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
+                    Vacaciones 2027 (Cronograma / Observación)
+                  </label>
+                  <Input
+                    value={profileForm.vacaciones_2027}
+                    onChange={(e) => setProfileForm({ ...profileForm, vacaciones_2027: e.target.value })}
+                    placeholder="Ej. 08/03/2027 al 21/03/2027 (14 días corridos)"
+                  />
+                </div>
+
+                <div className="flex justify-end pt-2">
+                  <Button
+                    disabled={savingProfile}
+                    onClick={async () => {
+                      if (!selected) return;
+                      setSavingProfile(true);
+                      try {
+                        await api.updateEmployeeProfile(selected.id, {
+                          nombre_oficial: profileForm.nombre_oficial,
+                          puesto_ficha: profileForm.puesto_ficha,
+                          areas_funcionales: profileForm.areas_funcionales,
+                          experiencia_previa: profileForm.experiencia_previa,
+                          actividades_responsabilidades: profileForm.actividades_text,
+                          sugerencias_trabajador: profileForm.sugerencias_trabajador,
+                          vacaciones_2027: profileForm.vacaciones_2027,
+                          observaciones_pdf: profileForm.observaciones_pdf,
+                          rol_usuario: filters.role,
+                        });
+                        toast.success('Perfil completo actualizado en el legajo');
+                        load();
+                        onDataChanged?.();
+                      } catch (err: any) {
+                        toast.error(err.message || 'No se pudo guardar el perfil completo');
+                      } finally {
+                        setSavingProfile(false);
+                      }
+                    }}
+                  >
+                    {savingProfile ? 'Guardando...' : 'Guardar Perfil Completo'}
                   </Button>
                 </div>
               </div>

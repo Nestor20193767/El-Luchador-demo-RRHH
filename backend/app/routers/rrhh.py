@@ -28,6 +28,7 @@ from app.models import (
 )
 from app.repository import ExcelEmployeeRepository
 from app.state import RuntimeStateStore
+from app.worker_profiles_seed import enrich_employee_with_pdf
 
 router = APIRouter(prefix="/api/v1", tags=["RRHH"])
 
@@ -36,8 +37,12 @@ store = RuntimeStateStore()
 
 
 def get_all_employees() -> list[dict[str, Any]]:
-    raw = repo.load_employees()
-    return store.apply_employee_overrides(raw)
+    raw = list(repo.load_employees())
+    hired = store.data.get("hired_employees", [])
+    if hired:
+        raw.extend(hired)
+    with_overrides = store.apply_employee_overrides(raw)
+    return [enrich_employee_with_pdf(e) for e in with_overrides]
 
 
 def filter_employees(
@@ -893,3 +898,186 @@ def get_productivity(local: Optional[str] = None):
                 }
             )
     return {"items": items}
+
+
+@router.post("/employees")
+def hire_employee(payload: dict[str, Any]):
+    """Contrata (da de alta) un nuevo trabajador y lo suma al padrón activo."""
+    nombre = str(payload.get("nombre", "")).strip()
+    local = str(payload.get("local", "Entrada")).strip()
+    if not nombre:
+        raise HTTPException(status_code=400, detail="El nombre del trabajador es obligatorio.")
+
+    razon_by_local = {
+        "Entrada": ("Misión", "Sucursal 1", "S1"),
+        "Ruta 26": ("Il Comendatori", "Sucursal 2", "S2"),
+        "Colectora": ("Il Comendatori", "Sucursal 3", "S3"),
+        "Savio": ("Misión", "Sucursal 4", "S4"),
+    }
+    razon_social, sucursal_lbl, prefix = razon_by_local.get(local, ("Misión", "Sucursal 1", "S1"))
+
+    all_emps = get_all_employees()
+    same_prefix = [e for e in all_emps if str(e["id"]).startswith(f"{prefix}-E")]
+    next_num = len(same_prefix) + 1
+    new_id = f"{prefix}-E{next_num:02d}"
+    while any(e["id"] == new_id for e in all_emps):
+        next_num += 1
+        new_id = f"{prefix}-E{next_num:02d}"
+
+    mensual = float(payload.get("mensual_ars") or 0)
+    semanal = float(payload.get("semanal_ars") or (mensual / 4.0 if mensual else 0))
+    if mensual <= 0 and semanal > 0:
+        mensual = semanal * 4.0
+
+    acts_raw = payload.get("actividades_responsabilidades") or []
+    if isinstance(acts_raw, str):
+        acts_list = [line.strip() for line in acts_raw.splitlines() if line.strip()]
+    else:
+        acts_list = [str(a).strip() for a in acts_raw if str(a).strip()]
+
+    new_emp: dict[str, Any] = {
+        "id": new_id,
+        "nombre": nombre,
+        "nombre_oficial": str(payload.get("nombre_oficial") or nombre).strip(),
+        "dni": str(payload.get("dni") or "Sin registrar").strip(),
+        "cuil": str(payload.get("cuil") or "").strip(),
+        "celular": str(payload.get("celular") or "").strip(),
+        "domicilio": str(payload.get("domicilio") or "").strip(),
+        "razon_social": razon_social,
+        "sucursal": sucursal_lbl,
+        "local": local,
+        "unidad_negocio": str(payload.get("unidad_negocio") or "Carnicería").strip(),
+        "rol": str(payload.get("rol") or "Operario").strip(),
+        "puesto_ficha": str(payload.get("puesto_ficha") or payload.get("rol") or "Operario").strip(),
+        "atiende_publico": "Sí" if payload.get("atiende_publico", True) else "No",
+        "fecha_nacimiento": payload.get("fecha_nacimiento") or None,
+        "edad": None,
+        "fecha_ingreso": str(payload.get("fecha_ingreso") or hoy_ar().isoformat()),
+        "antiguedad_anios": 0.0,
+        "antiguedad_label": "Recién ingresado",
+        "dias_vacaciones_lct": 0,
+        "semanal_ars": round(semanal, 2),
+        "mensual_ars": round(mensual, 2),
+        "costo_laboral_mensual_ars": round(mensual * 1.35, 2),
+        "estado_laboral": "Activo",
+        "art_aseguradora": str(payload.get("art_aseguradora") or "Sin registrar").strip(),
+        "art_poliza": str(payload.get("art_poliza") or "").strip(),
+        "obra_social": str(payload.get("obra_social") or "").strip(),
+        "areas_funcionales": str(payload.get("areas_funcionales") or payload.get("unidad_negocio") or "").strip(),
+        "experiencia_previa": str(payload.get("experiencia_previa") or "").strip(),
+        "actividades_responsabilidades": acts_list,
+        "sugerencias_trabajador": "",
+        "vacaciones_2027": "Sin información disponible.",
+        "observaciones_pdf": str(payload.get("observaciones_pdf") or "Alta registrada desde plataforma RRHH.").strip(),
+    }
+
+    hired_list = store.data.setdefault("hired_employees", [])
+    hired_list.append(new_emp)
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
+        modulo="Altas & Bajas",
+        accion="ALTA_TRABAJADOR",
+        detalle=f"Contratación de {nombre} ({new_id}) en {local} ({razon_social}) — {new_emp['rol']}.",
+    )
+    store.save()
+    return {"ok": True, "employee": new_emp}
+
+
+@router.post("/employees/{employee_id}/terminate")
+def terminate_employee(employee_id: str, payload: dict[str, Any]):
+    """Registra la baja / despido / renuncia de un trabajador."""
+    emps = get_all_employees()
+    emp = next((e for e in emps if e["id"] == employee_id), None)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
+
+    fecha_egreso = str(payload.get("fecha_egreso") or hoy_ar().isoformat())
+    motivo = str(payload.get("motivo") or "Desvinculación").strip()
+    obs = str(payload.get("observaciones") or "").strip()
+
+    store.update_employee_override(
+        employee_id,
+        {
+            "estado_laboral": "Desvinculado",
+            "fecha_egreso": fecha_egreso,
+            "motivo_baja": motivo,
+            "observaciones_baja": obs,
+        },
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
+    )
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
+        modulo="Altas & Bajas",
+        accion="BAJA_TRABAJADOR",
+        detalle=f"Baja de {emp['nombre']} ({employee_id}) el {fecha_egreso}. Motivo: {motivo}. {obs}",
+    )
+    store.save()
+    return {"ok": True, "employee_id": employee_id, "estado_laboral": "Desvinculado", "fecha_egreso": fecha_egreso}
+
+
+@router.post("/employees/{employee_id}/reactivate")
+def reactivate_employee(employee_id: str, payload: dict[str, Any]):
+    """Reingresa / reactiva un trabajador desvinculado."""
+    emps = get_all_employees()
+    emp = next((e for e in emps if e["id"] == employee_id), None)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
+
+    fecha_reingreso = str(payload.get("fecha_reingreso") or hoy_ar().isoformat())
+    store.update_employee_override(
+        employee_id,
+        {
+            "estado_laboral": "Activo",
+            "fecha_reingreso": fecha_reingreso,
+        },
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
+    )
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
+        modulo="Altas & Bajas",
+        accion="REINGRESO_TRABAJADOR",
+        detalle=f"Reingreso de {emp['nombre']} ({employee_id}) el {fecha_reingreso}.",
+    )
+    store.save()
+    return {"ok": True, "employee_id": employee_id, "estado_laboral": "Activo", "fecha_reingreso": fecha_reingreso}
+
+
+@router.patch("/employees/{employee_id}/profile")
+def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
+    """Actualiza los campos del perfil completo sin resumir (responsabilidades, experiencia, sugerencias, observaciones)."""
+    emps = get_all_employees()
+    emp = next((e for e in emps if e["id"] == employee_id), None)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
+
+    allowed = [
+        "nombre_oficial",
+        "puesto_ficha",
+        "areas_funcionales",
+        "experiencia_previa",
+        "actividades_responsabilidades",
+        "sugerencias_trabajador",
+        "vacaciones_2027",
+        "observaciones_pdf",
+    ]
+    updates: dict[str, Any] = {}
+    for k in allowed:
+        if k in payload:
+            val = payload[k]
+            if k == "actividades_responsabilidades" and isinstance(val, str):
+                updates[k] = [line.strip() for line in val.splitlines() if line.strip()]
+            else:
+                updates[k] = val
+
+    store.update_employee_override(
+        employee_id,
+        updates,
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
+    )
+    return {"ok": True, "employee_id": employee_id, "updated_fields": list(updates.keys())}

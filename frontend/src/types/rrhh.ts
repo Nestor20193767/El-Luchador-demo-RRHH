@@ -204,6 +204,7 @@ export type ModuleId =
   | 'dashboard'
   | 'monitor'
   | 'employees'
+  | 'hiring'
   | 'schedule'
   | 'requests'
   | 'vacations'

@@ -6,6 +6,7 @@ import { api } from './lib/api';
 import { AgentsHubPage } from './pages/AgentsHubPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EmployeesPage } from './pages/EmployeesPage';
+import { HiringPage } from './pages/HiringPage';
 import { MonitorPage } from './pages/MonitorPage';
 import { AlertsPage, AuditPage, ProductivityPage } from './pages/OperationsPages';
 import { PayrollPage } from './pages/PayrollPage';
@@ -129,6 +130,16 @@ export default function App() {
             initialSelected={selectedFromCommand}
             onClearInitial={() => setSelectedFromCommand(null)}
             onDataChanged={refreshAlerts}
+          />
+        )}
+        {activeModule === 'hiring' && (
+          <HiringPage
+            filters={filters}
+            employees={employees}
+            onDataChanged={() => {
+              api.getEmployees({}).then((res) => setEmployees(res.items)).catch(() => {});
+              refreshAlerts();
+            }}
           />
         )}
         {activeModule === 'schedule' && <SchedulePage filters={filters} employees={employees} />}
