@@ -1,20 +1,23 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Toaster, toast } from 'sonner';
 import { AppShell } from './components/layout/AppShell';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { api } from './lib/api';
-import { AgentsHubPage } from './pages/AgentsHubPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { EmployeesPage } from './pages/EmployeesPage';
-import { HiringPage } from './pages/HiringPage';
-import { MonitorPage } from './pages/MonitorPage';
-import { AlertsPage, AuditPage, ProductivityPage } from './pages/OperationsPages';
-import { PayrollPage } from './pages/PayrollPage';
 import { PublicRequestPage } from './pages/PublicRequestPage';
-import { RequestsInboxPage } from './pages/RequestsInboxPage';
-import { SchedulePage } from './pages/SchedulePage';
-import { VacationsPage } from './pages/VacationsPage';
 import type { Employee, GlobalFilters, ModuleId } from './types/rrhh';
+
+const AgentsHubPage = lazy(() => import('./pages/AgentsHubPage').then((m) => ({ default: m.AgentsHubPage })));
+const EmployeesPage = lazy(() => import('./pages/EmployeesPage').then((m) => ({ default: m.EmployeesPage })));
+const HiringPage = lazy(() => import('./pages/HiringPage').then((m) => ({ default: m.HiringPage })));
+const MonitorPage = lazy(() => import('./pages/MonitorPage').then((m) => ({ default: m.MonitorPage })));
+const AlertsPage = lazy(() => import('./pages/OperationsPages').then((m) => ({ default: m.AlertsPage })));
+const AuditPage = lazy(() => import('./pages/OperationsPages').then((m) => ({ default: m.AuditPage })));
+const ProductivityPage = lazy(() => import('./pages/OperationsPages').then((m) => ({ default: m.ProductivityPage })));
+const PayrollPage = lazy(() => import('./pages/PayrollPage').then((m) => ({ default: m.PayrollPage })));
+const RequestsInboxPage = lazy(() => import('./pages/RequestsInboxPage').then((m) => ({ default: m.RequestsInboxPage })));
+const SchedulePage = lazy(() => import('./pages/SchedulePage').then((m) => ({ default: m.SchedulePage })));
+const VacationsPage = lazy(() => import('./pages/VacationsPage').then((m) => ({ default: m.VacationsPage })));
 
 export default function App() {
   if (typeof window !== 'undefined' && window.location.pathname.startsWith('/solicitar')) {
@@ -117,6 +120,7 @@ export default function App() {
         alertCount={alertCount}
         pendingRequestsCount={pendingRequestsCount}
       >
+        <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Cargando módulo...</div>}>
         {activeModule === 'dashboard' && (
           <DashboardPage filters={filters} onNavigate={setActiveModule} />
         )}
@@ -158,6 +162,7 @@ export default function App() {
         )}
         {activeModule === 'audit' && <AuditPage />}
         {activeModule === 'agents' && <AgentsHubPage filters={filters} />}
+        </Suspense>
       </AppShell>
     </>
   );

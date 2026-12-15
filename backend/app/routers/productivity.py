@@ -42,8 +42,14 @@ class OvertimeAction(BaseModel):
     estado: str  # Aprobada | Rechazada
 
 
+_TABLES_READY = False
+
+
 def _ensure_tables() -> None:
-    Base.metadata.create_all(bind=engine)
+    global _TABLES_READY
+    if not _TABLES_READY:
+        Base.metadata.create_all(bind=engine)
+        _TABLES_READY = True
 
 
 def _valor_hora_empleado(emp: dict[str, Any]) -> float:
