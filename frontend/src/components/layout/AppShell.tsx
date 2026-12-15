@@ -76,6 +76,7 @@ export function AppShell({
   alertCount,
   pendingRequestsCount = 0,
   currentUser = '',
+  currentUserName = '',
   children,
 }: {
   activeModule: ModuleId;
@@ -90,6 +91,7 @@ export function AppShell({
   alertCount: number;
   pendingRequestsCount?: number;
   currentUser?: string;
+  currentUserName?: string;
   children: React.ReactNode;
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -407,10 +409,15 @@ export function AppShell({
 
           <div className="flex shrink-0 items-center gap-2">
             {currentUser && (
-              <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 px-2.5 py-1.5 text-xs sm:flex dark:border-slate-800 dark:bg-slate-900/90">
-                <span className="max-w-[160px] truncate font-medium text-slate-700 dark:text-slate-200" title={currentUser}>
-                  {currentUser}
-                </span>
+              <div className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/90 px-2.5 py-1 text-left sm:flex dark:border-slate-800 dark:bg-slate-900/90">
+                <div className="max-w-[175px] leading-tight">
+                  <div className="truncate text-[11px] font-bold text-slate-900 dark:text-white" title={currentUserName || currentUser}>
+                    {currentUserName || currentUser}
+                  </div>
+                  <div className="truncate text-[10px] text-slate-500 dark:text-slate-400" title={currentUser}>
+                    {currentUser}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -438,8 +445,11 @@ export function AppShell({
               <div>
                 <div className="text-[11px] font-semibold uppercase text-slate-400">Usuario Conectado</div>
                 <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
-                  {currentUser || 'Sesión local de desarrollo'}
+                  {currentUserName || currentUser || 'Sesión local de desarrollo'}
                 </div>
+                {currentUser && (
+                  <div className="text-xs text-slate-500 dark:text-slate-400">{currentUser}</div>
+                )}
               </div>
               <a
                 href="/.auth/logout?post_logout_redirect_uri=/"

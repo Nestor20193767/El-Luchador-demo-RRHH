@@ -38,6 +38,7 @@ export default function App() {
   const [alertCount, setAlertCount] = useState(0);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [currentUser, setCurrentUser] = useState<string>('');
+  const [currentUserName, setCurrentUserName] = useState<string>('');
   const notifiedPopupRef = useRef(false);
   const [filters, setFilters] = useState<GlobalFilters>({
     razon_social: 'Todas',
@@ -55,14 +56,23 @@ export default function App() {
     fetch('/.auth/me')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        const userDetails = data?.clientPrincipal?.userDetails;
+        const cp = data?.clientPrincipal;
+        const userDetails: string = cp?.userDetails || '';
         if (userDetails) {
+          const claims: { typ?: string; val?: string }[] = Array.isArray(cp?.claims) ? cp.claims : [];
+          const nameClaim = claims.find((c) => c.typ === 'name' || c.typ?.endsWith('/name'))?.val;
+          const fallbackName = userDetails
+            .split('@')[0]
+            .replace(/[._-]+/g, ' ')
+            .replace(/\b\w/g, (ch) => ch.toUpperCase());
+          const displayName = nameClaim || fallbackName;
           setCurrentUser(userDetails);
+          setCurrentUserName(displayName);
           if (!sessionStorage.getItem('rrhh_login_logged')) {
             sessionStorage.setItem('rrhh_login_logged', '1');
             api
               .logAuditEvent({
-                usuario: userDetails,
+                usuario: `${displayName} (${userDetails})`,
                 seccion: 'Acceso',
                 accion: 'Inició sesión en la plataforma',
                 detalle: 'Ingreso autorizado con cuenta Microsoft.',
@@ -145,6 +155,7 @@ export default function App() {
         alertCount={alertCount}
         pendingRequestsCount={pendingRequestsCount}
         currentUser={currentUser}
+        currentUserName={currentUserName}
       >
         <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Cargando módulo...</div>}>
         {activeModule === 'dashboard' && (
