@@ -871,7 +871,83 @@ def create_custom_alert(payload: dict[str, Any]):
 
 @router.get("/audit")
 def list_audit(limit: int = Query(default=100, ge=1, le=500)):
-    return {"items": store.data.get("audit_log", [])[:limit]}
+    from datetime import timezone
+    from app.database import ActividadAuditoriaSQL, Base, SessionLocal, engine
+
+    sql_items: list[dict[str, Any]] = []
+    try:
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            rows = (
+                db.query(ActividadAuditoriaSQL)
+                .order_by(ActividadAuditoriaSQL.id.desc())
+                .limit(limit)
+                .all()
+            )
+            for r in rows:
+                sql_items.append(
+                    {
+                        "id": f"SQL-{r.id}",
+                        "timestamp": r.fecha_hora,
+                        "usuario": r.usuario,
+                        "modulo": r.seccion,
+                        "accion": r.accion,
+                        "detalle": r.detalle,
+                    }
+                )
+        finally:
+            db.close()
+    except Exception:
+        pass
+
+    legacy = store.data.get("audit_log", [])[:limit]
+    combined = sql_items + [
+        {
+            "id": x.get("id", ""),
+            "timestamp": x.get("timestamp", ""),
+            "usuario": x.get("usuario", "Administrador"),
+            "modulo": x.get("modulo", "RRHH"),
+            "accion": x.get("accion", "").replace("_", " ").title(),
+            "detalle": x.get("detalle", ""),
+        }
+        for x in legacy
+    ]
+    return {"items": combined[:limit]}
+
+
+@router.post("/audit/events")
+def log_audit_event(payload: dict[str, Any]):
+    """Guarda en Azure SQL una interacción relevante del usuario logueado."""
+    from datetime import datetime, timedelta, timezone
+    from app.database import ActividadAuditoriaSQL, Base, SessionLocal, engine
+
+    tz_ar = timezone(timedelta(hours=-3))
+    ahora_ar = datetime.now(tz_ar).strftime("%d/%m/%Y %H:%M:%S")
+
+    usuario = str(payload.get("usuario") or "Usuario autenticado").strip()
+    seccion = str(payload.get("seccion") or "Plataforma RRHH").strip()
+    accion = str(payload.get("accion") or "Actividad registrada").strip()
+    detalle = str(payload.get("detalle") or "").strip()
+
+    try:
+        Base.metadata.create_all(bind=engine)
+        db = SessionLocal()
+        try:
+            row = ActividadAuditoriaSQL(
+                fecha_hora=ahora_ar,
+                usuario=usuario,
+                seccion=seccion,
+                accion=accion,
+                detalle=detalle,
+            )
+            db.add(row)
+            db.commit()
+            return {"ok": True, "id": row.id, "fecha_hora": ahora_ar}
+        finally:
+            db.close()
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 @router.get("/productivity")

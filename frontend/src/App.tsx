@@ -37,6 +37,7 @@ export default function App() {
   const [selectedFromCommand, setSelectedFromCommand] = useState<Employee | null>(null);
   const [alertCount, setAlertCount] = useState(0);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [currentUser, setCurrentUser] = useState<string>('');
   const notifiedPopupRef = useRef(false);
   const [filters, setFilters] = useState<GlobalFilters>({
     razon_social: 'Todas',
@@ -48,6 +49,30 @@ export default function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  // Leer usuario autenticado de Azure Static Web Apps (/.auth/me) y registrar ingreso en SQL
+  useEffect(() => {
+    fetch('/.auth/me')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const userDetails = data?.clientPrincipal?.userDetails;
+        if (userDetails) {
+          setCurrentUser(userDetails);
+          if (!sessionStorage.getItem('rrhh_login_logged')) {
+            sessionStorage.setItem('rrhh_login_logged', '1');
+            api
+              .logAuditEvent({
+                usuario: userDetails,
+                seccion: 'Acceso',
+                accion: 'Inició sesión en la plataforma',
+                detalle: 'Ingreso autorizado con cuenta Microsoft.',
+              })
+              .catch(() => {});
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -119,6 +144,7 @@ export default function App() {
         onOpenCommand={() => setCommandOpen(true)}
         alertCount={alertCount}
         pendingRequestsCount={pendingRequestsCount}
+        currentUser={currentUser}
       >
         <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Cargando módulo...</div>}>
         {activeModule === 'dashboard' && (

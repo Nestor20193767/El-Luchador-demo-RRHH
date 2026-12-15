@@ -134,6 +134,19 @@ class HoraExtraSQL(Base):
     creado_en = Column(DateTime, default=datetime.utcnow)
 
 
+class ActividadAuditoriaSQL(Base):
+    """Registro persistente en Azure SQL de ingresos y acciones relevantes en lenguaje amigable."""
+    __tablename__ = "actividad_auditoria"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    fecha_hora = Column(String(32), nullable=False)  # DD/MM/YYYY HH:MM:SS (hora AR)
+    usuario = Column(String(160), nullable=False, index=True)
+    seccion = Column(String(80), nullable=False)
+    accion = Column(String(120), nullable=False)
+    detalle = Column(Text, default="")
+    creado_en = Column(DateTime, default=datetime.utcnow)
+
+
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

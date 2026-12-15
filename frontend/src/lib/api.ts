@@ -242,4 +242,9 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  logAuditEvent: (payload: { usuario: string; seccion: string; accion: string; detalle?: string }) =>
+    request<any>('/api/v1/audit/events', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

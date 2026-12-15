@@ -473,25 +473,25 @@ export function AlertsPage({
 }
 
 export function AuditPage() {
-  const [entries, setEntries] = useState<AuditEntry[]>([]);
+  const [entries, setEntries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     api
       .getAudit(100)
-      .then((res) => setEntries(res.items))
+      .then((res) => setEntries(res.items || []))
       .finally(() => setLoading(false));
   }, []);
 
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-5">
       <div>
-        <Badge variant="primary">Trazabilidad Completa</Badge>
+        <Badge variant="primary">Historial de Actividad</Badge>
         <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-          Registro de Auditoría (Audit Log)
+          Auditoría de Actividad de Usuarios
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Cada cambio en legajos, aprobaciones y ejecuciones de Agentes IA queda registrado con usuario, rol y marca temporal.
+          Registro guardado en base de datos SQL con la fecha y hora exacta de quién ingresó y qué acciones relevantes realizó en la plataforma.
         </p>
       </div>
 
@@ -500,36 +500,41 @@ export function AuditPage() {
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50/80 uppercase text-slate-500 dark:bg-slate-900/60">
               <tr>
-                <th className="px-4 py-3">Fecha / Hora</th>
-                <th className="px-4 py-3">Usuario / Rol</th>
-                <th className="px-4 py-3">Acción</th>
-                <th className="px-4 py-3">Entidad</th>
-                <th className="px-4 py-3">Detalle</th>
+                <th className="px-4 py-3">Fecha y Hora</th>
+                <th className="px-4 py-3">Usuario</th>
+                <th className="px-4 py-3">Sección</th>
+                <th className="px-4 py-3">Actividad Realizada</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
               {loading
                 ? Array.from({ length: 5 }).map((_, i) => (
                     <tr key={i}>
-                      <td colSpan={5} className="px-4 py-3">
+                      <td colSpan={4} className="px-4 py-3">
                         <Skeleton className="h-7 w-full" />
                       </td>
                     </tr>
                   ))
-                : entries.map((e) => (
-                    <tr key={e.id}>
-                      <td className="px-4 py-2.5 font-mono text-slate-500">{e.timestamp}</td>
+                : entries.map((e, idx) => (
+                    <tr key={e.id || idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40">
+                      <td className="px-4 py-2.5 font-mono text-slate-500 whitespace-nowrap">{e.timestamp}</td>
+                      <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">{e.usuario}</td>
                       <td className="px-4 py-2.5">
-                        <span className="font-semibold text-slate-900 dark:text-white">{e.usuario}</span>
-                        <div className="text-[11px] text-slate-500">{e.rol}</div>
+                        <Badge variant="outline">{e.modulo || 'Plataforma RRHH'}</Badge>
                       </td>
-                      <td className="px-4 py-2.5">
-                        <Badge variant="outline">{e.accion}</Badge>
+                      <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
+                        <span className="font-medium">{e.accion}</span>
+                        {e.detalle ? ` — ${e.detalle}` : ''}
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-blue-600 dark:text-blue-400">{e.entidad}</td>
-                      <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{e.detalle}</td>
                     </tr>
                   ))}
+              {!loading && entries.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
+                    Aún no hay actividades registradas.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

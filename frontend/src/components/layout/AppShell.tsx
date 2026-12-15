@@ -13,6 +13,7 @@ import {
   FileCheck2,
   Inbox,
   LayoutDashboard,
+  LogOut,
   Menu,
   Moon,
   Search,
@@ -68,6 +69,7 @@ export function AppShell({
   onOpenCommand,
   alertCount,
   pendingRequestsCount = 0,
+  currentUser = '',
   children,
 }: {
   activeModule: ModuleId;
@@ -81,6 +83,7 @@ export function AppShell({
   onOpenCommand: () => void;
   alertCount: number;
   pendingRequestsCount?: number;
+  currentUser?: string;
   children: React.ReactNode;
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -414,6 +417,22 @@ export function AppShell({
             >
               {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-slate-700" />}
             </button>
+
+            {currentUser && (
+              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 pl-2.5 pr-1 py-1 text-xs dark:border-slate-800 dark:bg-slate-900/90">
+                <span className="max-w-[140px] truncate font-medium text-slate-700 dark:text-slate-200" title={currentUser}>
+                  {currentUser}
+                </span>
+                <a
+                  href="/.auth/logout?post_logout_redirect_uri=/"
+                  title="Cerrar sesión"
+                  className="flex h-7 items-center gap-1 rounded-lg bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-600 transition-colors hover:bg-rose-500/20 dark:text-rose-400"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Salir</span>
+                </a>
+              </div>
+            )}
           </div>
         </header>
 
