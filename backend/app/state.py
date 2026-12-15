@@ -56,17 +56,52 @@ class RuntimeStateStore:
             pass
 
     def add_audit(self, usuario: str, rol: str, accion: str, entidad: str, detalle: str) -> dict[str, Any]:
+        friendly_actions = {
+            "ACTUALIZAR_LEGAJO": "Actualizó legajo de trabajador",
+            "ALTA_TRABAJADOR": "Confirmó contratación (Alta)",
+            "BAJA_TRABAJADOR": "Confirmó desvinculación (Baja)",
+            "REINGRESO_TRABAJADOR": "Confirmó reingreso de trabajador",
+            "CREAR_VACACION": "Registró solicitud de vacaciones",
+            "RESOLVER_VACACION": "Confirmó resolución de vacaciones",
+            "CREAR_ANTICIPO": "Registró anticipo de sueldo",
+            "RESOLVER_ANTICIPO": "Confirmó resolución de anticipo",
+            "CAMBIO_TURNO": "Confirmó asignación/cambio de turno",
+            "RESOLVER_ALERTA": "Gestionó alerta operativa",
+        }
+        accion_amigable = friendly_actions.get(accion, accion.replace("_", " ").capitalize() if "_" in accion else accion)
+        ts = ahora_ar_str()
         entry = {
             "id": str(uuid.uuid4())[:8],
-            "timestamp": ahora_ar_str(),
+            "timestamp": ts,
             "usuario": usuario,
             "rol": rol,
-            "accion": accion,
+            "accion": accion_amigable,
             "entidad": entidad,
             "detalle": detalle,
         }
         self.data["audit_log"].insert(0, entry)
         self.data["audit_log"] = self.data["audit_log"][:500]
+        # Persistir también en la tabla SQL dedicada actividad_auditoria
+        try:
+            from app.database import ActividadAuditoriaSQL, Base, SessionLocal, engine
+
+            Base.metadata.create_all(bind=engine)
+            db = SessionLocal()
+            try:
+                db.add(
+                    ActividadAuditoriaSQL(
+                        fecha_hora=ts,
+                        usuario=usuario,
+                        seccion=entidad or "Plataforma RRHH",
+                        accion=accion_amigable,
+                        detalle=detalle,
+                    )
+                )
+                db.commit()
+            finally:
+                db.close()
+        except Exception:
+            pass
         self.save()
         return entry
 
