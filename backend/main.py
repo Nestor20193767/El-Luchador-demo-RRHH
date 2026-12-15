@@ -39,6 +39,40 @@ app.include_router(productivity.router)
 @app.on_event("startup")
 def startup_db():
     init_sql_database(rrhh.repo.load_employees())
+    _start_weekly_schedule_watcher()
+
+
+def _start_weekly_schedule_watcher():
+    """Hilo ligero en segundo plano que revisa cada 60s si es el día y hora exacta (AR) para enviar los Excel."""
+    import threading
+    import time
+    from datetime import datetime, timedelta, timezone
+    from app.schedule_exporter import next_monday
+
+    def _loop():
+        day_names = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+        tz_ar = timezone(timedelta(hours=-3))
+        while True:
+            try:
+                now_ar = datetime.now(tz_ar)
+                today_name = day_names[now_ar.weekday()]
+                now_hhmm = now_ar.strftime("%H:%M")
+                cfg = rrhh.get_schedule_dispatch_settings()
+                target_hhmm = str(cfg.get("hour_ar", "16:00")).strip()[:5]
+                target_week = next_monday(now_ar.date()).isoformat()
+                if (
+                    cfg.get("enabled")
+                    and cfg.get("day_of_week") == today_name
+                    and now_hhmm == target_hhmm
+                    and cfg.get("last_sent_week") != target_week
+                ):
+                    rrhh.dispatch_weekly_schedules({"usuario": "Envío Automático Programado"})
+            except Exception:
+                pass
+            time.sleep(60)
+
+    t = threading.Thread(target=_loop, daemon=True)
+    t.start()
 
 
 @app.get("/health", tags=["Sistema"])

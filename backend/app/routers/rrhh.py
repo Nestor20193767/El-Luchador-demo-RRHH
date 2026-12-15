@@ -1028,6 +1028,8 @@ def update_schedule_dispatch_settings(payload: dict[str, Any]):
             "whatsapp": bool(payload["channels"].get("whatsapp", False)),
         }
     cfg["link_ttl_hours"] = 24
+    # Al cambiar día u hora manualmente, permitimos que el scheduler vuelva a dispararse para pruebas
+    cfg["last_sent_week"] = None
     store.data["schedule_dispatch_config"] = cfg
     store.log_audit(
         usuario=str(payload.get("usuario") or "Administrador"),
