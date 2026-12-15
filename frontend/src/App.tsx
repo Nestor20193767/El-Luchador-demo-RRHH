@@ -23,7 +23,7 @@ export default function App() {
   if (typeof window !== 'undefined' && window.location.pathname.startsWith('/solicitar')) {
     return (
       <>
-        <Toaster position="bottom-right" richColors theme="dark" />
+        <Toaster position="bottom-right" richColors closeButton theme="dark" />
         <PublicRequestPage />
       </>
     );
@@ -130,7 +130,7 @@ export default function App() {
 
   return (
     <>
-      <Toaster position="bottom-right" richColors theme={darkMode ? 'dark' : 'light'} />
+      <Toaster position="bottom-right" richColors closeButton theme={darkMode ? 'dark' : 'light'} />
       <CommandPalette
         open={commandOpen}
         onClose={() => setCommandOpen(false)}
