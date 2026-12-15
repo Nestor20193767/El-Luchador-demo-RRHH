@@ -70,6 +70,31 @@ class RuntimeStateStore:
         self.save()
         return entry
 
+    def log_audit(
+        self,
+        usuario: str = "Administrador",
+        rol: str = "Gerente de Recursos Humanos",
+        modulo: str = "RRHH",
+        accion: str = "",
+        detalle: str = "",
+    ) -> dict[str, Any]:
+        return self.add_audit(
+            usuario=usuario,
+            rol=rol,
+            accion=accion,
+            entidad=modulo,
+            detalle=detalle,
+        )
+
+    def update_employee_override(
+        self,
+        emp_id: str,
+        updates: dict[str, Any],
+        usuario: str = "Administrador",
+        rol: str = "Gerente de Recursos Humanos",
+    ) -> dict[str, Any]:
+        return self.update_employee(emp_id=emp_id, updates=updates, usuario=usuario, rol=rol)
+
     def apply_employee_overrides(self, employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
         overrides = self.data.get("employee_overrides", {})
         result = []
