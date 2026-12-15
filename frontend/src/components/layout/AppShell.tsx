@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
@@ -14,20 +14,26 @@ import {
   Inbox,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Moon,
+  Plus,
   Search,
+  Settings,
   Shield,
   Sun,
+  Trash2,
   TrendingUp,
   Umbrella,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import type { GlobalFilters, ModuleId } from '../../types/rrhh';
-import { Select } from '../ui/primitives';
+import { Button, Drawer, Input, Select } from '../ui/primitives';
 
 const NAV_GROUPS: {
   title: string;
@@ -87,6 +93,32 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [adminEmails, setAdminEmails] = useState<string[]>([]);
+  const [newEmail, setNewEmail] = useState('');
+  const [savingEmails, setSavingEmails] = useState(false);
+
+  useEffect(() => {
+    if (settingsOpen) {
+      api
+        .getNotificationSettings()
+        .then((res) => setAdminEmails(res.emails || []))
+        .catch(() => {});
+    }
+  }, [settingsOpen]);
+
+  const handleSaveEmails = async (nextEmails: string[]) => {
+    setSavingEmails(true);
+    try {
+      const res = await api.updateNotificationSettings(nextEmails, currentUser || 'Administrador');
+      setAdminEmails(res.emails || nextEmails);
+      toast.success('Correos de administradores guardados en Azure SQL');
+    } catch (err: any) {
+      toast.error(err.message || 'No se pudieron guardar los correos');
+    } finally {
+      setSavingEmails(false);
+    }
+  };
 
   const handleNav = (id: ModuleId) => {
     onNavigate(id);
@@ -303,30 +335,30 @@ export function AppShell({
 
       {/* Main content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Topbar */}
-        <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/80 px-4 py-3 backdrop-blur-md lg:px-8 dark:border-slate-800/80 dark:bg-[#090C14]/80">
-          <div className="flex flex-wrap items-center gap-2">
+        {/* Topbar en una sola línea limpia */}
+        <header className="sticky top-0 z-30 flex flex-nowrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md lg:px-6 dark:border-slate-800/80 dark:bg-[#090C14]/80">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menú"
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 lg:hidden dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 lg:hidden dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
             >
               <Menu className="h-4 w-4" />
             </button>
 
             <button
               onClick={onOpenCommand}
-              className="flex h-9 items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 px-3 text-xs text-slate-500 transition-colors hover:border-blue-400 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+              className="flex h-9 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 text-xs text-slate-500 transition-colors hover:border-blue-400 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:text-white cursor-pointer"
             >
               <Search className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Búsqueda rápida...</span>
+              <span className="hidden xl:inline">Búsqueda rápida...</span>
               <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] dark:border-slate-700 dark:bg-slate-800">
                 Ctrl K
               </kbd>
             </button>
 
             <div className="hidden items-center gap-1.5 md:flex">
-              <Building2 className="h-3.5 w-3.5 text-slate-400" />
+              <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
               <Select
                 aria-label="Razón Social"
                 value={filters.razon_social}
@@ -343,24 +375,20 @@ export function AppShell({
                       : filters.local;
                   onFiltersChange({ ...filters, razon_social: nextRs, local: nextLocal });
                 }}
-                className="h-9 text-xs"
+                className="h-9 max-w-[175px] text-xs"
               >
                 <option value="Todas">Todas las Razones</option>
-                <option value="Misión">Misión (Entrada · Savio)</option>
-                <option value="Il Comendatori">Il Comendatori (Colectora · Ruta 26)</option>
+                <option value="Misión">Misión</option>
+                <option value="Il Comendatori">Il Comendatori</option>
               </Select>
 
               <Select
                 aria-label="Sucursal"
                 value={filters.local}
                 onChange={(e) => onFiltersChange({ ...filters, local: e.target.value })}
-                className="h-9 text-xs"
+                className="h-9 max-w-[160px] text-xs"
               >
-                <option value="Todas">
-                  {filters.razon_social === 'Todas'
-                    ? 'Todas las Sucursales'
-                    : `Todas (${filters.razon_social})`}
-                </option>
+                <option value="Todas">Todas las Sucursales</option>
                 {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
                   <option value="Entrada">Suc. 1 Entrada</option>
                 )}
@@ -377,64 +405,166 @@ export function AppShell({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <div className="hidden items-center gap-1.5 xl:flex">
-              <Shield className="h-3.5 w-3.5 text-blue-500" />
-              <Select
-                aria-label="Rol RBAC"
-                value={filters.role}
-                onChange={(e) => onFiltersChange({ ...filters, role: e.target.value })}
-                className="h-9 text-xs"
-              >
-                <option value="Administrador General">Admin General</option>
-                <option value="Gerente de Recursos Humanos">Gerente RRHH</option>
-                <option value="Responsable de Sucursal">Resp. Sucursal</option>
-                <option value="Supervisor de Área">Supervisor Área</option>
-                <option value="Asesor Laboral / Auditor">Auditor Laboral</option>
-              </Select>
-            </div>
-
-            {onToggleAnonymize && (
-              <button
-                onClick={onToggleAnonymize}
-                title={anonymize ? 'Mostrar nombres reales' : 'Modo Privacidad (ocultar nombres en presentaciones)'}
-                className={cn(
-                  'flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-colors cursor-pointer',
-                  anonymize
-                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
-                )}
-              >
-                {anonymize ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                <span className="hidden sm:inline">{anonymize ? 'Privado' : 'Nombres'}</span>
-              </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {currentUser && (
+              <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 px-2.5 py-1.5 text-xs sm:flex dark:border-slate-800 dark:bg-slate-900/90">
+                <span className="max-w-[160px] truncate font-medium text-slate-700 dark:text-slate-200" title={currentUser}>
+                  {currentUser}
+                </span>
+              </div>
             )}
 
             <button
-              onClick={onToggleTheme}
-              title={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+              onClick={() => setSettingsOpen(true)}
+              title="Configuración (Tema, Privacidad, Correos y Sesión)"
+              className="flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-400 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
             >
-              {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-slate-700" />}
+              <Settings className="h-4 w-4 text-slate-500 dark:text-slate-400" />
+              <span className="hidden md:inline">Configuración</span>
             </button>
-
-            {currentUser && (
-              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/90 pl-2.5 pr-1 py-1 text-xs dark:border-slate-800 dark:bg-slate-900/90">
-                <span className="max-w-[140px] truncate font-medium text-slate-700 dark:text-slate-200" title={currentUser}>
-                  {currentUser}
-                </span>
-                <a
-                  href="/.auth/logout?post_logout_redirect_uri=/"
-                  title="Cerrar sesión"
-                  className="flex h-7 items-center gap-1 rounded-lg bg-rose-500/10 px-2 text-[11px] font-semibold text-rose-600 transition-colors hover:bg-rose-500/20 dark:text-rose-400"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Salir</span>
-                </a>
-              </div>
-            )}
           </div>
         </header>
+
+        {/* Modal de Configuración Sencillo */}
+        <Drawer
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          title="Configuración de la Plataforma"
+          subtitle="Preferencias visuales, cuenta activa y correos de administradores (Azure SQL)"
+        >
+          <div className="space-y-5">
+            {/* Cuenta activa y cerrar sesión */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+              <div>
+                <div className="text-[11px] font-semibold uppercase text-slate-400">Usuario Conectado</div>
+                <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
+                  {currentUser || 'Sesión local de desarrollo'}
+                </div>
+              </div>
+              <a
+                href="/.auth/logout?post_logout_redirect_uri=/"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-500/25 dark:text-rose-400"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Cerrar sesión
+              </a>
+            </div>
+
+            {/* Apariencia y Privacidad */}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition-colors hover:border-blue-400 dark:border-slate-800 cursor-pointer"
+              >
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">Tema Visual</div>
+                  <div className="text-[11px] text-slate-500">
+                    {darkMode ? 'Modo oscuro activo' : 'Modo claro activo'}
+                  </div>
+                </div>
+                {darkMode ? <Sun className="h-5 w-5 text-amber-400" /> : <Moon className="h-5 w-5 text-slate-700" />}
+              </button>
+
+              {onToggleAnonymize && (
+                <button
+                  type="button"
+                  onClick={onToggleAnonymize}
+                  className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition-colors hover:border-blue-400 dark:border-slate-800 cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">Modo Privacidad</div>
+                    <div className="text-[11px] text-slate-500">
+                      {anonymize ? 'Nombres ocultos (presentación)' : 'Mostrando nombres reales'}
+                    </div>
+                  </div>
+                  {anonymize ? <EyeOff className="h-5 w-5 text-amber-500" /> : <Eye className="h-5 w-5 text-blue-500" />}
+                </button>
+              )}
+            </div>
+
+            {/* Rol de vista */}
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <Shield className="h-3.5 w-3.5 text-blue-500" />
+                Perfil / Rol Operativo
+              </label>
+              <Select
+                value={filters.role}
+                onChange={(e) => onFiltersChange({ ...filters, role: e.target.value })}
+                className="w-full"
+              >
+                <option value="Administrador General">Administrador General</option>
+                <option value="Gerente de Recursos Humanos">Gerente de Recursos Humanos</option>
+                <option value="Responsable de Sucursal">Responsable de Sucursal</option>
+                <option value="Supervisor de Área">Supervisor de Área</option>
+                <option value="Asesor Laboral / Auditor">Asesor Laboral / Auditor</option>
+              </Select>
+            </div>
+
+            {/* Correos de Administradores (guardados en Azure SQL) */}
+            <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Mail className="h-4 w-4 text-blue-500" />
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Correos de Administradores (Notificaciones y Alertas)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Se guardan en Azure SQL y reciben solicitudes nuevas y alertas prioritarias.
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex gap-2">
+                <Input
+                  type="email"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  placeholder="nuevo.admin@outlook.com"
+                  className="text-xs"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingEmails || !newEmail.includes('@')}
+                  onClick={() => {
+                    const clean = newEmail.trim().toLowerCase();
+                    if (!clean || adminEmails.includes(clean)) return;
+                    const next = [...adminEmails, clean];
+                    setNewEmail('');
+                    handleSaveEmails(next);
+                  }}
+                >
+                  <Plus className="mr-1 h-3.5 w-3.5" /> Agregar
+                </Button>
+              </div>
+
+              <div className="space-y-1.5">
+                {adminEmails.map((email) => (
+                  <div
+                    key={email}
+                    className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/50"
+                  >
+                    <span className="font-mono text-slate-700 dark:text-slate-200">{email}</span>
+                    <button
+                      type="button"
+                      disabled={savingEmails}
+                      onClick={() => handleSaveEmails(adminEmails.filter((e) => e !== email))}
+                      className="text-rose-500 hover:text-rose-600 cursor-pointer"
+                      title="Quitar correo"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+                {adminEmails.length === 0 && (
+                  <div className="text-xs text-slate-500">Sin correos configurados aún.</div>
+                )}
+              </div>
+            </div>
+          </div>
+        </Drawer>
 
         {/* Page body */}
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-8">{children}</main>

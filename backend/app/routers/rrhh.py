@@ -950,6 +950,50 @@ def log_audit_event(payload: dict[str, Any]):
         return {"ok": False, "error": str(exc)}
 
 
+@router.get("/settings/notifications")
+def get_notification_settings():
+    """Devuelve los correos de administradores persistidos en Azure SQL (o fallback de notifications.yaml)."""
+    saved = store.data.get("admin_emails")
+    if isinstance(saved, list) and len(saved) > 0:
+        return {"emails": saved, "source": "azure_sql"}
+
+    # Fallback inicial desde notifications.yaml
+    import yaml
+    from app.config import BASE_DIR
+
+    cfg_path = BASE_DIR / "config" / "notifications.yaml"
+    emails: list[str] = []
+    if cfg_path.exists():
+        try:
+            cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+            emails = cfg.get("notifications", {}).get("email", {}).get("recipients", []) or []
+        except Exception:
+            emails = []
+    return {"emails": emails, "source": "notifications_yaml"}
+
+
+@router.put("/settings/notifications")
+def update_notification_settings(payload: dict[str, Any]):
+    """Guarda los correos de administradores en Azure SQL para alertas y solicitudes."""
+    raw = payload.get("emails") or []
+    clean = []
+    for item in raw:
+        e = str(item).strip().lower()
+        if e and "@" in e and e not in clean:
+            clean.append(e)
+
+    store.data["admin_emails"] = clean
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol") or "Gerente de Recursos Humanos"),
+        modulo="Configuración",
+        accion="Actualizó correos de administradores",
+        detalle=f"Destinatarios configurados ({len(clean)}): {', '.join(clean)}",
+    )
+    store.save()
+    return {"ok": True, "emails": clean, "source": "azure_sql"}
+
+
 @router.get("/productivity")
 def get_productivity(local: Optional[str] = None):
     emps = filter_employees(get_all_employees(), local=local)

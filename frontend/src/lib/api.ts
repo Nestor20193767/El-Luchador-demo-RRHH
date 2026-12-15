@@ -247,4 +247,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getNotificationSettings: () => request<{ emails: string[]; source: string }>('/api/v1/settings/notifications'),
+  updateNotificationSettings: (emails: string[], usuario?: string) =>
+    request<{ ok: boolean; emails: string[] }>('/api/v1/settings/notifications', {
+      method: 'PUT',
+      body: JSON.stringify({ emails, usuario }),
+    }),
 };
