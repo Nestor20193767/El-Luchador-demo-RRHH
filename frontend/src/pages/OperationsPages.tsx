@@ -515,19 +515,33 @@ export function AuditPage() {
                       </td>
                     </tr>
                   ))
-                : entries.map((e, idx) => (
-                    <tr key={e.id || idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40">
-                      <td className="px-4 py-2.5 font-mono text-slate-500 whitespace-nowrap">{e.timestamp}</td>
-                      <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">{e.usuario}</td>
-                      <td className="px-4 py-2.5">
-                        <Badge variant="outline">{e.modulo || 'Plataforma RRHH'}</Badge>
-                      </td>
-                      <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
-                        <span className="font-medium">{e.accion}</span>
-                        {e.detalle ? ` — ${e.detalle}` : ''}
-                      </td>
-                    </tr>
-                  ))}
+                : entries.map((e, idx) => {
+                    const tsRaw = String(e.timestamp || '');
+                    const isoMatch = tsRaw.match(/^(\d{4})-(\d{2})-(\d{2})\s+(.*)$/);
+                    const tsFormatted = isoMatch
+                      ? `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]} ${isoMatch[4]}`
+                      : tsRaw;
+                    const userRaw = String(e.usuario || '');
+                    const userMatch = userRaw.match(/^(.+?)\s*\(([^)]+@[^)]+)\)$/);
+                    const userName = userMatch ? userMatch[1].trim() : userRaw;
+                    const userEmail = userMatch ? userMatch[2].trim() : '';
+                    return (
+                      <tr key={e.id || idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40">
+                        <td className="px-4 py-2.5 font-mono text-slate-500 whitespace-nowrap">{tsFormatted}</td>
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold text-slate-900 dark:text-white">{userName}</div>
+                          {userEmail && <div className="text-[11px] text-slate-500">{userEmail}</div>}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <Badge variant="outline">{e.modulo || 'Plataforma RRHH'}</Badge>
+                        </td>
+                        <td className="px-4 py-2.5 text-slate-700 dark:text-slate-300">
+                          <span className="font-medium">{e.accion}</span>
+                          {e.detalle ? ` — ${e.detalle}` : ''}
+                        </td>
+                      </tr>
+                    );
+                  })}
               {!loading && entries.length === 0 && (
                 <tr>
                   <td colSpan={4} className="px-4 py-6 text-center text-slate-500">

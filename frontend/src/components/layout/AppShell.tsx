@@ -125,10 +125,15 @@ export function AppShell({
     }
   }, [settingsOpen]);
 
+  const auditUserLabel =
+    currentUserName && currentUser
+      ? `${currentUserName} (${currentUser})`
+      : currentUserName || currentUser || 'Administrador';
+
   const handleSaveEmails = async (nextEmails: string[]) => {
     setSavingEmails(true);
     try {
-      const res = await api.updateNotificationSettings(nextEmails, currentUser || 'Administrador');
+      const res = await api.updateNotificationSettings(nextEmails, auditUserLabel);
       setAdminEmails(res.emails || nextEmails);
       toast.success('Correos de administradores guardados en Azure SQL');
     } catch (err: any) {
@@ -679,7 +684,7 @@ export function AppShell({
                     try {
                       await api.updateScheduleDispatchSettings({
                         ...schedCfg,
-                        usuario: currentUserName || currentUser || 'Administrador',
+                        usuario: auditUserLabel,
                       });
                       toast.success('Programación semanal guardada en Azure SQL');
                     } catch (err: any) {
@@ -700,7 +705,7 @@ export function AppShell({
                     setDispatchingSched(true);
                     try {
                       const res = await api.dispatchWeeklySchedules({
-                        usuario: currentUserName || currentUser || 'Administrador',
+                        usuario: auditUserLabel,
                       });
                       setLastDispatchLinks(res.branches || []);
                       toast.success(`Excel semanales generados (${(res.branches || []).length} sucursales · válidos 24h)`);
