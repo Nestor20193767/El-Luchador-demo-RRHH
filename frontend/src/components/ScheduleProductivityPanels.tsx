@@ -364,9 +364,21 @@ export function OvertimePanel({
           <div className="text-[11px] text-slate-500">Recargos LCT Art. 201 (+50% / +100%)</div>
         </Card>
         <Card className="p-4">
-          <div className="text-xs font-medium text-slate-500">Semanas-persona equivalentes</div>
-          <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">
-            {loading ? '—' : `${data?.semanas_equivalentes ?? 0} sem`}
+          <div className="text-xs font-medium text-slate-500">Equivalencia en Sueldos</div>
+          <div className="mt-1 text-2xl font-extrabold text-amber-600 dark:text-amber-400">
+            {loading
+              ? '—'
+              : `${(
+                  (data?.costo_aprobado_ars ?? 0) /
+                  Math.max(
+                    1,
+                    employees.reduce((acc, e) => acc + (e.mensual_ars || 0), 0) /
+                      Math.max(1, employees.length)
+                  )
+                ).toFixed(2)} sueldos`}
+          </div>
+          <div className="text-[11px] text-slate-500">
+            {data?.semanas_equivalentes ?? 0} sem-persona · Requiere aprobación previa
           </div>
         </Card>
       </div>

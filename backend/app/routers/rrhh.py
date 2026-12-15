@@ -1064,6 +1064,8 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         "sugerencias_trabajador",
         "vacaciones_2027",
         "observaciones_pdf",
+        "email",
+        "letra_balanza",
     ]
     updates: dict[str, Any] = {}
     for k in allowed:

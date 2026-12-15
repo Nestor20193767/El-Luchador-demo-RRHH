@@ -82,6 +82,8 @@ export function EmployeesPage({
     sugerencias_trabajador: '',
     vacaciones_2027: '',
     observaciones_pdf: '',
+    email: '',
+    letra_balanza: '',
   });
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -166,6 +168,8 @@ export function EmployeesPage({
         sugerencias_trabajador: sAny.sugerencias_trabajador || '',
         vacaciones_2027: sAny.vacaciones_2027 || '',
         observaciones_pdf: sAny.observaciones_pdf || '',
+        email: sAny.email || '',
+        letra_balanza: sAny.letra_balanza || '',
       });
       loadEmployeeExtras(selected.id);
     }
@@ -606,15 +610,44 @@ export function EmployeesPage({
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">
-                    Vacaciones 2027 (Cronograma / Observación)
-                  </label>
-                  <Input
-                    value={profileForm.vacaciones_2027}
-                    onChange={(e) => setProfileForm({ ...profileForm, vacaciones_2027: e.target.value })}
-                    placeholder="Ej. 08/03/2027 al 21/03/2027 (14 días corridos)"
-                  />
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">
+                      Vacaciones 2027 (Cronograma)
+                    </label>
+                    <Input
+                      value={profileForm.vacaciones_2027}
+                      onChange={(e) => setProfileForm({ ...profileForm, vacaciones_2027: e.target.value })}
+                      placeholder="Ej. 08/03/2027 al 21/03/2027"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">
+                      Correo Electrónico (Envío de horarios)
+                    </label>
+                    <Input
+                      type="email"
+                      value={profileForm.email}
+                      onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                      placeholder="empleado@outlook.com"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">
+                      Letra Vendedor en Balanza (POS)
+                    </label>
+                    <Select
+                      value={profileForm.letra_balanza}
+                      onChange={(e) => setProfileForm({ ...profileForm, letra_balanza: e.target.value })}
+                      className="w-full"
+                    >
+                      <option value="">Sin asignar</option>
+                      <option value="A">Letra A</option>
+                      <option value="B">Letra B</option>
+                      <option value="C">Letra C</option>
+                      <option value="D">Letra D</option>
+                    </Select>
+                  </div>
                 </div>
 
                 <div className="flex justify-end pt-2">
@@ -633,6 +666,8 @@ export function EmployeesPage({
                           sugerencias_trabajador: profileForm.sugerencias_trabajador,
                           vacaciones_2027: profileForm.vacaciones_2027,
                           observaciones_pdf: profileForm.observaciones_pdf,
+                          email: profileForm.email,
+                          letra_balanza: profileForm.letra_balanza,
                           rol_usuario: filters.role,
                         });
                         toast.success('Perfil completo actualizado en el legajo');

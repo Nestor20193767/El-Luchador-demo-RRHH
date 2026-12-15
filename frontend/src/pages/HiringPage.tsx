@@ -46,7 +46,50 @@ export function HiringPage({
   const [fechaEgreso, setFechaEgreso] = useState(() => new Date().toISOString().slice(0, 10));
   const [motivoBaja, setMotivoBaja] = useState('Despido sin causa');
   const [obsBaja, setObsBaja] = useState('');
+  const [aniosSimBaja, setAniosSimBaja] = useState('1');
   const [savingBaja, setSavingBaja] = useState(false);
+
+  const selectedBajaEmp = useMemo(() => {
+    const id = bajaEmpId || activeEmployees[0]?.id;
+    return activeEmployees.find((e) => e.id === id) || null;
+  }, [bajaEmpId, activeEmployees]);
+
+  // Valorización estimada de liquidación final / despido según LCT Argentina
+  const despidoCalc = useMemo(() => {
+    const sueldo = Number(selectedBajaEmp?.mensual_ars || 0);
+    const aniosReales =
+      selectedBajaEmp?.antiguedad_anios && selectedBajaEmp.antiguedad_anios > 0
+        ? Math.ceil(selectedBajaEmp.antiguedad_anios)
+        : Math.max(0, Number(aniosSimBaja) || 0);
+
+    const esSinCausa = motivoBaja === 'Despido sin causa';
+    const indemnizacionAntiguedad = esSinCausa ? sueldo * aniosReales : 0;
+    const preavisoMeses = !esSinCausa ? 0 : aniosReales >= 5 ? 2 : aniosReales >= 1 ? 1 : 0.5;
+    const preavisoArs = sueldo * preavisoMeses;
+
+    // Vacaciones no gozadas proporcionales (base 14d <=5a, 21d <=10a, 28d >10a)
+    const diasLct = selectedBajaEmp?.dias_vacaciones_lct || (aniosReales >= 10 ? 28 : aniosReales >= 5 ? 21 : 14);
+    const mesEgreso = Number((fechaEgreso || '2026-12-15').slice(5, 7)) || 12;
+    const diasVacProp = Math.round((diasLct * mesEgreso) / 12);
+    const vacacionesArs = Math.round((sueldo / 25) * diasVacProp);
+
+    // SAC proporcional del semestre en curso
+    const mesesSemestre = mesEgreso > 6 ? mesEgreso - 6 : mesEgreso;
+    const sacPropArs = Math.round((sueldo * 0.5 * mesesSemestre) / 6);
+
+    const totalArs = indemnizacionAntiguedad + preavisoArs + vacacionesArs + sacPropArs;
+    return {
+      sueldo,
+      aniosReales,
+      indemnizacionAntiguedad,
+      preavisoMeses,
+      preavisoArs,
+      diasVacProp,
+      vacacionesArs,
+      sacPropArs,
+      totalArs,
+    };
+  }, [selectedBajaEmp, motivoBaja, fechaEgreso, aniosSimBaja]);
 
   const razonAuto = local === 'Entrada' || local === 'Savio' ? 'Misión' : 'Il Comendatori';
 
@@ -270,7 +313,7 @@ export function HiringPage({
       {tab === 'baja' && (
         <Card className="border-rose-500/25 p-5">
           <form onSubmit={handleTerminate} className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Trabajador activo</label>
                 <Select
@@ -299,7 +342,75 @@ export function HiringPage({
                   <option value="Mutuo acuerdo">Mutuo acuerdo</option>
                 </Select>
               </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">
+                  Años antigüedad {selectedBajaEmp?.antiguedad_anios ? '(Legajo)' : '(Estimar)'}
+                </label>
+                <Input
+                  type="number"
+                  min="0"
+                  max="40"
+                  value={
+                    selectedBajaEmp?.antiguedad_anios && selectedBajaEmp.antiguedad_anios > 0
+                      ? Math.ceil(selectedBajaEmp.antiguedad_anios)
+                      : aniosSimBaja
+                  }
+                  disabled={Boolean(selectedBajaEmp?.antiguedad_anios && selectedBajaEmp.antiguedad_anios > 0)}
+                  onChange={(e) => setAniosSimBaja(e.target.value)}
+                />
+              </div>
             </div>
+
+            {/* Valorizador Automático de Liquidación Final / Despido (LCT Argentina) */}
+            {selectedBajaEmp && (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.04] p-4">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Valorización Estimada de Desvinculación (LCT Argentina) — {selectedBajaEmp.nombre}
+                  </div>
+                  <Badge variant="danger">Sueldo ref.: {formatARS(despidoCalc.sueldo)}</Badge>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                  <div className="rounded-lg border border-slate-200/80 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="text-[11px] text-slate-500">Indemnización (Art. 245)</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                      {formatARS(despidoCalc.indemnizacionAntiguedad)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">{despidoCalc.aniosReales} año(s) × 1 sueldo</div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="text-[11px] text-slate-500">Preaviso (Art. 232)</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                      {formatARS(despidoCalc.preavisoArs)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">{despidoCalc.preavisoMeses} mes(es)</div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="text-[11px] text-slate-500">Vacaciones no gozadas</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                      {formatARS(despidoCalc.vacacionesArs)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">~{despidoCalc.diasVacProp} días prop.</div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
+                    <div className="text-[11px] text-slate-500">SAC Proporcional</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-white">
+                      {formatARS(despidoCalc.sacPropArs)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">Semestre en curso</div>
+                  </div>
+                  <div className="rounded-lg border border-rose-500/40 bg-rose-600/10 p-2.5">
+                    <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                      Costo Total Estimado
+                    </div>
+                    <div className="mt-0.5 font-mono text-base font-extrabold text-rose-600 dark:text-rose-400">
+                      {formatARS(despidoCalc.totalArs)}
+                    </div>
+                    <div className="text-[10px] text-slate-500">Orientativo LCT</div>
+                  </div>
+                </div>
+              </div>
+            )}
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-500">Observaciones / Liquidación final</label>
               <textarea

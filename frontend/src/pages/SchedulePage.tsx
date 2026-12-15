@@ -352,6 +352,32 @@ export function SchedulePage({
             <option value={14}>14 días</option>
             <option value={31}>Mes completo</option>
           </Select>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              if (!data) return;
+              const win = window.open('', '_blank', 'width=1000,height=700');
+              if (!win) return;
+              const headers = data.fechas.map((f) => `<th>${f.dia_semana.slice(0, 3)} ${f.fecha.slice(5)}</th>`).join('');
+              const rows = data.matrix
+                .map(
+                  (r) =>
+                    `<tr><td><b>${r.nombre}</b><br/><small>${r.local} · ${r.unidad_negocio}</small></td>${r.cells
+                      .map((c) => `<td>${c.turno}</td>`)
+                      .join('')}</tr>`
+                )
+                .join('');
+              win.document.write(`<!doctype html><html><head><title>Horarios El Luchador</title><style>body{font-family:Arial,sans-serif;padding:20px;color:#111}h2{margin:0 0 6px}table{width:100%;border-collapse:collapse;font-size:11px;margin-top:12px}th,td{border:1px solid #ccc;padding:6px;text-align:left}th{background:#f1f5f9}</style></head><body><h2>Grilla de Horarios — El Luchador RRHH</h2><p>Período desde ${startDate} (${days} días) · Filtro: ${filters.razon_social} / ${filters.local}</p><table><thead><tr><th>Trabajador</th>${headers}</tr></thead><tbody>${rows}</tbody></table></body></html>`);
+              win.document.close();
+              win.focus();
+              win.print();
+            }}
+          >
+            Exportar PDF
+          </Button>
         </div>
       </div>
 
@@ -445,11 +471,14 @@ export function SchedulePage({
               onChange={(e) => setAssignTurno(e.target.value)}
               className="w-full text-xs"
             >
+              <option value="Mañana (07:30-15:30)">Mañana (07:30-15:30)</option>
+              <option value="Tarde (12:30-20:30)">Tarde (12:30-20:30)</option>
+              <option value="Cortado / Refuerzo (07:30-12:00 / 17:00-20:30)">Cortado / Refuerzo (07:30-12:00 / 17:00-20:30)</option>
+              <option value="Producción Mañana (05:00-13:00)">Producción Mañana (05:00-13:00)</option>
+              <option value="Domingo / Feriado (07:30-13:30)">Domingo / Feriado (07:30-13:30)</option>
+              <option value="Colectora Domingo (08:00-13:00)">Colectora Domingo (08:00-13:00)</option>
               <option value="Apertura (07:00-15:00)">Apertura (07:00-15:00)</option>
               <option value="Cierre (14:00-22:00)">Cierre (14:00-22:00)</option>
-              <option value="Cortado (08:30-12:30 / 16:30-20:30)">Cortado (08:30-12:30 / 16:30-20:30)</option>
-              <option value="Refuerzo (10:00-18:00)">Refuerzo (10:00-18:00)</option>
-              <option value="Domingo (07:00-13:30)">Domingo (07:00-13:30)</option>
               <option value="Descanso">Descanso</option>
             </Select>
           </div>
