@@ -5,10 +5,11 @@
 notifications:
   email:
     enabled: true
-    # Correos que reciben las solicitudes nuevas y alertas del Job
+    # Correos que reciben las solicitudes nuevas, horarios semanales y alertas del Job
     recipients:
       - nestor.allende@outlook.com
-      - daang0406@gmail.com
+      - daang0406@outlook.es
+      - cevalldos@hotmail.com # Cecilia (Owner del proyecto)
     # Opcional: correos específicos por sucursal
     by_branch:
       Entrada:
