@@ -12,7 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import { api } from '../lib/api';
-import type { GlobalFilters } from '../types/rrhh';
+import type { GlobalFilters, ModuleId } from '../types/rrhh';
 import { Badge, Button, Card, Input } from '../components/ui/primitives';
 
 const CHART_COLORS = ['#2563EB', '#EA580C', '#10B981', '#8B5CF6', '#06B6D4', '#F59E0B'];
@@ -24,12 +24,13 @@ const FRIENDLY_TOOL_NAMES: Record<string, string> = {
   get_pending_alerts: 'Centro de Alertas',
   get_vacation_balances: 'Vacaciones LCT',
   render_visual_report: 'Gráfico Interactivo',
+  get_platform_guide: 'Manual de la Plataforma',
 };
 
 const QUICK_PROMPTS = [
+  '¿Cómo configuro el envío automático de horarios en Excel?',
+  '¿Cómo despido a un empleado y calculo su liquidación?',
   'Muéstrame con un gráfico cuántos trabajadores hay por sucursal',
-  '¿Cuál es la masa salarial mensual y el costo laboral total?',
-  '¿Cuántos cortadores hay y en qué sucursales están?',
   '¿Qué alertas pendientes tenemos hoy?',
 ];
 
@@ -40,12 +41,19 @@ type VisualReport = {
   value_label?: string;
 };
 
+type NavLinkItem = {
+  label: string;
+  module_id?: ModuleId;
+  url?: string;
+};
+
 type ChatMessage = {
   id: string;
   role: 'assistant' | 'user';
   content: string;
   tools?: string[];
   visual?: VisualReport | null;
+  navigation_links?: NavLinkItem[];
 };
 
 const WELCOME_MESSAGE: ChatMessage = {
@@ -60,7 +68,13 @@ const WELCOME_MESSAGE: ChatMessage = {
     'Escribe tu consulta abajo o elige una pregunta rápida para empezar.',
 };
 
-export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
+export function AgentsHubPage({
+  filters,
+  onNavigate,
+}: {
+  filters: GlobalFilters;
+  onNavigate?: (m: ModuleId) => void;
+}) {
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [prompt, setPrompt] = useState('');
   const [loading, setLoading] = useState(false);
@@ -93,6 +107,7 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
         content: res.answer || 'No encontré información suficiente para responder esa consulta.',
         tools: res.tools_used || [],
         visual: res.visual || null,
+        navigation_links: (res as any).navigation_links || [],
       };
       setMessages((prev) => [...prev, botMsg]);
     } catch {
@@ -280,6 +295,33 @@ export function AgentsHubPage({ filters }: { filters: GlobalFilters }) {
                           </BarChart>
                         </ResponsiveContainer>
                       </div>
+                    )}
+                  </div>
+                )}
+
+                {m.navigation_links && m.navigation_links.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {m.navigation_links.map((lnk, idx) =>
+                      lnk.url ? (
+                        <a
+                          key={idx}
+                          href={lnk.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-xl border border-blue-500/40 bg-blue-600/10 px-3 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-600 hover:text-white dark:text-blue-400"
+                        >
+                          {lnk.label} ↗
+                        </a>
+                      ) : lnk.module_id && onNavigate ? (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => onNavigate(lnk.module_id!)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-blue-500/40 bg-blue-600/10 px-3 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-600 hover:text-white dark:text-blue-400 cursor-pointer"
+                        >
+                          {lnk.label} →
+                        </button>
+                      ) : null
                     )}
                   </div>
                 )}

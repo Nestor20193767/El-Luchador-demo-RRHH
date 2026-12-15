@@ -253,4 +253,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ emails, usuario }),
     }),
+  getScheduleDispatchSettings: () => request<any>('/api/v1/settings/schedule-dispatch'),
+  updateScheduleDispatchSettings: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/settings/schedule-dispatch', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  dispatchWeeklySchedules: (payload?: Record<string, unknown>) =>
+    request<any>('/api/v1/schedule/dispatch-weekly', {
+      method: 'POST',
+      body: JSON.stringify({
+        api_base_url: API_BASE,
+        ...(payload || {}),
+      }),
+    }),
 };

@@ -198,7 +198,7 @@ export default function App() {
           <AlertsPage filters={filters} employees={employees} onAlertsChanged={refreshAlerts} />
         )}
         {activeModule === 'audit' && <AuditPage />}
-        {activeModule === 'agents' && <AgentsHubPage filters={filters} />}
+        {activeModule === 'agents' && <AgentsHubPage filters={filters} onNavigate={setActiveModule} />}
         </Suspense>
       </AppShell>
     </>

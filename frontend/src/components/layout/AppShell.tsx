@@ -100,11 +100,27 @@ export function AppShell({
   const [newEmail, setNewEmail] = useState('');
   const [savingEmails, setSavingEmails] = useState(false);
 
+  // Configuración de envío automático de horarios semanales (Excel 24h)
+  const [schedCfg, setSchedCfg] = useState({
+    enabled: true,
+    day_of_week: 'sunday',
+    hour_ar: '16:00',
+    channels: { email: true, whatsapp: false },
+    last_sent_week: null as string | null,
+  });
+  const [savingSched, setSavingSched] = useState(false);
+  const [dispatchingSched, setDispatchingSched] = useState(false);
+  const [lastDispatchLinks, setLastDispatchLinks] = useState<any[]>([]);
+
   useEffect(() => {
     if (settingsOpen) {
       api
         .getNotificationSettings()
         .then((res) => setAdminEmails(res.emails || []))
+        .catch(() => {});
+      api
+        .getScheduleDispatchSettings()
+        .then((res) => setSchedCfg(res))
         .catch(() => {});
     }
   }, [settingsOpen]);
@@ -572,6 +588,153 @@ export function AppShell({
                   <div className="text-xs text-slate-500">Sin correos configurados aún.</div>
                 )}
               </div>
+            </div>
+
+            {/* Envío Automático de Horarios Semanales (Excel con link válido 24h) */}
+            <div className="space-y-3 rounded-xl border border-blue-500/25 bg-blue-500/[0.03] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Envío Automático de Horarios Semanales (Excel · Link 24h)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Genera un Excel por sucursal con los horarios y compañeros; el enlace expira a las 24 horas.
+                  </div>
+                </div>
+                <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={schedCfg.enabled}
+                    onChange={(e) => setSchedCfg({ ...schedCfg, enabled: e.target.checked })}
+                  />
+                  {schedCfg.enabled ? 'Activo' : 'Pausado'}
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-500">Día de envío (Hora AR)</label>
+                  <Select
+                    value={schedCfg.day_of_week}
+                    onChange={(e) => setSchedCfg({ ...schedCfg, day_of_week: e.target.value })}
+                    className="w-full text-xs"
+                  >
+                    <option value="sunday">Domingo</option>
+                    <option value="saturday">Sábado</option>
+                    <option value="friday">Viernes</option>
+                    <option value="monday">Lunes</option>
+                    <option value="tuesday">Martes</option>
+                    <option value="wednesday">Miércoles</option>
+                    <option value="thursday">Jueves</option>
+                  </Select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-slate-500">Hora Argentina (UTC-3)</label>
+                  <Input
+                    type="time"
+                    value={schedCfg.hour_ar}
+                    onChange={(e) => setSchedCfg({ ...schedCfg, hour_ar: e.target.value })}
+                    className="text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={schedCfg.channels?.email ?? true}
+                    onChange={(e) =>
+                      setSchedCfg({
+                        ...schedCfg,
+                        channels: { ...schedCfg.channels, email: e.target.checked },
+                      })
+                    }
+                  />
+                  Correo electrónico
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={schedCfg.channels?.whatsapp ?? false}
+                    onChange={(e) =>
+                      setSchedCfg({
+                        ...schedCfg,
+                        channels: { ...schedCfg.channels, whatsapp: e.target.checked },
+                      })
+                    }
+                  />
+                  WhatsApp (API Meta)
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={savingSched}
+                  onClick={async () => {
+                    setSavingSched(true);
+                    try {
+                      await api.updateScheduleDispatchSettings({
+                        ...schedCfg,
+                        usuario: currentUserName || currentUser || 'Administrador',
+                      });
+                      toast.success('Programación semanal guardada en Azure SQL');
+                    } catch (err: any) {
+                      toast.error(err.message || 'Error al guardar programación');
+                    } finally {
+                      setSavingSched(false);
+                    }
+                  }}
+                >
+                  {savingSched ? 'Guardando...' : 'Guardar Día y Hora'}
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={dispatchingSched}
+                  onClick={async () => {
+                    setDispatchingSched(true);
+                    try {
+                      const res = await api.dispatchWeeklySchedules({
+                        usuario: currentUserName || currentUser || 'Administrador',
+                      });
+                      setLastDispatchLinks(res.branches || []);
+                      toast.success(`Excel semanales generados (${(res.branches || []).length} sucursales · válidos 24h)`);
+                    } catch (err: any) {
+                      toast.error(err.message || 'No se pudo generar el envío semanal');
+                    } finally {
+                      setDispatchingSched(false);
+                    }
+                  }}
+                >
+                  {dispatchingSched ? 'Generando Excel...' : 'Generar y Enviar Ahora'}
+                </Button>
+              </div>
+
+              {lastDispatchLinks.length > 0 && (
+                <div className="space-y-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-[11px]">
+                  <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                    Enlaces de descarga generados (expiran en 24 horas):
+                  </div>
+                  {lastDispatchLinks.map((b) => (
+                    <div key={b.branch} className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">{b.branch} ({b.employees_count} pers.)</span>
+                      <a
+                        href={b.download_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-semibold text-blue-600 underline dark:text-blue-400"
+                      >
+                        Descargar Excel
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </Drawer>

@@ -43,6 +43,29 @@ def run_job() -> dict:
             for r in pendientes
         ],
     }
+    from datetime import timedelta, timezone
+    from app.routers.rrhh import dispatch_weekly_schedules, get_schedule_dispatch_settings
+    from app.schedule_exporter import next_monday
+
+    # Verificar si corresponde disparar el envío automático de horarios semanales (hora Argentina UTC-3)
+    tz_ar = timezone(timedelta(hours=-3))
+    now_ar = datetime.now(tz_ar)
+    day_names = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    today_name = day_names[now_ar.weekday()]
+    sched_cfg = get_schedule_dispatch_settings()
+    target_hour = int(str(sched_cfg.get("hour_ar", "16:00")).split(":")[0])
+    target_week = next_monday(now_ar.date()).isoformat()
+
+    weekly_dispatch = {"triggered": False}
+    if (
+        sched_cfg.get("enabled")
+        and sched_cfg.get("day_of_week") == today_name
+        and now_ar.hour == target_hour
+        and sched_cfg.get("last_sent_week") != target_week
+    ):
+        weekly_dispatch = {"triggered": True, "result": dispatch_weekly_schedules({"usuario": "Job Automático"})}
+
+    report["weekly_schedule_dispatch"] = weekly_dispatch
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return report
 

@@ -994,6 +994,191 @@ def update_notification_settings(payload: dict[str, Any]):
     return {"ok": True, "emails": clean, "source": "azure_sql"}
 
 
+DEFAULT_SCHEDULE_DISPATCH = {
+    "enabled": True,
+    "day_of_week": "sunday",  # monday..sunday
+    "hour_ar": "16:00",       # Hora Argentina (UTC-3)
+    "channels": {"email": True, "whatsapp": False},
+    "link_ttl_hours": 24,
+    "last_sent_week": None,
+}
+
+
+@router.get("/settings/schedule-dispatch")
+def get_schedule_dispatch_settings():
+    cfg = dict(DEFAULT_SCHEDULE_DISPATCH)
+    saved = store.data.get("schedule_dispatch_config")
+    if isinstance(saved, dict):
+        cfg.update(saved)
+    return cfg
+
+
+@router.put("/settings/schedule-dispatch")
+def update_schedule_dispatch_settings(payload: dict[str, Any]):
+    cfg = get_schedule_dispatch_settings()
+    if "enabled" in payload:
+        cfg["enabled"] = bool(payload["enabled"])
+    if payload.get("day_of_week") in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"):
+        cfg["day_of_week"] = payload["day_of_week"]
+    if isinstance(payload.get("hour_ar"), str) and ":" in payload["hour_ar"]:
+        cfg["hour_ar"] = payload["hour_ar"].strip()[:5]
+    if isinstance(payload.get("channels"), dict):
+        cfg["channels"] = {
+            "email": bool(payload["channels"].get("email", True)),
+            "whatsapp": bool(payload["channels"].get("whatsapp", False)),
+        }
+    cfg["link_ttl_hours"] = 24
+    store.data["schedule_dispatch_config"] = cfg
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol") or "Gerente de Recursos Humanos"),
+        modulo="Configuración",
+        accion="Actualizó programación de envío de horarios",
+        detalle=f"Envío automático {'activo' if cfg['enabled'] else 'pausado'}: {cfg['day_of_week']} {cfg['hour_ar']} hs (AR).",
+    )
+    store.save()
+    return {"ok": True, **cfg}
+
+
+@router.post("/schedule/dispatch-weekly")
+def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
+    """Genera los Excel semanales por sucursal con link válido 24h y envía por Correo/WhatsApp."""
+    from app.notifier import send_email_acs, send_whatsapp_meta
+    from app.schedule_exporter import (
+        build_branch_schedule_xlsx,
+        next_monday,
+        store_schedule_and_get_24h_url,
+    )
+
+    body = payload or {}
+    cfg = get_schedule_dispatch_settings()
+    week_start = next_monday()
+    fechas = [week_start + timedelta(days=i) for i in range(7)]
+    all_emps = [e for e in get_all_employees() if (e.get("estado_laboral") or "Activo") != "Desvinculado"]
+    api_base = str(body.get("api_base_url") or "").strip()
+
+    branches_out: list[dict[str, Any]] = []
+    admin_emails = get_notification_settings().get("emails", [])
+
+    for branch in sorted({e["local"] for e in all_emps}):
+        sub_emps = [e for e in all_emps if e["local"] == branch]
+        if not sub_emps:
+            continue
+        rs = sub_emps[0].get("razon_social", "")
+        rows = []
+        for e in sub_emps:
+            cells = [_turno_efectivo(e, d) for d in fechas]
+            rows.append(
+                {
+                    "employee_id": e["id"],
+                    "nombre": e["nombre"],
+                    "unidad_negocio": e["unidad_negocio"],
+                    "rol": e["rol"],
+                    "cells": cells,
+                }
+            )
+
+        xlsx_bytes = build_branch_schedule_xlsx(branch, rs, week_start, rows)
+        link_info = store_schedule_and_get_24h_url(
+            branch=branch,
+            week_start=week_start,
+            xlsx_bytes=xlsx_bytes,
+            ttl_hours=24,
+            api_base_url=api_base,
+        )
+
+        emp_emails = [e["email"] for e in sub_emps if e.get("email") and "@" in str(e.get("email"))]
+        emp_phones = [str(e.get("celular") or "") for e in sub_emps if e.get("celular")]
+
+        email_res = None
+        if cfg["channels"].get("email") and emp_emails:
+            email_res = send_email_acs(
+                to_emails=emp_emails,
+                subject=f"El Luchador · Tu horario semanal ({branch} — desde {week_start.strftime('%d/%m/%Y')})",
+                plain_text=(
+                    f"Hola equipo de {branch},\n\n"
+                    f"Ya está disponible el horario semanal del {week_start.strftime('%d/%m/%Y')} al "
+                    f"{(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}, incluyendo tus turnos y los de tus compañeros.\n\n"
+                    f"Descarga el Excel aquí (enlace válido por 24 horas):\n{link_info['url']}\n\n"
+                    f"El Luchador · RRHH"
+                ),
+            )
+
+        wa_res = None
+        if cfg["channels"].get("whatsapp") and emp_phones:
+            wa_res = send_whatsapp_meta(
+                to_phones=emp_phones,
+                message=(
+                    f"*El Luchador · Horario Semanal ({branch})*\n"
+                    f"Semana del {week_start.strftime('%d/%m/%Y')}.\n"
+                    f"Descarga el Excel (válido 24h): {link_info['url']}"
+                ),
+            )
+
+        branches_out.append(
+            {
+                "branch": branch,
+                "razon_social": rs,
+                "employees_count": len(sub_emps),
+                "employee_emails_sent": len(emp_emails),
+                "filename": link_info["filename"],
+                "download_url": link_info["url"],
+                "expires_at": link_info["expires_at"],
+                "storage": link_info["storage"],
+                "email_result": email_res,
+                "whatsapp_result": wa_res,
+            }
+        )
+
+    # Copia resumen a administradores con todos los links de 24h
+    admin_email_res = None
+    if admin_emails and branches_out:
+        lines = [
+            f"Horarios semanales generados (semana del {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}).",
+            "Los enlaces de descarga expiran automáticamente en 24 horas:\n",
+        ]
+        for b in branches_out:
+            lines.append(f"- {b['branch']} ({b['razon_social']}, {b['employees_count']} pers.): {b['download_url']}")
+        admin_email_res = send_email_acs(
+            to_emails=admin_emails,
+            subject=f"El Luchador RRHH · Horarios Semanales Generados ({week_start.strftime('%d/%m/%Y')})",
+            plain_text="\n".join(lines),
+        )
+
+    cfg["last_sent_week"] = week_start.isoformat()
+    store.data["schedule_dispatch_config"] = cfg
+    store.log_audit(
+        usuario=str(body.get("usuario") or "Sistema (Envío Semanal)"),
+        rol=str(body.get("rol") or "Gerente de Recursos Humanos"),
+        modulo="Turnos & Feriados",
+        accion="Generó y envió horarios semanales (Excel 24h)",
+        detalle=f"Semana {week_start.strftime('%d/%m/%Y')} — {len(branches_out)} sucursales con enlace temporal de 24 horas.",
+    )
+    store.save()
+    return {
+        "ok": True,
+        "week_start": week_start.isoformat(),
+        "branches": branches_out,
+        "admin_notified": admin_email_res,
+    }
+
+
+@router.get("/schedule/download/{token}")
+def download_local_schedule(token: str):
+    from fastapi.responses import FileResponse
+    from app.schedule_exporter import resolve_local_download_token
+
+    found = resolve_local_download_token(token)
+    if not found:
+        raise HTTPException(status_code=410, detail="El enlace de descarga expiró (validez máxima: 24 horas).")
+    path, filename = found
+    return FileResponse(
+        path=str(path),
+        filename=filename,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
 @router.get("/productivity")
 def get_productivity(local: Optional[str] = None):
     emps = filter_employees(get_all_employees(), local=local)

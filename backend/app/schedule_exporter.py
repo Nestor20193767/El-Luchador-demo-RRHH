@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import io
+import os
+import secrets
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+
+from app.config import BASE_DIR, DIAS_SEMANA
+from app.lct import feriados_argentina, hoy_ar
+
+SCHEDULES_CONTAINER = os.getenv("AZURE_STORAGE_SCHEDULES_CONTAINER", "horarios-semanales").strip() or "horarios-semanales"
+LOCAL_EXPORT_DIR = BASE_DIR / "data" / "horarios_exports"
+
+# Tokens locales temporales (fallback cuando no hay Azure Blob Storage configurado)
+_LOCAL_TOKENS: dict[str, dict[str, Any]] = {}
+
+
+def next_monday(ref: date | None = None) -> date:
+    base = ref or hoy_ar()
+    days_ahead = (7 - base.weekday()) % 7
+    if days_ahead == 0:
+        days_ahead = 7
+    return base + timedelta(days=days_ahead)
+
+
+def build_branch_schedule_xlsx(
+    branch: str,
+    razon_social: str,
+    week_start: date,
+    rows: list[dict[str, Any]],
+) -> bytes:
+    """Genera un Excel (.xlsx) profesional con el horario semanal (lunes a domingo) de toda la sucursal."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Horarios Semana"
+
+    fechas = [week_start + timedelta(days=i) for i in range(7)]
+    feriados = feriados_argentina(week_start.year)
+    if (week_start + timedelta(days=6)).year != week_start.year:
+        feriados.update(feriados_argentina(week_start.year + 1))
+
+    # Estilos
+    title_font = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
+    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    title_fill = PatternFill(start_color="1D4ED8", end_color="1D4ED8", fill_type="solid")
+    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    fill_descanso = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+    fill_licencia = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
+    fill_reemplazo = PatternFill(start_color="EDE9FE", end_color="EDE9FE", fill_type="solid")
+    fill_laboral = PatternFill(start_color="EFF6FF", end_color="EFF6FF", fill_type="solid")
+
+    # Título
+    ws.merge_cells("A1:J1")
+    ws["A1"] = (
+        f"EL LUCHADOR · Horarios Semanales — Sucursal {branch} ({razon_social}) "
+        f"| {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}"
+    )
+    ws["A1"].font = title_font
+    ws["A1"].fill = title_fill
+    ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[1].height = 28
+
+    headers = ["Trabajador", "Unidad / Área", "Puesto"] + [
+        f"{DIAS_SEMANA[d.weekday()][:3]} {d.strftime('%d/%m')}"
+        + (" ★" if d.isoformat() in feriados else "")
+        for d in fechas
+    ]
+    ws.append(headers)
+    for col_idx in range(1, len(headers) + 1):
+        cell = ws.cell(row=2, column=col_idx)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[2].height = 22
+
+    for r_idx, emp_row in enumerate(rows, start=3):
+        values = [emp_row["nombre"], emp_row["unidad_negocio"], emp_row["rol"]]
+        for c in emp_row["cells"]:
+            values.append(c["turno"])
+        ws.append(values)
+        for c_idx, c in enumerate(emp_row["cells"], start=4):
+            cell = ws.cell(row=r_idx, column=c_idx)
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            tipo = c.get("tipo", "laboral")
+            if tipo == "descanso":
+                cell.fill = fill_descanso
+            elif tipo == "licencia":
+                cell.fill = fill_licencia
+            elif tipo == "reemplazo":
+                cell.fill = fill_reemplazo
+            else:
+                cell.fill = fill_laboral
+
+    # Anchos de columna
+    ws.column_dimensions["A"].width = 24
+    ws.column_dimensions["B"].width = 18
+    ws.column_dimensions["C"].width = 18
+    for col_letter in ["D", "E", "F", "G", "H", "I", "J"]:
+        ws.column_dimensions[col_letter].width = 20
+
+    # Hoja 2: Resumen diario de compañeros por turno
+    ws2 = wb.create_sheet("Cobertura Diaria")
+    ws2.append(["Día", "Fecha", "Activos en Sucursal", "En Descanso / Licencia", "Feriado AR"])
+    for col_idx in range(1, 6):
+        cell = ws2.cell(row=1, column=col_idx)
+        cell.font = header_font
+        cell.fill = header_fill
+    for i, d in enumerate(fechas):
+        activos = sum(1 for r in rows if r["cells"][i]["tipo"] in ("laboral", "reemplazo"))
+        inactivos = len(rows) - activos
+        ws2.append([DIAS_SEMANA[d.weekday()], d.strftime("%d/%m/%Y"), activos, inactivos, feriados.get(d.isoformat(), "—")])
+    for col_letter in ["A", "B", "C", "D", "E"]:
+        ws2.column_dimensions[col_letter].width = 20
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def store_schedule_and_get_24h_url(
+    branch: str,
+    week_start: date,
+    xlsx_bytes: bytes,
+    ttl_hours: int = 24,
+    api_base_url: str = "",
+) -> dict[str, Any]:
+    """Sube el Excel a Azure Blob Storage y devuelve un SAS URL válido exactamente por `ttl_hours` (default 24h)."""
+    safe_branch = branch.lower().replace(" ", "_")
+    filename = f"horarios_{safe_branch}_{week_start.strftime('%Y%m%d')}.xlsx"
+    expires_at = datetime.now(timezone.utc) + timedelta(hours=ttl_hours)
+
+    conn_str = os.getenv("AZURE_STORAGE_CONNECTION_STRING", "").strip()
+    if conn_str:
+        try:
+            from azure.storage.blob import (
+                BlobSasPermissions,
+                BlobServiceClient,
+                ContentSettings,
+                generate_blob_sas,
+            )
+
+            svc = BlobServiceClient.from_connection_string(conn_str)
+            container = svc.get_container_client(SCHEDULES_CONTAINER)
+            try:
+                container.create_container()
+            except Exception:
+                pass
+
+            blob_name = f"{week_start.isoformat()}/{filename}"
+            blob_client = container.get_blob_client(blob_name)
+            blob_client.upload_blob(
+                xlsx_bytes,
+                overwrite=True,
+                content_settings=ContentSettings(
+                    content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                ),
+            )
+            sas_token = generate_blob_sas(
+                account_name=svc.account_name,
+                container_name=SCHEDULES_CONTAINER,
+                blob_name=blob_name,
+                account_key=svc.credential.account_key,
+                permission=BlobSasPermissions(read=True),
+                expiry=expires_at,
+            )
+            return {
+                "filename": filename,
+                "url": f"{blob_client.url}?{sas_token}",
+                "expires_at": expires_at.isoformat(),
+                "storage": "azure_blob_sas_24h",
+            }
+        except Exception:
+            pass
+
+    # Fallback local con token temporal de 24h
+    LOCAL_EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(18)
+    path = LOCAL_EXPORT_DIR / f"{token}_{filename}"
+    path.write_bytes(xlsx_bytes)
+    _LOCAL_TOKENS[token] = {
+        "path": str(path),
+        "filename": filename,
+        "expires_at": expires_at,
+    }
+    base = api_base_url.rstrip("/")
+    return {
+        "filename": filename,
+        "url": f"{base}/api/v1/schedule/download/{token}",
+        "expires_at": expires_at.isoformat(),
+        "storage": "local_token_24h",
+    }
+
+
+def resolve_local_download_token(token: str) -> tuple[Path, str] | None:
+    meta = _LOCAL_TOKENS.get(token)
+    if not meta:
+        return None
+    if datetime.now(timezone.utc) > meta["expires_at"]:
+        _LOCAL_TOKENS.pop(token, None)
+        return None
+    p = Path(meta["path"])
+    if not p.exists():
+        return None
+    return p, meta["filename"]

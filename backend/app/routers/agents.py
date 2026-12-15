@@ -56,6 +56,114 @@ _FORBIDDEN_SQL = re.compile(
     re.IGNORECASE,
 )
 
+PLATFORM_MANUAL: list[dict[str, Any]] = [
+    {
+        "keywords": ["legajo", "documento", "pdf", "libreta", "art", "domicilio", "perfil", "uniforme", "correo", "balanza"],
+        "module_id": "employees",
+        "label": "Ir a Legajos Digitales",
+        "steps": (
+            "1. Abre 'Legajos Digitales' en el menú lateral.\n"
+            "2. Usa los filtros (búsqueda, Unidad, Estado Laboral o Documental) y haz clic sobre el trabajador.\n"
+            "3. En la ventana central usa las pestañas: 'Personales' (CUIL/celular/domicilio), 'Perfil Completo' (responsabilidades, experiencia, correo y letra de balanza A/B/C/D), 'Laborales', 'Salud & ART', 'Documentos' (subir PDF/imagen a Azure Blob), 'Uniformes' e 'Historial'."
+        ),
+    },
+    {
+        "keywords": ["contratar", "alta", "despedir", "baja", "desvincular", "renuncia", "indemnizacion", "liquidacion", "reingresar"],
+        "module_id": "hiring",
+        "label": "Ir a Altas & Bajas",
+        "steps": (
+            "1. Abre 'Altas & Bajas' en el menú lateral.\n"
+            "2. Para contratar: usa la pestaña 'Contratar Trabajador (Alta)', elige sucursal (asigna Razón Social automáticamente), sueldo y datos, y guarda.\n"
+            "3. Para despedir/dar de baja: usa 'Despedir / Dar de Baja', selecciona el trabajador, fecha de egreso y motivo; el sistema valoriza automáticamente el costo estimado según LCT Argentina (indemnización, preaviso, vacaciones y SAC).\n"
+            "4. En 'Desvinculados' puedes reingresar/reactivar a un extrabajador."
+        ),
+    },
+    {
+        "keywords": ["turno", "horario", "feriado", "traslado", "ausencia", "ausentismo", "hora extra", "horas extra", "excel", "pdf", "domingo"],
+        "module_id": "schedule",
+        "label": "Ir a Turnos & Feriados",
+        "steps": (
+            "1. Abre 'Turnos & Feriados' en el menú lateral.\n"
+            "2. En 'Planificador de Turnos' puedes asignar horarios de forma global, elegir otra sucursal de la misma Razón Social (traslado) y exportar la grilla a PDF con el botón 'Exportar PDF'.\n"
+            "3. En la sub-pestaña 'Ausentismo & Costo ARS' registras inasistencias (8h lun-sáb / 6.5h domingo) y ves cuánto dinero se perdió.\n"
+            "4. En 'Horas Extra (LCT AR)' solicitas/apruebas horas extra viendo el costo exacto por hora (+50% o +100%) y la equivalencia en sueldos."
+        ),
+    },
+    {
+        "keywords": ["solicitud", "solicitar", "formulario", "anticipo", "adelanto", "link publico", "aprobar", "rechazar"],
+        "module_id": "requests",
+        "label": "Ir a Solicitudes",
+        "url": "/solicitar",
+        "url_label": "Abrir Formulario Público (/solicitar)",
+        "steps": (
+            "1. Los empleados pueden pedir feriados, cambios de horario, vacaciones o anticipos sin iniciar sesión en el enlace público '/solicitar'.\n"
+            "2. En el panel interno, abre 'Solicitudes' para ver el análisis de cobertura, el tope del 30% en anticipos y aprobar o rechazar con un clic."
+        ),
+    },
+    {
+        "keywords": ["vacacion", "vacaciones", "lct", "saldo", "plus vacacional"],
+        "module_id": "vacations",
+        "label": "Ir a Vacaciones LCT",
+        "steps": (
+            "1. Abre 'Vacaciones LCT' en el menú lateral.\n"
+            "2. Consulta los saldos legales según antigüedad, crea solicitudes y aprueba o rechaza verificando la cobertura."
+        ),
+    },
+    {
+        "keywords": ["salario", "sueldo", "masa salarial", "aguinaldo", "sac", "nomina"],
+        "module_id": "payroll",
+        "label": "Ir a Salarios & Anticipos",
+        "steps": (
+            "1. Abre 'Salarios & Anticipos' para revisar la masa salarial mensual/semanal, provisión de SAC y el estado de anticipos aprobados o rechazados."
+        ),
+    },
+    {
+        "keywords": ["pos", "cajero", "productividad", "caja", "ventas", "tendencia"],
+        "module_id": "productivity",
+        "label": "Ir a Productividad POS",
+        "steps": (
+            "1. Abre 'Productividad POS' para ver el impacto macro y micro de horas extra y ausentismo sobre la masa salarial, desglosado por sucursal y trabajador, junto al espacio preparado para KPIs de cajeros."
+        ),
+    },
+    {
+        "keywords": ["alerta", "whatsapp", "correo", "notificacion", "recordatorio", "vencimiento"],
+        "module_id": "alerts",
+        "label": "Ir a Alertas & WhatsApp",
+        "steps": (
+            "1. Abre 'Alertas & WhatsApp' para revisar alertas de solicitudes, libretas sanitarias y ART.\n"
+            "2. Puedes crear comunicados manuales para todos, un empleado o un destinatario específico, y enviar el resumen por correo."
+        ),
+    },
+    {
+        "keywords": ["auditoria", "quien entro", "registro", "historial", "configuracion", "privacidad", "oscuro", "envio automatico"],
+        "module_id": "audit",
+        "label": "Ir a Auditoría",
+        "steps": (
+            "1. Para ver quién ingresó y qué acciones realizó con fecha/hora exacta, abre 'Auditoría' en el menú lateral.\n"
+            "2. Para cambiar Modo Oscuro/Claro, Modo Privacidad, Correos de Administradores o el día/hora del envío automático de horarios (Excel 24h), haz clic en el botón 'Configuración' (engranaje) en la esquina superior derecha."
+        ),
+    },
+]
+
+
+def _lookup_platform_guide(topic: str) -> dict[str, Any]:
+    q = norm(topic)
+    matches = []
+    for entry in PLATFORM_MANUAL:
+        if any(k in q for k in entry["keywords"]):
+            matches.append(entry)
+    if not matches:
+        matches = PLATFORM_MANUAL[:3]
+    links = []
+    for m in matches[:3]:
+        links.append({"label": m["label"], "module_id": m["module_id"]})
+        if m.get("url"):
+            links.append({"label": m.get("url_label", m["url"]), "url": m["url"]})
+    return {
+        "guides": [{"seccion": m["label"], "pasos": m["steps"]} for m in matches[:3]],
+        "navigation_links": links,
+    }
+
 
 def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any]:
     q = sql_query.strip().rstrip(";").strip()
@@ -179,6 +287,27 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
                 },
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_platform_guide",
+                "description": (
+                    "Manual interactivo de la plataforma El Luchador RRHH. Úsala SIEMPRE que el usuario pregunte "
+                    "cómo hacer un proceso en la web (subir documentos, asignar turnos, despedir/contratar, horas extra, "
+                    "configurar envío automático, auditoría, /solicitar, etc.) para darle los pasos exactos y botones de acceso directo."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "topic": {
+                            "type": "string",
+                            "description": "Tema o proceso que el usuario quiere aprender a hacer (ej. 'despedir empleado', 'subir libreta', 'horas extra', 'envio automatico').",
+                        }
+                    },
+                    "required": ["topic"],
+                },
+            },
+        },
         *[
             {
                 "type": "function",
@@ -203,6 +332,7 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
                 "2. CERO DATOS FICTICIOS: Usa ÚNICAMENTE los datos reales devueltos por las herramientas. Si un dato figura como 'Sin registrar' o vacío, dilo explícitamente y nunca inventes cifras, nombres ni fechas.\n"
                 "3. CERO CÁLCULOS MENTALES: Nunca sumes, promedies ni calcules totales por tu cuenta. Toda suma, conteo, promedio o porcentaje DEBE calcularse mediante SQL (SUM, COUNT, AVG, ROUND en run_readonly_sql) o leerse directamente del resultado de get_rrhh_kpis.\n"
                 "4. VISUALIZACIÓN: Cuando respondas comparaciones numéricas de costos, salarios, sucursales o dotación, invoca render_visual_report usando exactamente los valores calculados por las herramientas.\n"
+                "5. MANUAL INTERACTIVO: También eres el manual oficial de la plataforma. Si el usuario pregunta cómo realizar cualquier proceso o dónde encontrar una función, invoca get_platform_guide para explicarle paso a paso y entregarle el enlace/botón directo a la pestaña.\n"
                 "Rol del usuario: " + user_role
             ),
         },
@@ -210,6 +340,7 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
     ]
     executed_sql = None
     visual_payload = None
+    nav_links: list[dict[str, Any]] = []
     used_tools: list[str] = []
     for _ in range(5):
         resp = client.chat.completions.create(
@@ -226,6 +357,7 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
                 "tools_used": list(dict.fromkeys(used_tools)),
                 "sql_ejecutado": executed_sql,
                 "visual": visual_payload,
+                "navigation_links": nav_links,
                 "mode": "microsoft_foundry",
                 "model": FOUNDRY_DEPLOYMENT,
                 "ready_for_llm": True,
@@ -236,7 +368,13 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
             used_tools.append(fname)
             args = json.loads(tc.function.arguments or "{}")
             try:
-                if fname == "render_visual_report":
+                if fname == "get_platform_guide":
+                    guide = _lookup_platform_guide(args.get("topic", ""))
+                    for lnk in guide.get("navigation_links", []):
+                        if lnk not in nav_links:
+                            nav_links.append(lnk)
+                    res = guide
+                elif fname == "render_visual_report":
                     visual_payload = {
                         "title": args.get("title", "Resumen Visual"),
                         "cards": args.get("cards", []),
