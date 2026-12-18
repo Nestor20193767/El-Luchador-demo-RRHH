@@ -147,6 +147,154 @@ def _turno_efectivo(emp: dict[str, Any], dia: date) -> dict[str, Any]:
     return {"turno": base, "tipo": "laboral", "reemplazo_por": ""}
 
 
+def _match_area_rule(emp_unidad: str, emp_rol: str, rule_area: str) -> bool:
+    """Empareja la unidad/rol del empleado con las áreas configuradas en minimos_area de la sucursal."""
+    u = norm(emp_unidad)
+    r = norm(emp_rol)
+    a = norm(rule_area)
+    if not a:
+        return False
+    if a == u or a in u or u in a:
+        return True
+    if "administracion" in a and ("administracion" in u or "encargado" in u or "encargado" in r):
+        return True
+    if "produccion" in a and ("produccion" in u or "avicola" in u or "produccion" in r or "deposito" in u):
+        return True
+    if "caja" in a and ("caja" in u or "facturacion" in u or "cajer" in r):
+        return True
+    return False
+
+
+def _is_valid_for_coverage(emp: dict[str, Any]) -> bool:
+    return emp.get("estado_validacion") not in ("Sin identificar", "Posible duplicado")
+
+
+def _has_fixed_day_off(emp: dict[str, Any]) -> bool:
+    ff = norm(emp.get("franco_fijo", ""))
+    if ff and ff != "rotativo":
+        return True
+    if lookup_worker_template(emp.get("nombre", "")):
+        return True
+    if norm(emp.get("dias_laborables", "")):
+        return True
+    return False
+
+
+def _build_branch_week_with_minima(
+    branch: str,
+    sub_emps: list[dict[str, Any]],
+    fechas: list[date],
+    branch_rule: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], int]:
+    """Construye la matriz semanal de una sucursal respetando dotación mínima por área:
+    1) Rebalancea francos rotativos (trabajadores sin franco fijo ni plantilla cerrada) si un día cae bajo el mínimo.
+    2) Excluye registros 'Sin identificar' / 'Posible duplicado' de la cobertura real.
+    3) Devuelve (rows, coverage_report, deficit_alerts, rebalanced_count).
+    """
+    rows: list[dict[str, Any]] = []
+    for e in sub_emps:
+        cells = [_turno_efectivo(e, d) for d in fechas]
+        rows.append(
+            {
+                "employee_id": e["id"],
+                "nombre": e["nombre"],
+                "unidad_negocio": e["unidad_negocio"],
+                "rol": e["rol"],
+                "estado_validacion": e.get("estado_validacion", "Validado"),
+                "_emp": e,
+                "cells": cells,
+            }
+        )
+
+    minimos_area: dict[str, int] = branch_rule.get("minimos_area") or {}
+    rebalanced_count = 0
+
+    # Paso 1: Rebalancear francos rotativos para cubrir mínimos por área cuando la dotación lo permite
+    for area_name, min_req in minimos_area.items():
+        min_val = int(min_req)
+        area_rows = [
+            r for r in rows
+            if _is_valid_for_coverage(r["_emp"])
+            and _match_area_rule(r["unidad_negocio"], r["rol"], area_name)
+        ]
+        if not area_rows:
+            continue
+
+        for day_idx in range(len(fechas)):
+            active_count = sum(1 for r in area_rows if r["cells"][day_idx]["tipo"] in ("laboral", "reemplazo"))
+            if active_count >= min_val:
+                continue
+
+            # Buscar trabajadores flexibles que estén de descanso este día y mover su franco a un día con excedente
+            for r in area_rows:
+                if active_count >= min_val:
+                    break
+                if r["cells"][day_idx]["tipo"] != "descanso":
+                    continue
+                if _has_fixed_day_off(r["_emp"]):
+                    continue
+
+                # Buscar mejor día destino con excedente estricto sobre el mínimo donde este trabajador esté laboral
+                best_alt = None
+                best_surplus = 0
+                for alt_idx in range(len(fechas)):
+                    if alt_idx == day_idx:
+                        continue
+                    if r["cells"][alt_idx]["tipo"] != "laboral":
+                        continue
+                    alt_active = sum(1 for rr in area_rows if rr["cells"][alt_idx]["tipo"] in ("laboral", "reemplazo"))
+                    surplus = alt_active - min_val
+                    if surplus > best_surplus:
+                        best_surplus = surplus
+                        best_alt = alt_idx
+
+                if best_alt is not None:
+                    # Intercambiar turno laboral y descanso entre day_idx y best_alt
+                    turno_trabajado = r["cells"][best_alt]["turno"]
+                    r["cells"][day_idx] = {"turno": turno_trabajado, "tipo": "laboral", "reemplazo_por": ""}
+                    r["cells"][best_alt] = {"turno": "Descanso (rebalanceado)", "tipo": "descanso", "reemplazo_por": ""}
+                    active_count += 1
+                    rebalanced_count += 1
+
+    # Paso 2: Calcular reporte de cobertura real por área × día (Lun–Dom)
+    coverage_report: list[dict[str, Any]] = []
+    deficit_alerts: list[str] = []
+    for area_name, min_req in minimos_area.items():
+        min_val = int(min_req)
+        area_rows = [
+            r for r in rows
+            if _is_valid_for_coverage(r["_emp"])
+            and _match_area_rule(r["unidad_negocio"], r["rol"], area_name)
+        ]
+        dias_info = []
+        deficit_days = []
+        for day_idx, d in enumerate(fechas):
+            activos = sum(1 for r in area_rows if r["cells"][day_idx]["tipo"] in ("laboral", "reemplazo"))
+            deficit = max(0, min_val - activos)
+            cumple = activos >= min_val
+            dias_info.append(
+                {
+                    "fecha": d.isoformat(),
+                    "dia": DIAS_SEMANA[d.weekday()][:3],
+                    "activos": activos,
+                    "minimo": min_val,
+                    "deficit": deficit,
+                    "cumple": cumple,
+                }
+            )
+            if not cumple:
+                deficit_days.append(f"{DIAS_SEMANA[d.weekday()][:3]} {activos}/{min_val}")
+        coverage_report.append({"area": area_name, "minimo": min_val, "dias": dias_info})
+        if deficit_days:
+            deficit_alerts.append(f"{area_name}: {', '.join(deficit_days)}")
+
+    # Limpiar referencia interna antes de devolver
+    for r in rows:
+        r.pop("_emp", None)
+
+    return rows, coverage_report, deficit_alerts, rebalanced_count
+
+
 def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
     alerts: list[dict[str, Any]] = []
     states = store.data.get("alerts_state", {})
@@ -443,19 +591,24 @@ def get_kpis(
     sin_domicilio_conf = sum(1 for e in emps if not e.get("ultima_confirmacion_domicilio"))
     identidad_incompleta = sum(1 for e in emps if not e.get("identidad_completa"))
 
-    # Cobertura operativa REAL hoy (unidades que cumplen mínimo / total unidades evaluadas)
+    # Cobertura operativa REAL hoy (reglas por Sucursal × Área desde Configuración, excluyendo 'Sin identificar')
     hoy = hoy_ar()
+    branch_rules_map = get_branch_rules_settings()
     total_units = 0
     ok_units = 0
     for loc in sorted({e["local"] for e in emps}):
-        sub_loc = [e for e in emps if e["local"] == loc]
-        for u, minimo in DOTACION_MINIMA_DEFECTO.items():
-            sub_u = [e for e in sub_loc if e["unidad_negocio"] == u]
-            if not sub_u:
-                continue
+        sub_loc = [
+            e for e in emps
+            if e["local"] == loc
+            and (e.get("estado_laboral") or "Activo") != "Desvinculado"
+            and _is_valid_for_coverage(e)
+        ]
+        minimos = (branch_rules_map.get(loc) or {}).get("minimos_area") or DOTACION_MINIMA_DEFECTO
+        for u, minimo in minimos.items():
+            sub_u = [e for e in sub_loc if _match_area_rule(e["unidad_negocio"], e["rol"], u)]
             total_units += 1
             activos = sum(1 for e in sub_u if _turno_efectivo(e, hoy)["tipo"] in ("laboral", "reemplazo"))
-            if activos >= minimo:
+            if activos >= int(minimo):
                 ok_units += 1
     cobertura_real_pct = round((ok_units / total_units) * 100, 1) if total_units > 0 else 100.0
 
@@ -597,23 +750,28 @@ def get_schedule(
             }
         )
 
-    # Cobertura mínima para el primer día
+    # Cobertura mínima para el primer día usando reglas configurables por Sucursal × Área
+    branch_rules_map = get_branch_rules_settings()
     cobertura = []
     locales_presentes = sorted({e["local"] for e in emps})
     for loc in locales_presentes:
-        sub_loc = [e for e in emps if e["local"] == loc]
-        for u, minimo in DOTACION_MINIMA_DEFECTO.items():
-            sub_u = [e for e in sub_loc if e["unidad_negocio"] == u]
-            if not sub_u:
-                continue
+        sub_loc = [
+            e for e in emps
+            if e["local"] == loc
+            and (e.get("estado_laboral") or "Activo") != "Desvinculado"
+            and _is_valid_for_coverage(e)
+        ]
+        minimos = (branch_rules_map.get(loc) or {}).get("minimos_area") or DOTACION_MINIMA_DEFECTO
+        for u, minimo in minimos.items():
+            sub_u = [e for e in sub_loc if _match_area_rule(e["unidad_negocio"], e["rol"], u)]
             activos = sum(1 for e in sub_u if _turno_efectivo(e, start)["tipo"] in ("laboral", "reemplazo"))
             cobertura.append(
                 {
                     "local": loc,
                     "unidad": u,
                     "activos": activos,
-                    "minimo": minimo,
-                    "cumple": activos >= minimo,
+                    "minimo": int(minimo),
+                    "cumple": activos >= int(minimo),
                 }
             )
 
@@ -1156,28 +1314,28 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
     branches_out: list[dict[str, Any]] = []
     admin_attachments: list[dict[str, Any]] = []
     admin_emails = get_notification_settings().get("emails", [])
+    branch_rules_map = get_branch_rules_settings()
 
     for branch in sorted({e["local"] for e in all_emps}):
         sub_emps = [e for e in all_emps if e["local"] == branch]
         if not sub_emps:
             continue
         rs = sub_emps[0].get("razon_social", "")
-        rows = []
-        for e in sub_emps:
-            cells = [_turno_efectivo(e, d) for d in fechas]
-            rows.append(
-                {
-                    "employee_id": e["id"],
-                    "nombre": e["nombre"],
-                    "unidad_negocio": e["unidad_negocio"],
-                    "rol": e["rol"],
-                    "cells": cells,
-                }
-            )
+        b_rule = branch_rules_map.get(branch) or {"minimos_area": DOTACION_MINIMA_DEFECTO}
+        rows, coverage_report, deficit_alerts, rebalanced_count = _build_branch_week_with_minima(
+            branch, sub_emps, fechas, b_rule
+        )
 
         safe_branch = branch.replace(" ", "_")
         date_tag = week_start.strftime("%d-%m-%Y")
-        xlsx_bytes = build_branch_schedule_xlsx(branch, rs, week_start, rows)
+        xlsx_bytes = build_branch_schedule_xlsx(
+            branch,
+            rs,
+            week_start,
+            rows,
+            coverage_report=coverage_report,
+            rebalanced_count=rebalanced_count,
+        )
         link_info = store_schedule_and_get_24h_url(
             branch=branch,
             week_start=week_start,
@@ -1196,7 +1354,14 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                 }
             )
         if file_format in ("pdf", "both"):
-            pdf_bytes = build_branch_schedule_pdf(branch, rs, week_start, rows)
+            pdf_bytes = build_branch_schedule_pdf(
+                branch,
+                rs,
+                week_start,
+                rows,
+                coverage_report=coverage_report,
+                rebalanced_count=rebalanced_count,
+            )
             branch_attachments.append(
                 {
                     "name": f"Horario_{safe_branch}_{date_tag}.pdf",
@@ -1242,6 +1407,9 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                 "employees_count": len(sub_emps),
                 "employee_emails_sent": len(emp_emails),
                 "format": file_format,
+                "rebalanced_days_off": rebalanced_count,
+                "deficits": deficit_alerts,
+                "coverage_ok": len(deficit_alerts) == 0,
                 "filename": link_info["filename"],
                 "download_url": link_info["url"],
                 "expires_at": link_info["expires_at"],
@@ -1251,7 +1419,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
             }
         )
 
-    # Copia resumen a administradores con todos los archivos adjuntos directamente
+    # Copia resumen a administradores con todos los archivos adjuntos directamente + alertas de cobertura mínima
     admin_email_res = None
     if admin_emails and branches_out:
         fmt_label = {"xlsx": "Excel (.xlsx)", "pdf": "PDF (.pdf)", "both": "Excel (.xlsx) y PDF (.pdf)"}[file_format]
@@ -1260,8 +1428,16 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
             f"Adjuntamos los archivos en formato {fmt_label} para todas las sucursales:\n",
         ]
         for b in branches_out:
-            lines.append(f"- {b['branch']} ({b['razon_social']}, {b['employees_count']} pers.)")
-        lines.append("\nEl Luchador · Plataforma RRHH")
+            status_txt = (
+                "Cobertura mínima cumplida"
+                if b["coverage_ok"]
+                else f"ALERTA DÉFICIT ({' | '.join(b['deficits'])})"
+            )
+            lines.append(
+                f"- {b['branch']} ({b['razon_social']}, {b['employees_count']} pers.): {status_txt}"
+            )
+        lines.append("\nNota: Los registros 'Sin identificar' o 'Posible duplicado' no cuentan como cobertura real.")
+        lines.append("El Luchador · Plataforma RRHH")
         admin_email_res = send_email_acs(
             to_emails=admin_emails,
             subject=f"El Luchador RRHH · Horarios Semanales Adjuntos ({week_start.strftime('%d/%m/%Y')})",

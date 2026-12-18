@@ -450,16 +450,34 @@ export function SettingsModal({
             </div>
 
             {lastDispatchLinks.length > 0 && (
-              <div className="space-y-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
+              <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
                 <div className="font-bold text-emerald-700 dark:text-emerald-300">
-                  Enlaces generados (expiran en 24h):
+                  Envío completado (archivos adjuntados por correo + copia directa):
                 </div>
                 {lastDispatchLinks.map((b) => (
-                  <div key={b.branch} className="flex items-center justify-between">
-                    <span>{b.branch} ({b.employees_count} pers.)</span>
-                    <a href={b.download_url} target="_blank" rel="noreferrer" className="font-semibold text-blue-600 underline dark:text-blue-400">
-                      Descargar Excel
-                    </a>
+                  <div key={b.branch} className="space-y-0.5 border-b border-emerald-500/15 pb-1.5 last:border-b-0 last:pb-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        {b.branch} ({b.employees_count} pers.)
+                        {b.coverage_ok === false ? (
+                          <span className="ml-1.5 text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                            · Con déficit de dotación mínima
+                          </span>
+                        ) : (
+                          <span className="ml-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                            · Mínimos cubiertos
+                          </span>
+                        )}
+                      </span>
+                      <a href={b.download_url} target="_blank" rel="noreferrer" className="shrink-0 font-semibold text-blue-600 underline dark:text-blue-400">
+                        Descargar Excel
+                      </a>
+                    </div>
+                    {Array.isArray(b.deficits) && b.deficits.length > 0 && (
+                      <div className="text-[11px] text-amber-700 dark:text-amber-300">
+                        {b.deficits.join(' | ')}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

@@ -33,6 +33,8 @@ def build_branch_schedule_xlsx(
     razon_social: str,
     week_start: date,
     rows: list[dict[str, Any]],
+    coverage_report: list[dict[str, Any]] | None = None,
+    rebalanced_count: int = 0,
 ) -> bytes:
     """Genera un Excel (.xlsx) profesional con el horario semanal (lunes a domingo) de toda la sucursal."""
     wb = Workbook()
@@ -103,19 +105,66 @@ def build_branch_schedule_xlsx(
     for col_letter in ["D", "E", "F", "G", "H", "I", "J"]:
         ws.column_dimensions[col_letter].width = 20
 
-    # Hoja 2: Resumen diario de compañeros por turno
-    ws2 = wb.create_sheet("Cobertura Diaria")
-    ws2.append(["Día", "Fecha", "Activos en Sucursal", "En Descanso / Licencia", "Feriado AR"])
+    # Hoja 2: Cobertura vs. Dotación Mínima por Área (Lun–Dom) + Resumen Diario
+    ws2 = wb.create_sheet("Cobertura vs Mínimo")
+    fill_ok = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
+    fill_deficit = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
+
+    if coverage_report:
+        cov_headers = ["Área / Unidad", "Mínimo Requerido"] + [
+            f"{DIAS_SEMANA[d.weekday()][:3]} {d.strftime('%d/%m')}" for d in fechas
+        ] + ["Estado Semana"]
+        ws2.append(cov_headers)
+        for col_idx in range(1, len(cov_headers) + 1):
+            cell = ws2.cell(row=1, column=col_idx)
+            cell.font = header_font
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+        ws2.row_dimensions[1].height = 22
+
+        for r_idx, area_cov in enumerate(coverage_report, start=2):
+            min_req = int(area_cov["minimo"])
+            dias_vals = area_cov["dias"]
+            all_ok = all(d_info["cumple"] for d_info in dias_vals)
+            row_vals = [area_cov["area"], min_req] + [
+                f"{d_info['activos']} / {min_req}" + ("" if d_info["cumple"] else f" (Faltan {d_info['deficit']})")
+                for d_info in dias_vals
+            ] + ["OK" if all_ok else "CON DÉFICIT"]
+            ws2.append(row_vals)
+            for c_idx, d_info in enumerate(dias_vals, start=3):
+                cell = ws2.cell(row=r_idx, column=c_idx)
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+                cell.fill = fill_ok if d_info["cumple"] else fill_deficit
+            st_cell = ws2.cell(row=r_idx, column=len(cov_headers))
+            st_cell.alignment = Alignment(horizontal="center", vertical="center")
+            st_cell.fill = fill_ok if all_ok else fill_deficit
+
+        ws2.append([])
+        ws2.append([
+            "Nota:",
+            f"Regla operativa aplicada: registros 'Sin identificar' o 'Posible duplicado' no cuentan como cobertura real. "
+            f"Francos rotativos reacomodados automáticamente para proteger mínimos: {rebalanced_count}.",
+        ])
+        ws2.append([])
+
+    start_daily = ws2.max_row + 1
+    ws2.append(["Día", "Fecha", "Activos Validados", "En Descanso / Licencia", "Feriado AR"])
     for col_idx in range(1, 6):
-        cell = ws2.cell(row=1, column=col_idx)
+        cell = ws2.cell(row=start_daily, column=col_idx)
         cell.font = header_font
         cell.fill = header_fill
     for i, d in enumerate(fechas):
-        activos = sum(1 for r in rows if r["cells"][i]["tipo"] in ("laboral", "reemplazo"))
+        activos = sum(
+            1
+            for r in rows
+            if r["cells"][i]["tipo"] in ("laboral", "reemplazo")
+            and r.get("estado_validacion") not in ("Sin identificar", "Posible duplicado")
+        )
         inactivos = len(rows) - activos
         ws2.append([DIAS_SEMANA[d.weekday()], d.strftime("%d/%m/%Y"), activos, inactivos, feriados.get(d.isoformat(), "—")])
-    for col_letter in ["A", "B", "C", "D", "E"]:
-        ws2.column_dimensions[col_letter].width = 20
+    for col_letter in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]:
+        ws2.column_dimensions[col_letter].width = 18
+    ws2.column_dimensions["A"].width = 24
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -134,8 +183,10 @@ def build_branch_schedule_pdf(
     razon_social: str,
     week_start: date,
     rows: list[dict[str, Any]],
+    coverage_report: list[dict[str, Any]] | None = None,
+    rebalanced_count: int = 0,
 ) -> bytes:
-    """Genera un PDF apaisado (A4 Landscape) con el horario semanal de toda la sucursal."""
+    """Genera un PDF apaisado (A4 Landscape) con el horario semanal y el control de dotación mínima por área."""
     from fpdf import FPDF
 
     fechas = [week_start + timedelta(days=i) for i in range(7)]
@@ -199,6 +250,51 @@ def build_branch_schedule_pdf(
                 pdf.set_fill_color(239, 246, 255)
             pdf.cell(col_w[3 + idx], 6.5, _pdf_safe(c.get("turno", ""))[:17], border=1, align="C", fill=True)
         pdf.ln()
+
+    # Tabla de Cobertura vs. Dotación Mínima por Área
+    if coverage_report:
+        pdf.ln(5)
+        if pdf.get_y() > 160:
+            pdf.add_page()
+        pdf.set_fill_color(30, 41, 59)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 8.5)
+        pdf.cell(
+            0,
+            7,
+            _pdf_safe(
+                f"CONTROL DE DOTACION MINIMA POR AREA (Sucursal {branch}) - "
+                f"Francos rotativos balanceados: {rebalanced_count}"
+            ),
+            ln=True,
+            fill=True,
+        )
+        cov_w = [66, 29] + [26] * 7
+        pdf.set_fill_color(15, 23, 42)
+        pdf.set_font("Helvetica", "B", 7.5)
+        cov_heads = ["Area / Unidad", "Minimo Req."] + [
+            _pdf_safe(f"{DIAS_SEMANA[d.weekday()][:3]} {d.strftime('%d/%m')}") for d in fechas
+        ]
+        for w, h in zip(cov_w, cov_heads):
+            pdf.cell(w, 6.5, h, border=1, align="C", fill=True)
+        pdf.ln()
+
+        pdf.set_font("Helvetica", "", 7.5)
+        for area_cov in coverage_report:
+            min_req = int(area_cov["minimo"])
+            pdf.set_text_color(15, 23, 42)
+            pdf.set_fill_color(255, 255, 255)
+            pdf.cell(cov_w[0], 6.5, _pdf_safe(area_cov["area"])[:38], border=1, align="L", fill=True)
+            pdf.cell(cov_w[1], 6.5, str(min_req), border=1, align="C", fill=True)
+            for idx, d_info in enumerate(area_cov["dias"]):
+                if d_info["cumple"]:
+                    pdf.set_fill_color(220, 252, 231)
+                    lbl = f"{d_info['activos']}/{min_req} OK"
+                else:
+                    pdf.set_fill_color(254, 226, 226)
+                    lbl = f"{d_info['activos']}/{min_req} (-{d_info['deficit']})"
+                pdf.cell(cov_w[2 + idx], 6.5, _pdf_safe(lbl), border=1, align="C", fill=True)
+            pdf.ln()
 
     raw = pdf.output(dest="S")
     return bytes(raw) if isinstance(raw, (bytes, bytearray)) else raw.encode("latin-1")
