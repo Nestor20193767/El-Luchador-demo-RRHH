@@ -40,6 +40,10 @@ export default function App() {
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [currentUser, setCurrentUser] = useState<string>('');
   const [currentUserName, setCurrentUserName] = useState<string>('');
+  const isLocalDev =
+    typeof window !== 'undefined' &&
+    (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+  const [authChecked, setAuthChecked] = useState<boolean>(isLocalDev);
   const notifiedPopupRef = useRef(false);
   const [filters, setFilters] = useState<GlobalFilters>({
     razon_social: 'Todas',
@@ -52,38 +56,64 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
-  // Leer usuario autenticado de Azure Static Web Apps (/.auth/me) y registrar ingreso en SQL
+  // Leer usuario autenticado de Azure Static Web Apps (/.auth/me) sin caché y proteger contra bfcache
   useEffect(() => {
-    fetch('/.auth/me')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        const cp = data?.clientPrincipal;
-        const userDetails: string = cp?.userDetails || '';
-        if (userDetails) {
-          const claims: { typ?: string; val?: string }[] = Array.isArray(cp?.claims) ? cp.claims : [];
-          const nameClaim = claims.find((c) => c.typ === 'name' || c.typ?.endsWith('/name'))?.val;
-          const fallbackName = userDetails
-            .split('@')[0]
-            .replace(/[._-]+/g, ' ')
-            .replace(/\b\w/g, (ch) => ch.toUpperCase());
-          const displayName = nameClaim || fallbackName;
-          setCurrentUser(userDetails);
-          setCurrentUserName(displayName);
-          if (!sessionStorage.getItem('rrhh_login_logged')) {
-            sessionStorage.setItem('rrhh_login_logged', '1');
-            api
-              .logAuditEvent({
-                usuario: `${displayName} (${userDetails})`,
-                seccion: 'Acceso',
-                accion: 'Inició sesión en la plataforma',
-                detalle: 'Ingreso autorizado con cuenta Microsoft.',
-              })
-              .catch(() => {});
+    const verifyAuth = () => {
+      fetch('/.auth/me', { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const cp = data?.clientPrincipal;
+          const userDetails: string = cp?.userDetails || '';
+          const roles: string[] = Array.isArray(cp?.userRoles) ? cp.userRoles : [];
+          if (userDetails && (isLocalDev || roles.includes('rrhh_admin'))) {
+            const claims: { typ?: string; val?: string }[] = Array.isArray(cp?.claims) ? cp.claims : [];
+            const nameClaim = claims.find((c) => c.typ === 'name' || c.typ?.endsWith('/name'))?.val;
+            const fallbackName = userDetails
+              .split('@')[0]
+              .replace(/[._-]+/g, ' ')
+              .replace(/\b\w/g, (ch) => ch.toUpperCase());
+            const displayName = nameClaim || fallbackName;
+            setCurrentUser(userDetails);
+            setCurrentUserName(displayName);
+            setAuthChecked(true);
+            if (!sessionStorage.getItem('rrhh_login_logged')) {
+              sessionStorage.setItem('rrhh_login_logged', '1');
+              api
+                .logAuditEvent({
+                  usuario: `${displayName} (${userDetails})`,
+                  seccion: 'Acceso',
+                  accion: 'Inició sesión en la plataforma',
+                  detalle: 'Ingreso autorizado con cuenta Microsoft.',
+                })
+                .catch(() => {});
+            }
+          } else if (!isLocalDev) {
+            setCurrentUser('');
+            setCurrentUserName('');
+            setAuthChecked(false);
+            window.location.replace('/.auth/login/aad?post_login_redirect_uri=/');
+          } else {
+            setAuthChecked(true);
           }
-        }
-      })
-      .catch(() => {});
-  }, []);
+        })
+        .catch(() => {
+          if (!isLocalDev) {
+            window.location.replace('/.auth/login/aad?post_login_redirect_uri=/');
+          } else {
+            setAuthChecked(true);
+          }
+        });
+    };
+
+    verifyAuth();
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted && !isLocalDev) {
+        verifyAuth();
+      }
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, [isLocalDev]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -128,6 +158,17 @@ export default function App() {
       .catch(() => {});
     refreshAlerts();
   }, [filters.razon_social, filters.local, filters.unidad, activeModule]);
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#090C14] text-slate-300">
+        <div className="text-center space-y-2">
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-blue-500 border-t-transparent" />
+          <div className="text-xs font-medium text-slate-400">Verificando sesión autorizada...</div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>

@@ -18,8 +18,10 @@ import { Badge, Button, Card, Input } from '../components/ui/primitives';
 const CHART_COLORS = ['#2563EB', '#EA580C', '#10B981', '#8B5CF6', '#06B6D4', '#F59E0B'];
 
 const FRIENDLY_TOOL_NAMES: Record<string, string> = {
-  run_readonly_sql: 'Consulta de Nómina',
+  run_readonly_sql: 'Consulta Relacional 360° (SQL)',
   get_rrhh_kpis: 'Indicadores y Costos',
+  get_productivity_and_costs: 'Productividad, Ausentismo y Horas Extras',
+  get_schedule_and_coverage: 'Turnos y Dotación Mínima',
   search_employees: 'Legajos Digitales',
   get_pending_alerts: 'Centro de Alertas',
   get_vacation_balances: 'Vacaciones LCT',

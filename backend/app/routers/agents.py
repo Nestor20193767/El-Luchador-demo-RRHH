@@ -177,55 +177,320 @@ def _lookup_platform_guide(topic: str) -> dict[str, Any]:
     }
 
 
+_SUPERVISOR_FORBIDDEN_SQL = re.compile(
+    r"\b(mensual_ars|semanal_ars|salario_recibo_ars|salario_informal_ars|costo_total_mensual_ars|"
+    r"situacion_registral|valor_hora_base|valor_hora_extra|costo_total_ars|costo_perdido_ars|"
+    r"monto_ars|saldo_pendiente_ars|anticipos|plus_vacacional_ars)\b",
+    re.IGNORECASE,
+)
+
+
 def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any]:
+    from datetime import timedelta
+    from app.config import DIAS_SEMANA
+    from app.lct import feriados_argentina, hoy_ar
+
     q = sql_query.strip().rstrip(";").strip()
     if not q or ";" in q or not re.match(r"^(SELECT|WITH)\b", q, re.IGNORECASE) or _FORBIDDEN_SQL.search(q):
         raise ValueError("Solo se permiten consultas SELECT de solo lectura.")
-    if user_role == "Supervisor de Área" and "mensual_ars" in q.lower():
-        raise ValueError("Acceso denegado: Supervisor de Área no puede consultar columnas salariales.")
+    is_supervisor = user_role == "Supervisor de Área"
+    if is_supervisor and _SUPERVISOR_FORBIDDEN_SQL.search(q):
+        raise ValueError(
+            "Acceso denegado: Supervisor de Área no puede consultar columnas salariales, de registración ni anticipos."
+        )
 
     conn = sqlite3.connect(":memory:")
     cur = conn.cursor()
+
+    # 1. empleados (legajo completo 360°)
     cur.execute(
         """CREATE TABLE empleados (
-            id TEXT, nombre TEXT, dni TEXT, razon_social TEXT, local TEXT,
-            unidad_negocio TEXT, rol TEXT, fecha_ingreso TEXT, antiguedad_anios INTEGER,
-            dias_vacaciones_lct INTEGER, jornada_horaria TEXT, dias_laborables TEXT,
-            mensual_ars REAL, estado_laboral TEXT, situacion_registral TEXT, estado_validacion TEXT
+            id TEXT PRIMARY KEY, nombre TEXT, dni TEXT, cuil TEXT, fecha_nacimiento TEXT, edad INTEGER,
+            email TEXT, celular TEXT, telefono_fijo TEXT, domicilio TEXT, contacto_emergencia TEXT,
+            razon_social TEXT, local TEXT, unidad_negocio TEXT, rol TEXT, puesto_ficha TEXT, letra_balanza TEXT,
+            estado_laboral TEXT, estado_validacion TEXT, fecha_ingreso TEXT, antiguedad_anios INTEGER,
+            dias_vacaciones_lct INTEGER, art_aseguradora TEXT, ultima_confirmacion_domicilio TEXT,
+            situacion_registral TEXT, modalidad_contratacion TEXT,
+            mensual_ars REAL, semanal_ars REAL, salario_recibo_ars REAL, salario_informal_ars REAL,
+            costo_total_mensual_ars REAL, jornada_horaria TEXT, dias_laborables TEXT, franco_fijo TEXT,
+            experiencia_previa TEXT, actividades_responsabilidades TEXT, sugerencias_trabajador TEXT,
+            observaciones_pdf TEXT, vacaciones_2027 TEXT
         )"""
     )
-    for e in rrhh.get_all_employees():
-        sit_reg = "Restringido" if user_role == "Supervisor de Área" else e.get("situacion_registral", "Pendiente de confirmar")
+    all_emps = rrhh.get_all_employees()
+    emp_hourly_map: dict[str, float] = {}
+    labor_params = rrhh.get_labor_params_settings()
+    horas_base_mes = float(labor_params.get("horas_mensuales_base") or 200.0)
+
+    for e in all_emps:
+        mensual = float(e.get("mensual_ars") or 0.0)
+        emp_hourly_map[e["id"]] = round(mensual / horas_base_mes, 2) if mensual > 0 and horas_base_mes > 0 else 0.0
+        acts = e.get("actividades_responsabilidades")
+        acts_txt = " | ".join(acts) if isinstance(acts, list) else str(acts or "")
+        costo_tot = (e.get("costo_laboral") or {}).get("costo_total_mensual")
         cur.execute(
-            "INSERT INTO empleados VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO empleados VALUES (" + ",".join(["?"] * 39) + ")",
             (
-                e["id"], e["nombre"], e["dni"], e["razon_social"], e["local"],
-                e["unidad_negocio"], e["rol"], e["fecha_ingreso"], e["antiguedad_anios"],
-                e["dias_vacaciones_lct"], e["jornada_horaria"], e["dias_laborables"],
-                e["mensual_ars"], e["estado_laboral"], sit_reg, e.get("estado_validacion", "Validado"),
+                e["id"], e.get("nombre", ""), e.get("dni", ""), e.get("cuil", ""),
+                e.get("fecha_nacimiento", ""), e.get("edad"),
+                e.get("email", ""), e.get("celular", ""), e.get("telefono_fijo", ""),
+                e.get("domicilio", ""), e.get("contacto_emergencia", ""),
+                e.get("razon_social", ""), e.get("local", ""), e.get("unidad_negocio", ""),
+                e.get("rol", ""), e.get("puesto_ficha", ""), e.get("letra_balanza", ""),
+                e.get("estado_laboral", "Activo"), e.get("estado_validacion", "Validado"),
+                e.get("fecha_ingreso", ""), e.get("antiguedad_anios"), e.get("dias_vacaciones_lct"),
+                e.get("art_aseguradora", ""), e.get("ultima_confirmacion_domicilio", ""),
+                "Restringido" if is_supervisor else e.get("situacion_registral", "Pendiente de confirmar"),
+                e.get("modalidad_contratacion", ""),
+                None if is_supervisor else e.get("mensual_ars"),
+                None if is_supervisor else e.get("semanal_ars"),
+                None if is_supervisor else e.get("salario_recibo_ars"),
+                None if is_supervisor else e.get("salario_informal_ars"),
+                None if is_supervisor else costo_tot,
+                e.get("jornada_horaria", ""), e.get("dias_laborables", ""), e.get("franco_fijo", ""),
+                e.get("experiencia_previa", ""), acts_txt, e.get("sugerencias_trabajador", ""),
+                e.get("observaciones_pdf", ""), e.get("vacaciones_2027", ""),
             ),
         )
-    # Cargar también libretas_sanitarias y ausentismo_eventos para que Lucha responda con datos reales
+
+    # 2. reglas_sucursales (horarios y dotación mínima por Sucursal × Área)
     cur.execute(
-        "CREATE TABLE libretas_sanitarias (employee_id TEXT, nombre TEXT, razon_social TEXT, local TEXT, unidad_negocio TEXT, fecha_emision TEXT, fecha_vencimiento TEXT)"
+        """CREATE TABLE reglas_sucursales (
+            local TEXT, razon_social TEXT, apertura_lun_sab TEXT, cierre_lun_sab TEXT,
+            domingo_inicio TEXT, domingo_fin TEXT, domingo_horas REAL, area TEXT, minimo_requerido INTEGER
+        )"""
+    )
+    for loc_name, rule in rrhh.get_branch_rules_settings().items():
+        for area_name, min_req in (rule.get("minimos_area") or {}).items():
+            cur.execute(
+                "INSERT INTO reglas_sucursales VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    loc_name, rule.get("razon_social", ""), rule.get("apertura_lun_sab", ""),
+                    rule.get("cierre_lun_sab", ""), rule.get("domingo_inicio", ""), rule.get("domingo_fin", ""),
+                    float(rule.get("domingo_horas") or 6.0), area_name, int(min_req),
+                ),
+            )
+
+    # 3. horarios_semana (próximos 7 días efectivos desde hoy AR)
+    hoy = hoy_ar()
+    fechas_7 = [hoy + timedelta(days=i) for i in range(7)]
+    feriados = feriados_argentina(hoy.year)
+    if fechas_7[-1].year != hoy.year:
+        feriados.update(feriados_argentina(fechas_7[-1].year))
+
+    cur.execute(
+        """CREATE TABLE horarios_semana (
+            employee_id TEXT, nombre TEXT, local TEXT, unidad_negocio TEXT,
+            fecha TEXT, dia_semana TEXT, turno TEXT, tipo TEXT, reemplazo_por TEXT, es_feriado INTEGER
+        )"""
+    )
+    for e in all_emps:
+        if (e.get("estado_laboral") or "Activo") == "Desvinculado":
+            continue
+        for d in fechas_7:
+            eff = rrhh._turno_efectivo(e, d)
+            cur.execute(
+                "INSERT INTO horarios_semana VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    e["id"], e["nombre"], e["local"], e["unidad_negocio"],
+                    d.isoformat(), DIAS_SEMANA[d.weekday()], eff["turno"], eff["tipo"],
+                    eff.get("reemplazo_por", ""), 1 if d.isoformat() in feriados else 0,
+                ),
+            )
+
+    # 4. reemplazos_turnos
+    cur.execute("CREATE TABLE reemplazos_turnos (fecha TEXT, employee_id TEXT, turno TEXT, reemplazo_por TEXT)")
+    for key, rep in (rrhh.store.data.get("replacements") or {}).items():
+        if "|" in key:
+            f_iso, eid = key.split("|", 1)
+            cur.execute(
+                "INSERT INTO reemplazos_turnos VALUES (?,?,?,?)",
+                (f_iso, eid, rep.get("turno", ""), rep.get("reemplazo_por", "")),
+            )
+
+    # 5. vacaciones_solicitudes
+    cur.execute(
+        """CREATE TABLE vacaciones_solicitudes (
+            id TEXT, employee_id TEXT, nombre TEXT, local TEXT, tipo TEXT,
+            inicio TEXT, fin TEXT, dias INTEGER, estado TEXT, motivo TEXT, plus_vacacional_ars REAL
+        )"""
+    )
+    emp_by_id = {e["id"]: e for e in all_emps}
+    for v in rrhh.store.data.get("vacations") or []:
+        ee = emp_by_id.get(v.get("employee_id", ""), {})
+        cur.execute(
+            "INSERT INTO vacaciones_solicitudes VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                v.get("id", ""), v.get("employee_id", ""), v.get("nombre") or ee.get("nombre", ""),
+                v.get("local") or ee.get("local", ""), v.get("tipo", ""), v.get("inicio", ""),
+                v.get("fin", ""), int(v.get("dias") or 0), v.get("estado", ""), v.get("motivo", ""),
+                None if is_supervisor else v.get("plus_vacacional_estimado"),
+            ),
+        )
+
+    # 6. anticipos
+    cur.execute(
+        """CREATE TABLE anticipos (
+            id TEXT, employee_id TEXT, nombre TEXT, local TEXT, fecha TEXT,
+            monto_ars REAL, cuotas INTEGER, saldo_pendiente_ars REAL, estado TEXT, motivo TEXT
+        )"""
+    )
+    if not is_supervisor:
+        for a in rrhh.store.data.get("advances") or []:
+            ee = emp_by_id.get(a.get("employee_id", ""), {})
+            cur.execute(
+                "INSERT INTO anticipos VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    a.get("id", ""), a.get("employee_id", ""), a.get("nombre") or ee.get("nombre", ""),
+                    a.get("local") or ee.get("local", ""), a.get("fecha", ""),
+                    float(a.get("monto") or 0.0), int(a.get("cuotas") or 1),
+                    float(a.get("saldo_pendiente") or 0.0), a.get("estado", ""), a.get("motivo", ""),
+                ),
+            )
+
+    # 7. solicitudes_empleados (portal /solicitar)
+    cur.execute(
+        """CREATE TABLE solicitudes_empleados (
+            id TEXT, employee_id TEXT, nombre TEXT, local TEXT, tipo TEXT,
+            fecha_inicio TEXT, fecha_fin TEXT, estado TEXT, motivo TEXT, creado_en TEXT
+        )"""
+    )
+    for req in rrhh.store.data.get("employee_requests") or []:
+        cur.execute(
+            "INSERT INTO solicitudes_empleados VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                req.get("id", ""), req.get("employee_id", ""), req.get("nombre", ""),
+                req.get("local", ""), req.get("tipo", ""), req.get("fecha_inicio", ""),
+                req.get("fecha_fin", ""), req.get("estado", ""), req.get("motivo", ""),
+                req.get("creado_en", ""),
+            ),
+        )
+
+    # 8. parametros_laborales
+    cur.execute("CREATE TABLE parametros_laborales (clave TEXT PRIMARY KEY, valor REAL)")
+    for k, val in labor_params.items():
+        try:
+            cur.execute("INSERT INTO parametros_laborales VALUES (?,?)", (str(k), float(val)))
+        except Exception:
+            pass
+
+    # 9-14. Tablas persistentes de Azure SQL / SQLite
+    cur.execute(
+        """CREATE TABLE libretas_sanitarias (
+            employee_id TEXT, nombre TEXT, razon_social TEXT, local TEXT, unidad_negocio TEXT,
+            fecha_emision TEXT, fecha_vencimiento TEXT, dias_restantes INTEGER, estado_vigencia TEXT
+        )"""
     )
     cur.execute(
-        "CREATE TABLE ausentismo_eventos (employee_id TEXT, nombre TEXT, razon_social TEXT, local TEXT, unidad_negocio TEXT, tipo TEXT, mes TEXT, dias INTEGER, horas_estimadas REAL)"
+        """CREATE TABLE ausentismo_eventos (
+            id INTEGER, employee_id TEXT, nombre TEXT, razon_social TEXT, local TEXT, unidad_negocio TEXT,
+            tipo TEXT, mes TEXT, dias INTEGER, horas_estimadas REAL, costo_perdido_ars REAL
+        )"""
     )
+    cur.execute(
+        """CREATE TABLE horas_extra (
+            id INTEGER, employee_id TEXT, nombre TEXT, razon_social TEXT, local TEXT, unidad_negocio TEXT,
+            fecha TEXT, mes TEXT, horas REAL, recargo_pct INTEGER, valor_hora_base REAL,
+            valor_hora_extra REAL, costo_total_ars REAL, justificacion TEXT, estado TEXT
+        )"""
+    )
+    cur.execute(
+        """CREATE TABLE legajo_documentos (
+            id TEXT, employee_id TEXT, categoria TEXT, nombre_archivo TEXT,
+            fecha_vencimiento TEXT, subido_por TEXT, fecha_subida TEXT
+        )"""
+    )
+    cur.execute(
+        """CREATE TABLE legajo_uniformes (
+            id INTEGER, employee_id TEXT, fecha TEXT, tipo_epp TEXT, cantidad INTEGER, registrado_por TEXT
+        )"""
+    )
+    cur.execute(
+        """CREATE TABLE legajo_eventos (
+            id INTEGER, employee_id TEXT, clase_evento TEXT, fecha TEXT,
+            detalle TEXT, es_sancion INTEGER, registrado_por TEXT
+        )"""
+    )
+    cur.execute(
+        """CREATE TABLE actividad_auditoria (
+            id INTEGER, fecha_hora TEXT, usuario TEXT, seccion TEXT, accion TEXT, detalle TEXT
+        )"""
+    )
+
     try:
-        from app.database import AusentismoEventoSQL, LibretaSanitariaSQL, SessionLocal
+        from datetime import date as _date
+        from app.database import (
+            ActividadAuditoriaSQL,
+            AusentismoEventoSQL,
+            HoraExtraSQL,
+            LegajoDocumentoSQL,
+            LegajoEventoSQL,
+            LegajoUniformeSQL,
+            LibretaSanitariaSQL,
+            SessionLocal,
+        )
 
         db = SessionLocal()
         try:
             for lib in db.query(LibretaSanitariaSQL).all():
+                d_rest = (_date.fromisoformat(lib.fecha_vencimiento) - hoy).days if lib.fecha_vencimiento else None
+                est_vig = (
+                    "Vencida" if (d_rest is not None and d_rest < 0)
+                    else "Por vencer" if (d_rest is not None and d_rest <= 30)
+                    else "Vigente"
+                )
                 cur.execute(
-                    "INSERT INTO libretas_sanitarias VALUES (?,?,?,?,?,?,?)",
-                    (lib.employee_id, lib.nombre, lib.razon_social, lib.local, lib.unidad_negocio, lib.fecha_emision, lib.fecha_vencimiento),
+                    "INSERT INTO libretas_sanitarias VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        lib.employee_id, lib.nombre, lib.razon_social, lib.local, lib.unidad_negocio,
+                        lib.fecha_emision, lib.fecha_vencimiento, d_rest, est_vig,
+                    ),
                 )
             for aus in db.query(AusentismoEventoSQL).all():
+                vh = emp_hourly_map.get(aus.employee_id, 0.0)
+                costo_p = None if is_supervisor else round(float(aus.horas_estimadas or 0.0) * vh, 2)
                 cur.execute(
-                    "INSERT INTO ausentismo_eventos VALUES (?,?,?,?,?,?,?,?,?)",
-                    (aus.employee_id, aus.nombre, aus.razon_social, aus.local, aus.unidad_negocio, aus.tipo, aus.mes, aus.dias, aus.horas_estimadas),
+                    "INSERT INTO ausentismo_eventos VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        aus.id, aus.employee_id, aus.nombre, aus.razon_social, aus.local, aus.unidad_negocio,
+                        aus.tipo, aus.mes, aus.dias, aus.horas_estimadas, costo_p,
+                    ),
+                )
+            for hx in db.query(HoraExtraSQL).all():
+                cur.execute(
+                    "INSERT INTO horas_extra VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        hx.id, hx.employee_id, hx.nombre, hx.razon_social, hx.local, hx.unidad_negocio,
+                        hx.fecha, hx.mes, hx.horas, hx.recargo_pct,
+                        None if is_supervisor else hx.valor_hora_base,
+                        None if is_supervisor else hx.valor_hora_extra,
+                        None if is_supervisor else hx.costo_total_ars,
+                        hx.justificacion, hx.estado,
+                    ),
+                )
+            for doc in db.query(LegajoDocumentoSQL).all():
+                cur.execute(
+                    "INSERT INTO legajo_documentos VALUES (?,?,?,?,?,?,?)",
+                    (
+                        doc.id, doc.employee_id, doc.categoria, doc.nombre_archivo,
+                        doc.fecha_vencimiento or "", doc.subido_por,
+                        doc.fecha_subida.isoformat() if doc.fecha_subida else "",
+                    ),
+                )
+            for uni in db.query(LegajoUniformeSQL).all():
+                cur.execute(
+                    "INSERT INTO legajo_uniformes VALUES (?,?,?,?,?,?)",
+                    (uni.id, uni.employee_id, uni.fecha, uni.tipo_epp, uni.cantidad, uni.registrado_por),
+                )
+            for ev in db.query(LegajoEventoSQL).all():
+                cur.execute(
+                    "INSERT INTO legajo_eventos VALUES (?,?,?,?,?,?,?)",
+                    (ev.id, ev.employee_id, ev.clase_evento, ev.fecha, ev.detalle, ev.es_sancion, ev.registrado_por),
+                )
+            for aud in db.query(ActividadAuditoriaSQL).order_by(ActividadAuditoriaSQL.id.desc()).limit(200).all():
+                cur.execute(
+                    "INSERT INTO actividad_auditoria VALUES (?,?,?,?,?,?)",
+                    (aud.id, aud.fecha_hora, aud.usuario, aud.seccion, aud.accion, aud.detalle),
                 )
         finally:
             db.close()
@@ -234,29 +499,79 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
 
     cur.execute(q)
     cols = [d[0] for d in cur.description] if cur.description else []
-    rows = [dict(zip(cols, r)) for r in cur.fetchmany(100)]
+    rows = [dict(zip(cols, r)) for r in cur.fetchmany(120)]
     conn.close()
     return {"sql": q, "columns": cols, "row_count": len(rows), "rows": rows}
 
 
-def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
+def _query_foundry_direct(prompt: str, user_role: str, active_filters: dict[str, Any] | None = None) -> dict[str, Any]:
     from openai import AzureOpenAI
+    from app.lct import hoy_ar
+    from app.routers import productivity
 
     client = AzureOpenAI(
         azure_endpoint=FOUNDRY_ENDPOINT,
         api_key=FOUNDRY_API_KEY,
         api_version=FOUNDRY_API_VERSION,
     )
+    sql_schema_desc = (
+        "Ejecuta un SELECT de solo lectura con JOINs sobre las 14 tablas relacionales de la plataforma "
+        "(todas vinculadas por employee_id -> empleados.id y local -> reglas_sucursales.local): "
+        "1) empleados(id, nombre, dni, cuil, fecha_nacimiento, edad, email, celular, telefono_fijo, domicilio, contacto_emergencia, razon_social, local, unidad_negocio, rol, puesto_ficha, letra_balanza, estado_laboral, estado_validacion, fecha_ingreso, antiguedad_anios, dias_vacaciones_lct, art_aseguradora, ultima_confirmacion_domicilio, situacion_registral, modalidad_contratacion, mensual_ars, semanal_ars, salario_recibo_ars, salario_informal_ars, costo_total_mensual_ars, jornada_horaria, dias_laborables, franco_fijo, experiencia_previa, actividades_responsabilidades, sugerencias_trabajador, observaciones_pdf, vacaciones_2027); "
+        "2) reglas_sucursales(local, razon_social, apertura_lun_sab, cierre_lun_sab, domingo_inicio, domingo_fin, domingo_horas, area, minimo_requerido); "
+        "3) horarios_semana(employee_id, nombre, local, unidad_negocio, fecha, dia_semana, turno, tipo, reemplazo_por, es_feriado); "
+        "4) reemplazos_turnos(fecha, employee_id, turno, reemplazo_por); "
+        "5) ausentismo_eventos(id, employee_id, nombre, razon_social, local, unidad_negocio, tipo, mes, dias, horas_estimadas, costo_perdido_ars); "
+        "6) horas_extra(id, employee_id, nombre, razon_social, local, unidad_negocio, fecha, mes, horas, recargo_pct, valor_hora_base, valor_hora_extra, costo_total_ars, justificacion, estado); "
+        "7) vacaciones_solicitudes(id, employee_id, nombre, local, tipo, inicio, fin, dias, estado, motivo, plus_vacacional_ars); "
+        "8) anticipos(id, employee_id, nombre, local, fecha, monto_ars, cuotas, saldo_pendiente_ars, estado, motivo); "
+        "9) solicitudes_empleados(id, employee_id, nombre, local, tipo, fecha_inicio, fecha_fin, estado, motivo, creado_en); "
+        "10) libretas_sanitarias(employee_id, nombre, razon_social, local, unidad_negocio, fecha_emision, fecha_vencimiento, dias_restantes, estado_vigencia); "
+        "11) legajo_documentos(id, employee_id, categoria, nombre_archivo, fecha_vencimiento, subido_por, fecha_subida); "
+        "12) legajo_uniformes(id, employee_id, fecha, tipo_epp, cantidad, registrado_por); "
+        "13) legajo_eventos(id, employee_id, clase_evento, fecha, detalle, es_sancion, registrado_por); "
+        "14) parametros_laborales(clave, valor) y actividad_auditoria(id, fecha_hora, usuario, seccion, accion, detalle)."
+    )
     tools = [
         {
             "type": "function",
             "function": {
                 "name": "run_readonly_sql",
-                "description": "Ejecuta un SELECT de solo lectura sobre las tablas: empleados (id, nombre, dni, razon_social, local, unidad_negocio, rol, fecha_ingreso, antiguedad_anios, dias_vacaciones_lct, jornada_horaria, dias_laborables, mensual_ars, estado_laboral), libretas_sanitarias (employee_id, nombre, razon_social, local, unidad_negocio, fecha_emision, fecha_vencimiento) y ausentismo_eventos (employee_id, nombre, razon_social, local, unidad_negocio, tipo, mes, dias, horas_estimadas).",
+                "description": sql_schema_desc,
                 "parameters": {
                     "type": "object",
                     "properties": {"sql_query": {"type": "string"}},
                     "required": ["sql_query"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_productivity_and_costs",
+                "description": "Obtiene el resumen macro y micro de productividad: costo en ARS de horas perdidas por ausentismo, gasto en horas extras (50%/100%), tendencia mensual y detalle por sucursal.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "razon_social": {"type": "string", "description": "Misión | Il Comendatori"},
+                        "local": {"type": "string", "description": "Entrada | Ruta 26 | Colectora | Savio"},
+                    },
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "get_schedule_and_coverage",
+                "description": "Consulta la grilla de turnos y la cobertura real vs. dotación mínima configurada por sucursal y área para una fecha de inicio.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "start_date": {"type": "string", "description": "Fecha YYYY-MM-DD (opcional, default hoy)"},
+                        "days": {"type": "integer", "description": "Cantidad de días (1 a 14, default 7)"},
+                        "razon_social": {"type": "string"},
+                        "local": {"type": "string"},
+                    },
                 },
             },
         },
@@ -346,7 +661,8 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
                 "3. CERO CÁLCULOS MENTALES: Nunca sumes, promedies ni calcules totales por tu cuenta. Toda suma, conteo, promedio o porcentaje DEBE calcularse mediante SQL (SUM, COUNT, AVG, ROUND en run_readonly_sql) o leerse directamente del resultado de get_rrhh_kpis.\n"
                 "4. VISUALIZACIÓN: Cuando respondas comparaciones numéricas de costos, salarios, sucursales o dotación, invoca render_visual_report usando exactamente los valores calculados por las herramientas.\n"
                 "5. MANUAL INTERACTIVO: También eres el manual oficial de la plataforma. Si el usuario pregunta cómo realizar cualquier proceso o dónde encontrar una función, invoca get_platform_guide para explicarle paso a paso y entregarle el enlace/botón directo a la pestaña.\n"
-                "Rol del usuario: " + user_role
+                "6. RELACIONES 360°: Tienes acceso SQL de solo lectura a TODAS las tablas de la plataforma conectadas por employee_id y local. Usa JOINs cuando el usuario cruce conceptos (ej. empleados con libreta vencida y ausentismo, o horas extras vs. anticipos, o cobertura vs. mínimos).\n"
+                f"Fecha actual en Argentina: {hoy_ar().isoformat()} | Rol del usuario: {user_role} | Filtros activos en pantalla: {json.dumps(active_filters or {}, ensure_ascii=False)}"
             ),
         },
         {"role": "user", "content": prompt},
@@ -355,7 +671,7 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
     visual_payload = None
     nav_links: list[dict[str, Any]] = []
     used_tools: list[str] = []
-    for _ in range(5):
+    for _ in range(8):
         resp = client.chat.completions.create(
             model=FOUNDRY_DEPLOYMENT,
             messages=messages,
@@ -398,17 +714,37 @@ def _query_foundry_direct(prompt: str, user_role: str) -> dict[str, Any]:
                 elif fname == "run_readonly_sql":
                     res = _run_in_memory_readonly_sql(args.get("sql_query", ""), user_role=user_role)
                     executed_sql = res["sql"]
+                elif fname == "get_productivity_and_costs":
+                    res = productivity.get_productivity_summary(
+                        razon_social=args.get("razon_social"),
+                        local=args.get("local"),
+                    )
+                elif fname == "get_schedule_and_coverage":
+                    sched = rrhh.get_schedule(
+                        start_date=args.get("start_date"),
+                        days=int(args.get("days") or 7),
+                        razon_social=args.get("razon_social"),
+                        local=args.get("local"),
+                    )
+                    res = {
+                        "start_date": sched["start_date"],
+                        "cobertura": sched["cobertura"],
+                        "total_empleados": len(sched["matrix"]),
+                        "muestra_turnos": sched["matrix"][:25],
+                    }
                 elif fname == "get_rrhh_kpis":
                     res = rrhh.get_kpis(
                         razon_social=args.get("razon_social"),
                         local=args.get("local"),
                         unidad=args.get("unidad"),
+                        situacion_registral=args.get("situacion_registral"),
                     )
                 elif fname == "search_employees":
                     res = rrhh.list_employees(
                         search=args.get("search"),
                         local=args.get("local"),
                         unidad=args.get("unidad"),
+                        situacion_registral=args.get("situacion_registral"),
                     )
                 elif fname == "get_pending_alerts":
                     res = rrhh.list_alerts(local=args.get("local"))
@@ -441,6 +777,10 @@ AGENT_TOOLS = [
                 "razon_social": {"type": "string", "description": "Misión | Il Comendatori"},
                 "local": {"type": "string", "description": "Entrada | Ruta 26 | Colectora | Savio"},
                 "unidad": {"type": "string", "description": "Carnicería, Verdulería, Cajas / Facturación, etc."},
+                "situacion_registral": {
+                    "type": "string",
+                    "description": "Formal (En blanco) | Informal (En negro) | Mixto (Recibo + Adicional) | Pendiente de confirmar",
+                },
             },
         },
     },
@@ -576,7 +916,7 @@ def query_agent_gateway(payload: AgentQueryRequest):
         }
 
     if FOUNDRY_ENDPOINT and FOUNDRY_API_KEY:
-        res = _query_foundry_direct(payload.prompt, user_role=payload.role)
+        res = _query_foundry_direct(payload.prompt, user_role=payload.role, active_filters=payload.filters)
         rrhh.store.add_audit(
             usuario="AgentGateway",
             rol=payload.role,

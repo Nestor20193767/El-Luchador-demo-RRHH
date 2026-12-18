@@ -1,4 +1,8 @@
 {
+  "globalHeaders": {
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+    "Pragma": "no-cache"
+  },
   "routes": [
     {
       "route": "/solicitar",
@@ -10,7 +14,10 @@
     },
     {
       "route": "/assets/*",
-      "allowedRoles": ["anonymous"]
+      "allowedRoles": ["anonymous"],
+      "headers": {
+        "Cache-Control": "public, max-age=31536000, immutable"
+      }
     },
     {
       "route": "/*.ico",
@@ -37,6 +44,10 @@
     "401": {
       "statusCode": 302,
       "redirect": "/.auth/login/aad?post_login_redirect_uri=.referrer"
+    },
+    "403": {
+      "statusCode": 302,
+      "redirect": "/.auth/login/aad?prompt=select_account&post_login_redirect_uri=/"
     }
   },
   "navigationFallback": {

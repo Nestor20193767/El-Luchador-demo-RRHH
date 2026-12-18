@@ -53,6 +53,7 @@ export function SettingsModal({
   onStartTour?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>('cuenta');
+  const [loggingOut, setLoggingOut] = useState(false);
   const auditUserLabel =
     currentUserName && currentUser
       ? `${currentUserName} (${currentUser})`
@@ -165,13 +166,31 @@ export function SettingsModal({
                 </div>
                 {currentUser && <div className="text-xs text-slate-500">{currentUser}</div>}
               </div>
-              <a
-                href="/.auth/logout?post_logout_redirect_uri=/"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/25 dark:text-rose-400"
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={async () => {
+                  setLoggingOut(true);
+                  try {
+                    sessionStorage.removeItem('rrhh_login_logged');
+                    await api
+                      .logAuditEvent({
+                        usuario: auditUserLabel,
+                        seccion: 'Acceso',
+                        accion: 'Cerró sesión en la plataforma',
+                        detalle: 'Cierre de sesión iniciado manualmente por el usuario.',
+                      })
+                      .catch(() => {});
+                  } finally {
+                    const redirectAfter = encodeURIComponent('/.auth/login/aad?prompt=select_account&post_login_redirect_uri=/');
+                    window.location.replace(`/.auth/logout?post_logout_redirect_uri=${redirectAfter}`);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/25 dark:text-rose-400 cursor-pointer disabled:opacity-60"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                Cerrar sesión
-              </a>
+                {loggingOut ? 'Cerrando sesión...' : 'Cerrar sesión'}
+              </button>
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
