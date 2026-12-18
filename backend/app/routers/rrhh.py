@@ -1113,6 +1113,9 @@ def update_schedule_dispatch_settings(payload: dict[str, Any]):
             "email": bool(payload["channels"].get("email", True)),
             "whatsapp": bool(payload["channels"].get("whatsapp", False)),
         }
+    if payload.get("format") in ("xlsx", "pdf", "both"):
+        cfg["format"] = payload["format"]
+    cfg.setdefault("format", "xlsx")
     cfg["link_ttl_hours"] = 24
     # Al cambiar día u hora manualmente, permitimos que el scheduler vuelva a dispararse para pruebas
     cfg["last_sent_week"] = None
@@ -1122,7 +1125,7 @@ def update_schedule_dispatch_settings(payload: dict[str, Any]):
         rol=str(payload.get("rol") or "Gerente de Recursos Humanos"),
         modulo="Configuración",
         accion="Actualizó programación de envío de horarios",
-        detalle=f"Envío automático {'activo' if cfg['enabled'] else 'pausado'}: {cfg['day_of_week']} {cfg['hour_ar']} hs (AR).",
+        detalle=f"Envío automático {'activo' if cfg['enabled'] else 'pausado'}: {cfg['day_of_week']} {cfg['hour_ar']} hs (AR) · Formato: {cfg['format'].upper()}.",
     )
     store.save()
     return {"ok": True, **cfg}
@@ -1130,9 +1133,10 @@ def update_schedule_dispatch_settings(payload: dict[str, Any]):
 
 @router.post("/schedule/dispatch-weekly")
 def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
-    """Genera los Excel semanales por sucursal con link válido 24h y envía por Correo/WhatsApp."""
+    """Genera los horarios semanales (Excel y/o PDF) por sucursal y los adjunta directamente en los correos."""
     from app.notifier import send_email_acs, send_whatsapp_meta
     from app.schedule_exporter import (
+        build_branch_schedule_pdf,
         build_branch_schedule_xlsx,
         next_monday,
         store_schedule_and_get_24h_url,
@@ -1140,12 +1144,17 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
 
     body = payload or {}
     cfg = get_schedule_dispatch_settings()
+    file_format = str(body.get("format") or cfg.get("format") or "xlsx").lower()
+    if file_format not in ("xlsx", "pdf", "both"):
+        file_format = "xlsx"
+
     week_start = next_monday()
     fechas = [week_start + timedelta(days=i) for i in range(7)]
     all_emps = [e for e in get_all_employees() if (e.get("estado_laboral") or "Activo") != "Desvinculado"]
     api_base = str(body.get("api_base_url") or "").strip()
 
     branches_out: list[dict[str, Any]] = []
+    admin_attachments: list[dict[str, Any]] = []
     admin_emails = get_notification_settings().get("emails", [])
 
     for branch in sorted({e["local"] for e in all_emps}):
@@ -1166,6 +1175,8 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                 }
             )
 
+        safe_branch = branch.replace(" ", "_")
+        date_tag = week_start.strftime("%d-%m-%Y")
         xlsx_bytes = build_branch_schedule_xlsx(branch, rs, week_start, rows)
         link_info = store_schedule_and_get_24h_url(
             branch=branch,
@@ -1175,9 +1186,30 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
             api_base_url=api_base,
         )
 
+        branch_attachments: list[dict[str, Any]] = []
+        if file_format in ("xlsx", "both"):
+            branch_attachments.append(
+                {
+                    "name": f"Horario_{safe_branch}_{date_tag}.xlsx",
+                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "content_bytes": xlsx_bytes,
+                }
+            )
+        if file_format in ("pdf", "both"):
+            pdf_bytes = build_branch_schedule_pdf(branch, rs, week_start, rows)
+            branch_attachments.append(
+                {
+                    "name": f"Horario_{safe_branch}_{date_tag}.pdf",
+                    "content_type": "application/pdf",
+                    "content_bytes": pdf_bytes,
+                }
+            )
+        admin_attachments.extend(branch_attachments)
+
         emp_emails = [e["email"] for e in sub_emps if e.get("email") and "@" in str(e.get("email"))]
         emp_phones = [str(e.get("celular") or "") for e in sub_emps if e.get("celular")]
 
+        fmt_label = {"xlsx": "Excel (.xlsx)", "pdf": "PDF (.pdf)", "both": "Excel y PDF"}[file_format]
         email_res = None
         if cfg["channels"].get("email") and emp_emails:
             email_res = send_email_acs(
@@ -1185,11 +1217,11 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                 subject=f"El Luchador · Tu horario semanal ({branch} — desde {week_start.strftime('%d/%m/%Y')})",
                 plain_text=(
                     f"Hola equipo de {branch},\n\n"
-                    f"Ya está disponible el horario semanal del {week_start.strftime('%d/%m/%Y')} al "
+                    f"Adjuntamos en formato {fmt_label} el horario semanal del {week_start.strftime('%d/%m/%Y')} al "
                     f"{(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}, incluyendo tus turnos y los de tus compañeros.\n\n"
-                    f"Descarga el Excel aquí (enlace válido por 24 horas):\n{link_info['url']}\n\n"
                     f"El Luchador · RRHH"
                 ),
+                attachments=branch_attachments,
             )
 
         wa_res = None
@@ -1199,7 +1231,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                 message=(
                     f"*El Luchador · Horario Semanal ({branch})*\n"
                     f"Semana del {week_start.strftime('%d/%m/%Y')}.\n"
-                    f"Descarga el Excel (válido 24h): {link_info['url']}"
+                    f"Descarga el horario (válido 24h): {link_info['url']}"
                 ),
             )
 
@@ -1209,6 +1241,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                 "razon_social": rs,
                 "employees_count": len(sub_emps),
                 "employee_emails_sent": len(emp_emails),
+                "format": file_format,
                 "filename": link_info["filename"],
                 "download_url": link_info["url"],
                 "expires_at": link_info["expires_at"],
@@ -1218,19 +1251,22 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
             }
         )
 
-    # Copia resumen a administradores con todos los links de 24h
+    # Copia resumen a administradores con todos los archivos adjuntos directamente
     admin_email_res = None
     if admin_emails and branches_out:
+        fmt_label = {"xlsx": "Excel (.xlsx)", "pdf": "PDF (.pdf)", "both": "Excel (.xlsx) y PDF (.pdf)"}[file_format]
         lines = [
             f"Horarios semanales generados (semana del {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}).",
-            "Los enlaces de descarga expiran automáticamente en 24 horas:\n",
+            f"Adjuntamos los archivos en formato {fmt_label} para todas las sucursales:\n",
         ]
         for b in branches_out:
-            lines.append(f"- {b['branch']} ({b['razon_social']}, {b['employees_count']} pers.): {b['download_url']}")
+            lines.append(f"- {b['branch']} ({b['razon_social']}, {b['employees_count']} pers.)")
+        lines.append("\nEl Luchador · Plataforma RRHH")
         admin_email_res = send_email_acs(
             to_emails=admin_emails,
-            subject=f"El Luchador RRHH · Horarios Semanales Generados ({week_start.strftime('%d/%m/%Y')})",
+            subject=f"El Luchador RRHH · Horarios Semanales Adjuntos ({week_start.strftime('%d/%m/%Y')})",
             plain_text="\n".join(lines),
+            attachments=admin_attachments,
         )
 
     cfg["last_sent_week"] = week_start.isoformat()
@@ -1239,8 +1275,8 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
         usuario=str(body.get("usuario") or "Sistema (Envío Semanal)"),
         rol=str(body.get("rol") or "Gerente de Recursos Humanos"),
         modulo="Turnos & Feriados",
-        accion="Generó y envió horarios semanales (Excel 24h)",
-        detalle=f"Semana {week_start.strftime('%d/%m/%Y')} — {len(branches_out)} sucursales con enlace temporal de 24 horas.",
+        accion=f"Generó y envió horarios semanales adjuntos ({file_format.upper()})",
+        detalle=f"Semana {week_start.strftime('%d/%m/%Y')} — {len(branches_out)} sucursales ({len(admin_attachments)} archivo(s) adjunto(s) por correo).",
     )
     store.save()
     return {

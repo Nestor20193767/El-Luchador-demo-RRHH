@@ -1,3 +1,4 @@
+import base64
 import os
 from typing import Any
 
@@ -10,8 +11,9 @@ def send_email_acs(
     subject: str,
     plain_text: str,
     html_body: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Envía correo real vía Azure Communication Services Email."""
+    """Envía correo real vía Azure Communication Services Email (soporta adjuntos en Base64)."""
     clean_to = [e.strip() for e in to_emails if e and "@" in e]
     if not clean_to:
         return {"sent": False, "reason": "Sin destinatarios de correo válidos."}
@@ -22,7 +24,7 @@ def send_email_acs(
         from azure.communication.email import EmailClient
 
         client = EmailClient.from_connection_string(ACS_CONNECTION_STRING)
-        message = {
+        message: dict[str, Any] = {
             "senderAddress": ACS_SENDER_EMAIL,
             "recipients": {"to": [{"address": addr} for addr in clean_to]},
             "content": {
@@ -31,6 +33,21 @@ def send_email_acs(
                 "html": html_body or f"<pre style='font-family:sans-serif'>{plain_text}</pre>",
             },
         }
+        if attachments:
+            acs_attachments = []
+            for att in attachments:
+                raw_bytes = att.get("content_bytes")
+                if not raw_bytes:
+                    continue
+                acs_attachments.append(
+                    {
+                        "name": str(att.get("name") or "archivo.bin"),
+                        "contentType": str(att.get("content_type") or "application/octet-stream"),
+                        "contentInBase64": base64.b64encode(raw_bytes).decode("ascii"),
+                    }
+                )
+            if acs_attachments:
+                message["attachments"] = acs_attachments
         poller = client.begin_send(message)
         result = poller.result()
         return {

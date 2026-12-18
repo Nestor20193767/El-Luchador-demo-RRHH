@@ -69,6 +69,7 @@ export function SettingsModal({
     enabled: true,
     day_of_week: 'sunday',
     hour_ar: '16:00',
+    format: 'xlsx',
     channels: { email: true, whatsapp: false },
   });
   const [savingSched, setSavingSched] = useState(false);
@@ -332,10 +333,10 @@ export function SettingsModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-bold text-slate-900 dark:text-white">
-                  Envío Automático Semanal (Excel · Enlace válido 24h)
+                  Envío Automático Semanal (Adjunto por Correo)
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  Disparo exacto al minuto en hora Argentina (UTC-3).
+                  Adjunta el archivo directamente al correo en el formato elegido (Excel, PDF o ambos). Disparo exacto en hora Argentina (UTC-3).
                 </div>
               </div>
               <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
@@ -348,7 +349,7 @@ export function SettingsModal({
               </label>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Día de envío (Hora AR)</label>
                 <Select
@@ -372,6 +373,18 @@ export function SettingsModal({
                   value={schedCfg.hour_ar}
                   onChange={(e) => setSchedCfg({ ...schedCfg, hour_ar: e.target.value })}
                 />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Formato adjunto</label>
+                <Select
+                  value={schedCfg.format || 'xlsx'}
+                  onChange={(e) => setSchedCfg({ ...schedCfg, format: e.target.value })}
+                  className="w-full"
+                >
+                  <option value="xlsx">Excel (.xlsx)</option>
+                  <option value="pdf">PDF (.pdf)</option>
+                  <option value="both">Ambos (Excel + PDF)</option>
+                </Select>
               </div>
             </div>
 
@@ -421,9 +434,12 @@ export function SettingsModal({
                 onClick={async () => {
                   setDispatchingSched(true);
                   try {
-                    const res = await api.dispatchWeeklySchedules({ usuario: auditUserLabel });
+                    const res = await api.dispatchWeeklySchedules({
+                      usuario: auditUserLabel,
+                      format: schedCfg.format || 'xlsx',
+                    });
                     setLastDispatchLinks(res.branches || []);
-                    toast.success(`Excel generados (${(res.branches || []).length} sucursales · válidos 24h)`);
+                    toast.success(`Horarios enviados adjuntos por correo (${(res.branches || []).length} sucursales)`);
                   } finally {
                     setDispatchingSched(false);
                   }

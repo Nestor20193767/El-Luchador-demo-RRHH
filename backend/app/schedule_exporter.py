@@ -122,6 +122,88 @@ def build_branch_schedule_xlsx(
     return buf.getvalue()
 
 
+def _pdf_safe(text: Any) -> str:
+    """Normaliza texto para fuentes estándar Latin-1 de FPDF sin fallar con símbolos Unicode."""
+    s = str(text or "")
+    s = s.replace("—", "-").replace("–", "-").replace("·", "-").replace("★", "*").replace("…", "...")
+    return s.encode("latin-1", errors="replace").decode("latin-1")
+
+
+def build_branch_schedule_pdf(
+    branch: str,
+    razon_social: str,
+    week_start: date,
+    rows: list[dict[str, Any]],
+) -> bytes:
+    """Genera un PDF apaisado (A4 Landscape) con el horario semanal de toda la sucursal."""
+    from fpdf import FPDF
+
+    fechas = [week_start + timedelta(days=i) for i in range(7)]
+    feriados = feriados_argentina(week_start.year)
+    if (week_start + timedelta(days=6)).year != week_start.year:
+        feriados.update(feriados_argentina(week_start.year + 1))
+
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=10)
+    pdf.add_page()
+
+    # Encabezado azul
+    pdf.set_fill_color(29, 78, 216)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 12)
+    title = _pdf_safe(
+        f"EL LUCHADOR - Horarios Semanales | Sucursal {branch} ({razon_social}) "
+        f"| {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}"
+    )
+    pdf.cell(0, 10, title, ln=True, fill=True, align="L")
+    pdf.ln(3)
+
+    # Anchos de columna (A4 landscape = 297mm - 20mm márgenes = 277mm)
+    col_w = [38, 28, 29] + [26] * 7
+    headers = ["Trabajador", "Unidad / Area", "Puesto"] + [
+        _pdf_safe(f"{DIAS_SEMANA[d.weekday()][:3]} {d.strftime('%d/%m')}" + (" *" if d.isoformat() in feriados else ""))
+        for d in fechas
+    ]
+
+    def draw_header() -> None:
+        pdf.set_fill_color(15, 23, 42)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 7.5)
+        for w, h in zip(col_w, headers):
+            pdf.cell(w, 7, h, border=1, align="C", fill=True)
+        pdf.ln()
+
+    draw_header()
+    pdf.set_font("Helvetica", "", 7)
+    for emp_row in rows:
+        if pdf.get_y() > 186:
+            pdf.add_page()
+            draw_header()
+            pdf.set_font("Helvetica", "", 7)
+
+        pdf.set_text_color(15, 23, 42)
+        pdf.set_fill_color(255, 255, 255)
+        pdf.cell(col_w[0], 6.5, _pdf_safe(emp_row["nombre"])[:25], border=1, align="L", fill=True)
+        pdf.cell(col_w[1], 6.5, _pdf_safe(emp_row["unidad_negocio"])[:18], border=1, align="L", fill=True)
+        pdf.cell(col_w[2], 6.5, _pdf_safe(emp_row["rol"])[:19], border=1, align="L", fill=True)
+
+        for idx, c in enumerate(emp_row["cells"]):
+            tipo = c.get("tipo", "laboral")
+            if tipo == "descanso":
+                pdf.set_fill_color(241, 245, 249)
+            elif tipo == "licencia":
+                pdf.set_fill_color(254, 243, 199)
+            elif tipo == "reemplazo":
+                pdf.set_fill_color(237, 233, 254)
+            else:
+                pdf.set_fill_color(239, 246, 255)
+            pdf.cell(col_w[3 + idx], 6.5, _pdf_safe(c.get("turno", ""))[:17], border=1, align="C", fill=True)
+        pdf.ln()
+
+    raw = pdf.output(dest="S")
+    return bytes(raw) if isinstance(raw, (bytes, bytearray)) else raw.encode("latin-1")
+
+
 def store_schedule_and_get_24h_url(
     branch: str,
     week_start: date,
