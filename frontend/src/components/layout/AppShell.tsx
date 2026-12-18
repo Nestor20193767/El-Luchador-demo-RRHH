@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import type { GlobalFilters, ModuleId } from '../../types/rrhh';
+import { OnboardingTour, TOUR_STORAGE_KEY } from '../OnboardingTour';
 import { SettingsModal } from '../SettingsModal';
 import { Select } from '../ui/primitives';
 
@@ -90,10 +91,35 @@ export function AppShell({
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [internalSettingsOpen, setInternalSettingsOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
   const settingsOpen = controlledSettingsOpen ?? internalSettingsOpen;
   const setSettingsOpen = (v: boolean) => {
     setInternalSettingsOpen(v);
     onSettingsOpenChange?.(v);
+  };
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(TOUR_STORAGE_KEY) !== '1') {
+        const t = setTimeout(() => setTourOpen(true), 600);
+        return () => clearTimeout(t);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleRazonSocialChange = (nextRs: string) => {
+    const allowedByRs: Record<string, string[]> = {
+      Misión: ['Entrada', 'Savio'],
+      'Il Comendatori': ['Ruta 26', 'Colectora'],
+    };
+    const allowed = allowedByRs[nextRs];
+    const nextLocal =
+      allowed && filters.local !== 'Todas' && !allowed.includes(filters.local)
+        ? 'Todas'
+        : filters.local;
+    onFiltersChange({ ...filters, razon_social: nextRs, local: nextLocal });
   };
 
   const handleNav = (id: ModuleId) => {
@@ -208,7 +234,7 @@ export function AppShell({
       </AnimatePresence>
 
       {/* Sidebar Desktop */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white/90 backdrop-blur-md lg:flex dark:border-slate-800/80 dark:bg-[#0D111C]/95">
+      <aside data-tour="nav" className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white/90 backdrop-blur-md lg:flex dark:border-slate-800/80 dark:bg-[#0D111C]/95">
         <div className="flex items-center gap-3 border-b border-slate-200/80 px-5 py-4 dark:border-slate-800/80">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-orange-500 font-extrabold text-white shadow-md shadow-blue-600/20">
             EL
@@ -286,7 +312,7 @@ export function AppShell({
           ))}
         </nav>
 
-        <div className="border-t border-slate-200/80 p-3 dark:border-slate-800/80">
+        <div className="border-t border-slate-200/80 p-3 dark:border-slate-800/80" data-tour="lucha">
           <button
             type="button"
             onClick={() => onNavigate('agents')}
@@ -315,6 +341,7 @@ export function AppShell({
         <header className="sticky top-0 z-30 flex flex-nowrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md lg:px-6 dark:border-slate-800/80 dark:bg-[#090C14]/80">
           <div className="flex min-w-0 items-center gap-2">
             <button
+              data-tour="mobile-menu"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Abrir menú"
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 lg:hidden dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
@@ -323,6 +350,7 @@ export function AppShell({
             </button>
 
             <button
+              data-tour="search"
               onClick={onOpenCommand}
               className="flex h-9 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 text-xs text-slate-500 transition-colors hover:border-blue-400 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:text-white cursor-pointer"
             >
@@ -333,24 +361,12 @@ export function AppShell({
               </kbd>
             </button>
 
-            <div className="hidden items-center gap-1.5 md:flex">
+            <div data-tour="filters" className="hidden items-center gap-1.5 md:flex">
               <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
               <Select
                 aria-label="Razón Social"
                 value={filters.razon_social}
-                onChange={(e) => {
-                  const nextRs = e.target.value;
-                  const allowedByRs: Record<string, string[]> = {
-                    Misión: ['Entrada', 'Savio'],
-                    'Il Comendatori': ['Ruta 26', 'Colectora'],
-                  };
-                  const allowed = allowedByRs[nextRs];
-                  const nextLocal =
-                    allowed && filters.local !== 'Todas' && !allowed.includes(filters.local)
-                      ? 'Todas'
-                      : filters.local;
-                  onFiltersChange({ ...filters, razon_social: nextRs, local: nextLocal });
-                }}
+                onChange={(e) => handleRazonSocialChange(e.target.value)}
                 className="h-9 max-w-[175px] text-xs"
               >
                 <option value="Todas">Todas las Razones</option>
@@ -396,8 +412,9 @@ export function AppShell({
             )}
 
             <button
+              data-tour="settings"
               onClick={() => setSettingsOpen(true)}
-              title="Configuración (Tema, Privacidad, Correos y Sesión)"
+              title="Configuración (Tema, Privacidad, Correos, Instrucciones y Sesión)"
               className="flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-blue-400 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
             >
               <Settings className="h-4 w-4 text-slate-500 dark:text-slate-400" />
@@ -405,6 +422,44 @@ export function AppShell({
             </button>
           </div>
         </header>
+
+        {/* Barra de Filtros Globales siempre visible en Móvil (< md) */}
+        <div
+          data-tour="mobile-filters"
+          className="flex items-center gap-2 border-b border-slate-200/80 bg-white/90 px-3 py-2 md:hidden dark:border-slate-800/80 dark:bg-[#0D111C]/95"
+        >
+          <Building2 className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+          <Select
+            aria-label="Razón Social móvil"
+            value={filters.razon_social}
+            onChange={(e) => handleRazonSocialChange(e.target.value)}
+            className="h-8 flex-1 text-xs"
+          >
+            <option value="Todas">Todas Razones</option>
+            <option value="Misión">Misión</option>
+            <option value="Il Comendatori">Il Comendatori</option>
+          </Select>
+          <Select
+            aria-label="Sucursal móvil"
+            value={filters.local}
+            onChange={(e) => onFiltersChange({ ...filters, local: e.target.value })}
+            className="h-8 flex-1 text-xs"
+          >
+            <option value="Todas">Todas Sucursales</option>
+            {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
+              <option value="Entrada">Suc. 1 Entrada</option>
+            )}
+            {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
+              <option value="Ruta 26">Suc. 2 Ruta 26</option>
+            )}
+            {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
+              <option value="Colectora">Suc. 3 Colectora</option>
+            )}
+            {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
+              <option value="Savio">Suc. 4 Savio</option>
+            )}
+          </Select>
+        </div>
 
         {/* Ventana Emergente de Configuración Completa (6 pestañas) */}
         <SettingsModal
@@ -419,10 +474,17 @@ export function AppShell({
           currentUser={currentUser}
           currentUserName={currentUserName}
           onNavigate={onNavigate}
+          onStartTour={() => {
+            setSettingsOpen(false);
+            setTimeout(() => setTourOpen(true), 180);
+          }}
         />
 
+        {/* Burbujas de Instrucciones / Tour Guiado */}
+        <OnboardingTour open={tourOpen} onClose={() => setTourOpen(false)} />
+
         {/* Page body */}
-        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-8">{children}</main>
+        <main data-tour="main" className="mx-auto w-full max-w-[1440px] flex-1 p-3 sm:p-4 lg:p-8">{children}</main>
       </div>
     </div>
   );

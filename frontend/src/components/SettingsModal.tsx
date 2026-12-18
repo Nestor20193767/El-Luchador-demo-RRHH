@@ -6,6 +6,7 @@ import {
   Database,
   Eye,
   EyeOff,
+  HelpCircle,
   LogOut,
   Mail,
   Moon,
@@ -36,6 +37,7 @@ export function SettingsModal({
   currentUser,
   currentUserName,
   onNavigate,
+  onStartTour,
 }: {
   open: boolean;
   onClose: () => void;
@@ -48,6 +50,7 @@ export function SettingsModal({
   currentUser: string;
   currentUserName: string;
   onNavigate: (m: ModuleId) => void;
+  onStartTour?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>('cuenta');
   const auditUserLabel =
@@ -218,6 +221,30 @@ export function SettingsModal({
                 <option value="Asesor Laboral / Auditor">Asesor Laboral / Auditor</option>
               </Select>
             </div>
+
+            {/* Instrucciones / Tour Guiado */}
+            {onStartTour && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-500/25 bg-blue-500/[0.04] p-4">
+                <div className="flex items-start gap-2.5">
+                  <HelpCircle className="mt-0.5 h-5 w-5 shrink-0 text-blue-500" />
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Instrucciones de Uso (Tour Guiado)
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Muestra burbujas interactivas señalando cada sección de la plataforma. Se activa automáticamente la primera vez que ingresa un usuario nuevo.
+                    </div>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={onStartTour}
+                >
+                  Iniciar Instrucciones
+                </Button>
+              </div>
+            )}
           </div>
         )}
 
