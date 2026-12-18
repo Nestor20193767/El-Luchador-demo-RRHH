@@ -108,16 +108,32 @@ def get_sanitary_certificates(
     local: Optional[str] = None,
     anonymize: bool = False,
 ):
-    """Control de Libretas Sanitarias (vencidas, próximas a vencer en 30 días y vigentes)."""
+    """Control de Libretas Sanitarias (vencidas, próximas a vencer y vigentes), contrastado con documentos subidos."""
     _ensure_tables()
+    from app.database import LegajoDocumentoSQL
+    from app.lct import norm
+
     db = SessionLocal()
     try:
+        active_ids = {
+            e["id"]
+            for e in rrhh.get_all_employees()
+            if (e.get("estado_laboral") or "Activo") != "Desvinculado"
+        }
+        alerta_dias = int(rrhh.get_labor_params_settings().get("alerta_vencimiento_dias") or 30)
+        docs_libreta_venc: dict[str, str] = {}
+        for doc in db.query(LegajoDocumentoSQL).all():
+            if doc.employee_id in active_ids and "libreta" in norm(doc.categoria or "") and doc.fecha_vencimiento:
+                prev = docs_libreta_venc.get(doc.employee_id)
+                if not prev or doc.fecha_vencimiento > prev:
+                    docs_libreta_venc[doc.employee_id] = doc.fecha_vencimiento
+
         q = db.query(LibretaSanitariaSQL)
         if razon_social and razon_social != "Todas":
             q = q.filter(LibretaSanitariaSQL.razon_social == razon_social)
         if local and local != "Todas":
             q = q.filter(LibretaSanitariaSQL.local == local)
-        rows = q.all()
+        rows = [r for r in q.all() if r.employee_id in active_ids]
 
         hoy = hoy_ar()
         vencidas = 0
@@ -126,13 +142,17 @@ def get_sanitary_certificates(
         items = []
 
         for r in rows:
-            venc = date.fromisoformat(r.fecha_vencimiento)
+            venc_iso = r.fecha_vencimiento
+            doc_venc = docs_libreta_venc.get(r.employee_id)
+            if doc_venc and (not venc_iso or doc_venc > venc_iso):
+                venc_iso = doc_venc
+            venc = date.fromisoformat(venc_iso)
             dias_restantes = (venc - hoy).days
             if dias_restantes < 0:
                 estado = "Vencida"
                 vencidas += 1
-            elif dias_restantes <= 30:
-                estado = "Próxima (≤30d)"
+            elif dias_restantes <= alerta_dias:
+                estado = f"Próxima (≤{alerta_dias}d)"
                 proximas += 1
             else:
                 estado = "Vigente"
@@ -146,7 +166,7 @@ def get_sanitary_certificates(
                     "local": r.local,
                     "unidad_negocio": r.unidad_negocio,
                     "fecha_emision": r.fecha_emision,
-                    "fecha_vencimiento": r.fecha_vencimiento,
+                    "fecha_vencimiento": venc_iso,
                     "dias_restantes": dias_restantes,
                     "estado": estado,
                 }

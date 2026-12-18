@@ -587,9 +587,57 @@ def get_kpis(
         a["saldo_pendiente"] for a in store.data.get("advances", []) if a["employee_id"] in emp_ids and a["saldo_pendiente"] > 0
     )
 
-    sin_art = sum(1 for e in emps if e.get("art_aseguradora") in ("", "Sin registrar", None))
-    sin_domicilio_conf = sum(1 for e in emps if not e.get("ultima_confirmacion_domicilio"))
-    identidad_incompleta = sum(1 for e in emps if not e.get("identidad_completa"))
+    active_emps = [e for e in emps if (e.get("estado_laboral") or "Activo") != "Desvinculado"]
+    active_emp_ids = {e["id"] for e in active_emps}
+
+    # Cargar documentos de legajo (ART y Libreta Sanitaria) para contrastar cumplimiento real
+    docs_art_ids: set[str] = set()
+    docs_libreta_venc: dict[str, str] = {}
+    try:
+        from app.database import LegajoDocumentoSQL, SessionLocal
+
+        db_docs = SessionLocal()
+        try:
+            for doc in db_docs.query(LegajoDocumentoSQL).all():
+                if doc.employee_id not in active_emp_ids:
+                    continue
+                cat_low = norm(doc.categoria or "")
+                if "art" in cat_low or "obra social" in cat_low:
+                    docs_art_ids.add(doc.employee_id)
+                if "libreta" in cat_low and doc.fecha_vencimiento:
+                    prev = docs_libreta_venc.get(doc.employee_id)
+                    if not prev or doc.fecha_vencimiento > prev:
+                        docs_libreta_venc[doc.employee_id] = doc.fecha_vencimiento
+        finally:
+            db_docs.close()
+    except Exception:
+        pass
+
+    sin_art_list = [
+        {
+            "id": e["id"],
+            "nombre": e["nombre"],
+            "local": e["local"],
+            "unidad_negocio": e["unidad_negocio"],
+            "situacion_registral": e.get("situacion_registral", "Pendiente de confirmar"),
+        }
+        for e in active_emps
+        if e.get("art_aseguradora") in ("", "Sin registrar", None) and e["id"] not in docs_art_ids
+    ]
+    sin_dom_list = [
+        {
+            "id": e["id"],
+            "nombre": e["nombre"],
+            "local": e["local"],
+            "unidad_negocio": e["unidad_negocio"],
+            "domicilio": e.get("domicilio") or "Sin dirección registrada",
+        }
+        for e in active_emps
+        if not e.get("ultima_confirmacion_domicilio")
+    ]
+    sin_art = len(sin_art_list)
+    sin_domicilio_conf = len(sin_dom_list)
+    identidad_incompleta = sum(1 for e in active_emps if not e.get("identidad_completa"))
 
     # Cobertura operativa REAL hoy (reglas por Sucursal × Área desde Configuración, excluyendo 'Sin identificar')
     hoy = hoy_ar()
@@ -612,26 +660,46 @@ def get_kpis(
                 ok_units += 1
     cobertura_real_pct = round((ok_units / total_units) * 100, 1) if total_units > 0 else 100.0
 
-    # Libretas sanitarias vencidas / próximas
-    libretas_vencidas = 0
-    libretas_proximas = 0
+    # Libretas sanitarias vencidas / próximas (contrastadas con documentos renovados en legajo)
+    labor_params_top = get_labor_params_settings()
+    alerta_dias = int(labor_params_top.get("alerta_vencimiento_dias") or 30)
+    libretas_vencidas_detalle: list[dict[str, Any]] = []
+    libretas_proximas_detalle: list[dict[str, Any]] = []
     try:
         from app.database import LibretaSanitariaSQL, SessionLocal
 
         db = SessionLocal()
         try:
             for lib in db.query(LibretaSanitariaSQL).all():
-                if lib.employee_id not in emp_ids:
+                if lib.employee_id not in active_emp_ids:
                     continue
-                d_rest = (date.fromisoformat(lib.fecha_vencimiento) - hoy).days
+                venc_iso = lib.fecha_vencimiento
+                doc_venc = docs_libreta_venc.get(lib.employee_id)
+                if doc_venc and (not venc_iso or doc_venc > venc_iso):
+                    venc_iso = doc_venc
+                if not venc_iso:
+                    continue
+                d_rest = (date.fromisoformat(venc_iso) - hoy).days
+                entry = {
+                    "employee_id": lib.employee_id,
+                    "nombre": lib.nombre,
+                    "local": lib.local,
+                    "unidad_negocio": lib.unidad_negocio,
+                    "fecha_vencimiento": venc_iso,
+                    "dias_restantes": d_rest,
+                }
                 if d_rest < 0:
-                    libretas_vencidas += 1
-                elif d_rest <= 30:
-                    libretas_proximas += 1
+                    libretas_vencidas_detalle.append(entry)
+                elif d_rest <= alerta_dias:
+                    libretas_proximas_detalle.append(entry)
         finally:
             db.close()
     except Exception:
         pass
+    libretas_vencidas_detalle.sort(key=lambda x: x["dias_restantes"])
+    libretas_proximas_detalle.sort(key=lambda x: x["dias_restantes"])
+    libretas_vencidas = len(libretas_vencidas_detalle)
+    libretas_proximas = len(libretas_proximas_detalle)
 
     masa_mensual = round(sum(mensuales), 2)
     costo_mensual_total = round(sum(costos_totales), 2)
@@ -702,6 +770,11 @@ def get_kpis(
             "identidad_incompleta": identidad_incompleta,
             "libretas_vencidas": libretas_vencidas,
             "libretas_proximas": libretas_proximas,
+            "alerta_vencimiento_dias": alerta_dias,
+            "sin_art_detalle": sin_art_list,
+            "sin_domicilio_detalle": sin_dom_list,
+            "libretas_vencidas_detalle": libretas_vencidas_detalle,
+            "libretas_proximas_detalle": libretas_proximas_detalle,
         },
         "por_sucursal": sorted(by_local.values(), key=lambda x: x["headcount"], reverse=True),
         "por_unidad": sorted(by_unit.values(), key=lambda x: x["headcount"], reverse=True),

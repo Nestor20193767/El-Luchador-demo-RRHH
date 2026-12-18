@@ -37,6 +37,7 @@ export function DashboardPage({
   const [data, setData] = useState<KpiResponse | null>(null);
   const [prod, setProd] = useState<any>(null);
   const [regFilter, setRegFilter] = useState('Todas');
+  const [hoveredSemaforo, setHoveredSemaforo] = useState<'art' | 'libretas' | 'domicilio' | 'sac' | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -146,7 +147,7 @@ export function DashboardPage({
       </div>
 
       {/* Semáforo de Cumplimiento y Vencimientos (Prioridad Superior) */}
-      <Card className="p-5">
+      <Card className="overflow-visible p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
@@ -157,7 +158,7 @@ export function DashboardPage({
                 Semáforo de Cumplimiento y Vencimientos
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Auditoría automática de legajos, pólizas ART, libretas sanitarias y domicilios.
+                Pasa el cursor sobre cada indicador para ver el resumen real contrastado y haz clic para ir a su sección.
               </p>
             </div>
           </div>
@@ -167,44 +168,283 @@ export function DashboardPage({
         </div>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="flex items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/50 p-3.5 dark:border-rose-500/20 dark:bg-rose-500/5">
-            <div>
-              <div className="text-xs font-medium text-rose-700 dark:text-rose-300">Sin ART / Obra Social</div>
-              <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
-                {data.semaforo.sin_art}
+          {/* 1. Sin ART / Obra Social */}
+          <div
+            className="relative"
+            onMouseEnter={() => setHoveredSemaforo('art')}
+            onMouseLeave={() => setHoveredSemaforo((prev) => (prev === 'art' ? null : prev))}
+          >
+            <button
+              type="button"
+              onClick={() => onNavigate('employees')}
+              className="flex w-full items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/50 p-3.5 text-left transition-all hover:border-rose-400 hover:shadow-md dark:border-rose-500/20 dark:bg-rose-500/5 dark:hover:border-rose-400/60 cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-medium text-rose-700 dark:text-rose-300">Sin ART / Obra Social</div>
+                <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
+                  {data.semaforo.sin_art}
+                </div>
+                <div className="mt-0.5 text-[10px] text-rose-500/80">Ver en Legajos Digitales →</div>
               </div>
-            </div>
-            <AlertTriangle className="h-5 w-5 text-rose-500" />
+              <AlertTriangle className="h-5 w-5 text-rose-500" />
+            </button>
+
+            {hoveredSemaforo === 'art' && (
+              <div className="absolute left-0 top-full z-40 w-80 max-w-[90vw] pt-2">
+                <div className="rounded-2xl border border-rose-500/30 bg-white p-3.5 shadow-2xl dark:bg-[#0F172A]">
+                  <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
+                    <span className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                      Sin ART / Obra Social ({data.semaforo.sin_art})
+                    </span>
+                    <span className="text-[10px] text-slate-400">Contrastado legajos</span>
+                  </div>
+                  {(((data.semaforo as any).sin_art_detalle || []) as any[]).length === 0 ? (
+                    <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                      Todo el personal activo tiene ART / Obra Social registrada.
+                    </p>
+                  ) : (
+                    <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                      {(((data.semaforo as any).sin_art_detalle || []) as any[]).slice(0, 12).map((item) => (
+                        <div key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2 py-1 dark:bg-slate-900/70">
+                          <div className="min-w-0">
+                            <div className="truncate font-semibold text-slate-800 dark:text-slate-100">{item.nombre}</div>
+                            <div className="truncate text-[10px] text-slate-500">
+                              {item.local} · {item.unidad_negocio}
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
+                            Sin ART
+                          </span>
+                        </div>
+                      ))}
+                      {(((data.semaforo as any).sin_art_detalle || []) as any[]).length > 12 && (
+                        <div className="pt-1 text-center text-[11px] font-medium text-slate-500">
+                          + {(((data.semaforo as any).sin_art_detalle || []) as any[]).length - 12} trabajadores más...
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('employees')}
+                    className="mt-2.5 w-full rounded-xl bg-rose-600 py-1.5 text-center text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                  >
+                    Ver todos en Legajos Digitales →
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/50 p-3.5 dark:border-rose-500/20 dark:bg-rose-500/5">
-            <div>
-              <div className="text-xs font-medium text-rose-700 dark:text-rose-300">Libretas Vencidas / ≤30d</div>
-              <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
-                {(data.semaforo as any).libretas_vencidas ?? 0} / {(data.semaforo as any).libretas_proximas ?? 0}
+          {/* 2. Libretas Vencidas / ≤30d */}
+          <div
+            className="relative"
+            onMouseEnter={() => setHoveredSemaforo('libretas')}
+            onMouseLeave={() => setHoveredSemaforo((prev) => (prev === 'libretas' ? null : prev))}
+          >
+            <button
+              type="button"
+              onClick={() => onNavigate('monitor')}
+              className="flex w-full items-center justify-between rounded-xl border border-rose-200/70 bg-rose-50/50 p-3.5 text-left transition-all hover:border-rose-400 hover:shadow-md dark:border-rose-500/20 dark:bg-rose-500/5 dark:hover:border-rose-400/60 cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-medium text-rose-700 dark:text-rose-300">
+                  Libretas Vencidas / ≤{(data.semaforo as any).alerta_vencimiento_dias ?? 30}d
+                </div>
+                <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
+                  {(data.semaforo as any).libretas_vencidas ?? 0} / {(data.semaforo as any).libretas_proximas ?? 0}
+                </div>
+                <div className="mt-0.5 text-[10px] text-rose-500/80">Ver en Monitor Gerencial →</div>
               </div>
-            </div>
-            <AlertTriangle className="h-5 w-5 text-rose-500" />
+              <AlertTriangle className="h-5 w-5 text-rose-500" />
+            </button>
+
+            {hoveredSemaforo === 'libretas' && (
+              <div className="absolute left-0 top-full z-40 w-80 max-w-[90vw] pt-2">
+                <div className="rounded-2xl border border-rose-500/30 bg-white p-3.5 shadow-2xl dark:bg-[#0F172A]">
+                  <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
+                    <span className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                      Libretas Sanitarias (Contrastado SQL)
+                    </span>
+                  </div>
+                  <div className="max-h-56 space-y-2 overflow-y-auto pr-1 text-xs">
+                    <div>
+                      <div className="mb-1 text-[10px] font-bold uppercase text-rose-500">
+                        Vencidas ({(data.semaforo as any).libretas_vencidas ?? 0})
+                      </div>
+                      {(((data.semaforo as any).libretas_vencidas_detalle || []) as any[]).length === 0 ? (
+                        <div className="text-[11px] text-slate-500">Sin libretas vencidas.</div>
+                      ) : (
+                        <div className="space-y-1">
+                          {(((data.semaforo as any).libretas_vencidas_detalle || []) as any[]).map((l) => (
+                            <div key={l.employee_id} className="flex items-center justify-between gap-2 rounded-lg bg-rose-500/10 px-2 py-1">
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold text-slate-800 dark:text-slate-100">{l.nombre}</div>
+                                <div className="truncate text-[10px] text-slate-500">{l.local} · Venció {l.fecha_vencimiento}</div>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                                {l.dias_restantes}d
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <div className="mb-1 text-[10px] font-bold uppercase text-amber-500">
+                        Por vencer ≤{(data.semaforo as any).alerta_vencimiento_dias ?? 30}d ({(data.semaforo as any).libretas_proximas ?? 0})
+                      </div>
+                      {(((data.semaforo as any).libretas_proximas_detalle || []) as any[]).length === 0 ? (
+                        <div className="text-[11px] text-slate-500">Sin vencimientos próximos.</div>
+                      ) : (
+                        <div className="space-y-1">
+                          {(((data.semaforo as any).libretas_proximas_detalle || []) as any[]).map((l) => (
+                            <div key={l.employee_id} className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 px-2 py-1">
+                              <div className="min-w-0">
+                                <div className="truncate font-semibold text-slate-800 dark:text-slate-100">{l.nombre}</div>
+                                <div className="truncate text-[10px] text-slate-500">{l.local} · Vence {l.fecha_vencimiento}</div>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                                +{l.dias_restantes}d
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('monitor')}
+                    className="mt-2.5 w-full rounded-xl bg-rose-600 py-1.5 text-center text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
+                  >
+                    Ver todas en Monitor Gerencial →
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-amber-200/70 bg-amber-50/50 p-3.5 dark:border-amber-500/20 dark:bg-amber-500/5">
-            <div>
-              <div className="text-xs font-medium text-amber-700 dark:text-amber-300">Domicilio sin confirmar</div>
-              <div className="mt-1 font-mono text-xl font-bold text-amber-600 dark:text-amber-400">
-                {data.semaforo.sin_domicilio_confirmado}
+          {/* 3. Domicilio sin confirmar */}
+          <div
+            className="relative"
+            onMouseEnter={() => setHoveredSemaforo('domicilio')}
+            onMouseLeave={() => setHoveredSemaforo((prev) => (prev === 'domicilio' ? null : prev))}
+          >
+            <button
+              type="button"
+              onClick={() => onNavigate('employees')}
+              className="flex w-full items-center justify-between rounded-xl border border-amber-200/70 bg-amber-50/50 p-3.5 text-left transition-all hover:border-amber-400 hover:shadow-md dark:border-amber-500/20 dark:bg-amber-500/5 dark:hover:border-amber-400/60 cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-medium text-amber-700 dark:text-amber-300">Domicilio sin confirmar</div>
+                <div className="mt-1 font-mono text-xl font-bold text-amber-600 dark:text-amber-400">
+                  {data.semaforo.sin_domicilio_confirmado}
+                </div>
+                <div className="mt-0.5 text-[10px] text-amber-600/80 dark:text-amber-400/80">Ver en Legajos Digitales →</div>
               </div>
-            </div>
-            <AlertTriangle className="h-5 w-5 text-amber-500" />
+              <AlertTriangle className="h-5 w-5 text-amber-500" />
+            </button>
+
+            {hoveredSemaforo === 'domicilio' && (
+              <div className="absolute right-0 top-full z-40 w-80 max-w-[90vw] pt-2 lg:left-0 lg:right-auto">
+                <div className="rounded-2xl border border-amber-500/30 bg-white p-3.5 shadow-2xl dark:bg-[#0F172A]">
+                  <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
+                    <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
+                      Domicilio sin confirmar ({data.semaforo.sin_domicilio_confirmado})
+                    </span>
+                  </div>
+                  {(((data.semaforo as any).sin_domicilio_detalle || []) as any[]).length === 0 ? (
+                    <p className="text-xs text-emerald-600 dark:text-emerald-400">
+                      Todos los domicilios están confirmados.
+                    </p>
+                  ) : (
+                    <div className="max-h-52 space-y-1.5 overflow-y-auto pr-1 text-xs">
+                      {(((data.semaforo as any).sin_domicilio_detalle || []) as any[]).slice(0, 12).map((item) => (
+                        <div key={item.id} className="rounded-lg bg-slate-50 px-2 py-1 dark:bg-slate-900/70">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-semibold text-slate-800 dark:text-slate-100">{item.nombre}</span>
+                            <span className="shrink-0 text-[10px] text-slate-500">{item.local}</span>
+                          </div>
+                          <div className="truncate text-[10px] text-amber-700 dark:text-amber-300">
+                            {item.domicilio}
+                          </div>
+                        </div>
+                      ))}
+                      {(((data.semaforo as any).sin_domicilio_detalle || []) as any[]).length > 12 && (
+                        <div className="pt-1 text-center text-[11px] font-medium text-slate-500">
+                          + {(((data.semaforo as any).sin_domicilio_detalle || []) as any[]).length - 12} trabajadores más...
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('employees')}
+                    className="mt-2.5 w-full rounded-xl bg-amber-600 py-1.5 text-center text-xs font-semibold text-white hover:bg-amber-700 cursor-pointer"
+                  >
+                    Actualizar en Legajos Digitales →
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center justify-between rounded-xl border border-blue-200/70 bg-blue-50/50 p-3.5 dark:border-blue-500/20 dark:bg-blue-500/5">
-            <div>
-              <div className="text-xs font-medium text-blue-700 dark:text-blue-300">Provisión SAC Semestral</div>
-              <div className="mt-1 font-mono text-xl font-bold text-blue-600 dark:text-blue-400">
-                {formatMillions(data.provision_sac_semestral)}
+          {/* 4. Provisión SAC Semestral */}
+          <div
+            className="relative"
+            onMouseEnter={() => setHoveredSemaforo('sac')}
+            onMouseLeave={() => setHoveredSemaforo((prev) => (prev === 'sac' ? null : prev))}
+          >
+            <button
+              type="button"
+              onClick={() => onNavigate('payroll')}
+              className="flex w-full items-center justify-between rounded-xl border border-blue-200/70 bg-blue-50/50 p-3.5 text-left transition-all hover:border-blue-400 hover:shadow-md dark:border-blue-500/20 dark:bg-blue-500/5 dark:hover:border-blue-400/60 cursor-pointer"
+            >
+              <div>
+                <div className="text-xs font-medium text-blue-700 dark:text-blue-300">Provisión SAC Semestral</div>
+                <div className="mt-1 font-mono text-xl font-bold text-blue-600 dark:text-blue-400">
+                  {formatMillions(data.provision_sac_semestral)}
+                </div>
+                <div className="mt-0.5 text-[10px] text-blue-600/80 dark:text-blue-400/80">Ver en Salarios & Anticipos →</div>
               </div>
-            </div>
-            <Wallet className="h-5 w-5 text-blue-500" />
+              <Wallet className="h-5 w-5 text-blue-500" />
+            </button>
+
+            {hoveredSemaforo === 'sac' && (
+              <div className="absolute right-0 top-full z-40 w-80 max-w-[90vw] pt-2">
+                <div className="rounded-2xl border border-blue-500/30 bg-white p-3.5 shadow-2xl dark:bg-[#0F172A]">
+                  <div className="mb-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+                    <div className="text-xs font-bold text-blue-600 dark:text-blue-400">
+                      Desglose Provisión SAC Semestral (50% Masa)
+                    </div>
+                    <div className="text-[10px] text-slate-500">
+                      Total estimado: {formatARS(data.provision_sac_semestral)}
+                    </div>
+                  </div>
+                  <div className="space-y-1.5 text-xs">
+                    {(data.por_sucursal || []).map((s) => (
+                      <div key={s.local} className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 dark:bg-slate-900/70">
+                        <div>
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">{s.local}</span>
+                          <span className="ml-1.5 text-[10px] text-slate-500">({s.headcount} pers.)</span>
+                        </div>
+                        <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                          {formatARS((s.masa_mensual || 0) * 0.5)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('payroll')}
+                    className="mt-2.5 w-full rounded-xl bg-blue-600 py-1.5 text-center text-xs font-semibold text-white hover:bg-blue-700 cursor-pointer"
+                  >
+                    Ir a Salarios & Anticipos →
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </Card>
