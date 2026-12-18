@@ -147,7 +147,7 @@ export function DashboardPage({
       </div>
 
       {/* Semáforo de Cumplimiento y Vencimientos (Prioridad Superior) */}
-      <Card className="overflow-visible p-5">
+      <Card className="relative z-[25] overflow-visible p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-500">
