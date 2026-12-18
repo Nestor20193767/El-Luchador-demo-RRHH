@@ -59,11 +59,13 @@ def _valor_hora_empleado(emp: dict[str, Any]) -> float:
     return round(sueldo / HORAS_MENSUALES_BASE, 2)
 
 
-def _horas_jornada_por_fecha(fecha_iso: str) -> float:
-    """Lunes a sábado: 8.0h; domingos hasta 13:30: 6.5h."""
+def _horas_jornada_por_fecha(fecha_iso: str, local: str = "") -> float:
+    """Lunes a sábado: 8.0h; domingos Colectora hasta 13:00 (5.5h); resto hasta 13:30 (6.0-6.5h)."""
     try:
         d = date.fromisoformat(fecha_iso)
-        return 6.5 if d.weekday() == 6 else 8.0
+        if d.weekday() == 6:
+            return 5.5 if "colectora" in (local or "").lower() else 6.0
+        return 8.0
     except Exception:
         return 8.0
 
@@ -171,7 +173,11 @@ def create_absence(payload: AbsenceCreate):
     if not emp:
         raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
 
-    horas = payload.horas if payload.horas is not None and payload.horas > 0 else _horas_jornada_por_fecha(payload.fecha)
+    horas = (
+        payload.horas
+        if payload.horas is not None and payload.horas > 0
+        else _horas_jornada_por_fecha(payload.fecha, emp.get("local", ""))
+    )
     mes = payload.fecha[:7]
     vh = _valor_hora_empleado(emp)
     costo = round(horas * vh, 2)

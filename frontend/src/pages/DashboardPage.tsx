@@ -36,13 +36,14 @@ export function DashboardPage({
 }) {
   const [data, setData] = useState<KpiResponse | null>(null);
   const [prod, setProd] = useState<any>(null);
+  const [regFilter, setRegFilter] = useState('Todas');
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     Promise.all([
-      api.getKpis(filters),
+      api.getKpis({ ...filters, situacion_registral: regFilter }),
       api.getProductivitySummary(filters).catch(() => null),
     ])
       .then(([res, prodRes]) => {
@@ -57,7 +58,7 @@ export function DashboardPage({
     return () => {
       active = false;
     };
-  }, [filters.razon_social, filters.local, filters.unidad]);
+  }, [filters.razon_social, filters.local, filters.unidad, regFilter]);
 
   if (loading || !data) {
     return (
@@ -383,6 +384,110 @@ export function DashboardPage({
             </ResponsiveContainer>
           </div>
         </Card>
+      )}
+
+      {/* Filtro y Gráficas de Situación Registral (En Blanco / En Negro / Mixto) + Brechas de Cobertura */}
+      {filters.role !== 'Supervisor de Área' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-bold uppercase tracking-wider text-slate-500">
+              Filtrar KPIs y Gráficas por Situación Registral (Ley Argentina)
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: 'Todas', label: 'Todos' },
+                { id: 'Formal (En blanco)', label: 'En blanco' },
+                { id: 'Informal (En negro)', label: 'En negro' },
+                { id: 'Mixto (Recibo + Adicional)', label: 'Mixto' },
+                { id: 'Pendiente de confirmar', label: 'Pendiente' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRegFilter(opt.id)}
+                  className={`rounded-xl px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                    regFilter === opt.id
+                      ? 'bg-blue-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            <Card className="p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Situación Registral (En Blanco / En Negro / Mixto)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    En blanco: {formatARS((data as any).masa_en_blanco || 0)} · Cargas s/blanco:{' '}
+                    {formatARS((data as any).cargas_sociales_blanco || 0)}
+                  </p>
+                </div>
+                <Badge variant="outline">Ley Argentina</Badge>
+              </div>
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={(data as any).por_registracion || []} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                    <XAxis dataKey="situacion" tick={{ fontSize: 10, fill: '#94a3b8' }} />
+                    <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0f172a',
+                        border: '1px solid #1e293b',
+                        borderRadius: '12px',
+                        color: '#f8fafc',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="headcount" name="Trabajadores" fill="#10B981" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+
+            <Card className="p-5">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    Brecha de Cobertura y Validación por Sucursal
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Dotación requerida (Excel) vs personal validado (excluye &quot;Sin identificar&quot;)
+                  </p>
+                </div>
+                <Badge variant="warning">Cobertura Real</Badge>
+              </div>
+              <div className="h-56 w-full">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={(data as any).brechas_cobertura || []} margin={{ top: 6, right: 12, left: -12, bottom: 0 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                    <XAxis dataKey="local" tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                    <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: '#0f172a',
+                        border: '1px solid #1e293b',
+                        borderRadius: '12px',
+                        color: '#f8fafc',
+                        fontSize: '12px',
+                      }}
+                    />
+                    <Bar dataKey="requerido" name="Requerido (Excel)" fill="#64748B" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="validados" name="Validados" fill="#2563EB" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="brecha" name="Brecha / Faltante" fill="#F43F5E" radius={[6, 6, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+            </Card>
+          </div>
+        </div>
       )}
     </motion.div>
   );

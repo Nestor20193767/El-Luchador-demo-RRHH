@@ -1,0 +1,589 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Building2,
+  CalendarClock,
+  CheckCircle2,
+  Database,
+  Eye,
+  EyeOff,
+  LogOut,
+  Mail,
+  Moon,
+  Plus,
+  Send,
+  Shield,
+  Sliders,
+  Sun,
+  Trash2,
+  User,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { api } from '../lib/api';
+import type { GlobalFilters, ModuleId } from '../types/rrhh';
+import { Badge, Button, Drawer, Input, Select } from './ui/primitives';
+
+type SettingsTab = 'cuenta' | 'correos' | 'envio' | 'sucursales' | 'parametros' | 'calidad';
+
+export function SettingsModal({
+  open,
+  onClose,
+  filters,
+  onFiltersChange,
+  darkMode,
+  onToggleTheme,
+  anonymize,
+  onToggleAnonymize,
+  currentUser,
+  currentUserName,
+  onNavigate,
+}: {
+  open: boolean;
+  onClose: () => void;
+  filters: GlobalFilters;
+  onFiltersChange: (next: GlobalFilters) => void;
+  darkMode: boolean;
+  onToggleTheme: () => void;
+  anonymize?: boolean;
+  onToggleAnonymize?: () => void;
+  currentUser: string;
+  currentUserName: string;
+  onNavigate: (m: ModuleId) => void;
+}) {
+  const [tab, setTab] = useState<SettingsTab>('cuenta');
+  const auditUserLabel =
+    currentUserName && currentUser
+      ? `${currentUserName} (${currentUser})`
+      : currentUserName || currentUser || 'Administrador';
+
+  // Correos admin
+  const [adminEmails, setAdminEmails] = useState<string[]>([]);
+  const [newEmail, setNewEmail] = useState('');
+  const [savingEmails, setSavingEmails] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
+
+  // Envío automático semanal
+  const [schedCfg, setSchedCfg] = useState({
+    enabled: true,
+    day_of_week: 'sunday',
+    hour_ar: '16:00',
+    channels: { email: true, whatsapp: false },
+  });
+  const [savingSched, setSavingSched] = useState(false);
+  const [dispatchingSched, setDispatchingSched] = useState(false);
+  const [lastDispatchLinks, setLastDispatchLinks] = useState<any[]>([]);
+
+  // Reglas por sucursal
+  const [branchRules, setBranchRules] = useState<Record<string, any>>({});
+  const [savingBranches, setSavingBranches] = useState(false);
+
+  // Parámetros laborales
+  const [laborParams, setLaborParams] = useState({
+    horas_mensuales_base: 200,
+    horas_semanales_ref: 48,
+    cargas_sociales_pct: 35,
+    tope_anticipo_pct: 30,
+    alerta_vencimiento_dias: 30,
+  });
+  const [savingParams, setSavingParams] = useState(false);
+
+  // Calidad de datos
+  const [quality, setQuality] = useState<any>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    api.getNotificationSettings().then((r) => setAdminEmails(r.emails || [])).catch(() => {});
+    api.getScheduleDispatchSettings().then((r) => setSchedCfg(r)).catch(() => {});
+    api.getBranchRules().then(setBranchRules).catch(() => {});
+    api.getLaborParams().then(setLaborParams).catch(() => {});
+    api.getDataQuality().then(setQuality).catch(() => {});
+  }, [open]);
+
+  const handleSaveEmails = async (nextEmails: string[]) => {
+    setSavingEmails(true);
+    try {
+      const res = await api.updateNotificationSettings(nextEmails, auditUserLabel);
+      setAdminEmails(res.emails || nextEmails);
+      toast.success('Correos de administradores guardados en Azure SQL');
+    } catch (err: any) {
+      toast.error(err.message || 'No se pudieron guardar los correos');
+    } finally {
+      setSavingEmails(false);
+    }
+  };
+
+  const TABS: { id: SettingsTab; label: string; icon: React.ElementType }[] = [
+    { id: 'cuenta', label: 'Cuenta & Tema', icon: User },
+    { id: 'correos', label: 'Notificaciones', icon: Mail },
+    { id: 'envio', label: 'Envío Excel 24h', icon: CalendarClock },
+    { id: 'sucursales', label: 'Sucursales', icon: Building2 },
+    { id: 'parametros', label: 'Parámetros AR', icon: Sliders },
+    { id: 'calidad', label: 'Calidad Datos', icon: Database },
+  ];
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title="Configuración Integral de la Plataforma"
+      subtitle="Preferencias visuales, notificaciones, horarios automáticos, reglas por sucursal y parámetros laborales (Azure SQL)"
+    >
+      <div className="space-y-5">
+        <div className="flex flex-nowrap gap-1.5 overflow-x-auto border-b border-slate-200 pb-3 dark:border-slate-800">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  tab === t.id
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800/80 dark:text-slate-300'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 1. CUENTA & APARIENCIA */}
+        {tab === 'cuenta' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60">
+              <div>
+                <div className="text-[11px] font-semibold uppercase text-slate-400">Usuario Conectado</div>
+                <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
+                  {currentUserName || currentUser || 'Sesión local de desarrollo'}
+                </div>
+                {currentUser && <div className="text-xs text-slate-500">{currentUser}</div>}
+              </div>
+              <a
+                href="/.auth/logout?post_logout_redirect_uri=/"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/25 dark:text-rose-400"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Cerrar sesión
+              </a>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left hover:border-blue-400 dark:border-slate-800 cursor-pointer"
+              >
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">Tema Visual</div>
+                  <div className="text-[11px] text-slate-500">
+                    {darkMode ? 'Modo oscuro activo' : 'Modo claro activo'}
+                  </div>
+                </div>
+                {darkMode ? <Sun className="h-5 w-5 text-amber-400" /> : <Moon className="h-5 w-5 text-slate-700" />}
+              </button>
+
+              {onToggleAnonymize && (
+                <button
+                  type="button"
+                  onClick={onToggleAnonymize}
+                  className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left hover:border-blue-400 dark:border-slate-800 cursor-pointer"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">Modo Privacidad</div>
+                    <div className="text-[11px] text-slate-500">
+                      {anonymize ? 'Nombres ocultos (presentación)' : 'Mostrando nombres reales'}
+                    </div>
+                  </div>
+                  {anonymize ? <EyeOff className="h-5 w-5 text-amber-500" /> : <Eye className="h-5 w-5 text-blue-500" />}
+                </button>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
+                <Shield className="h-3.5 w-3.5 text-blue-500" />
+                Perfil / Rol Operativo (RBAC)
+              </label>
+              <Select
+                value={filters.role}
+                onChange={(e) => onFiltersChange({ ...filters, role: e.target.value })}
+                className="w-full"
+              >
+                <option value="Administrador General">Administrador General</option>
+                <option value="Gerente de Recursos Humanos">Gerente de Recursos Humanos</option>
+                <option value="Responsable de Sucursal">Responsable de Sucursal</option>
+                <option value="Supervisor de Área">Supervisor de Área (oculta salarios y registración)</option>
+                <option value="Asesor Laboral / Auditor">Asesor Laboral / Auditor</option>
+              </Select>
+            </div>
+          </div>
+        )}
+
+        {/* 2. NOTIFICACIONES & CORREOS */}
+        {tab === 'correos' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                  Correos de Administradores (Azure SQL)
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Reciben alertas prioritarias, solicitudes nuevas y copia de horarios semanales.
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={testingEmail}
+                onClick={async () => {
+                  setTestingEmail(true);
+                  try {
+                    const res = await api.sendTestEmail(auditUserLabel);
+                    if (res.sent) toast.success('Correo de prueba enviado correctamente');
+                    else toast.error(res.reason || 'No se pudo enviar el correo de prueba');
+                  } finally {
+                    setTestingEmail(false);
+                  }
+                }}
+              >
+                <Send className="mr-1.5 h-3.5 w-3.5" />
+                {testingEmail ? 'Enviando...' : 'Enviar correo de prueba'}
+              </Button>
+            </div>
+
+            <div className="flex gap-2">
+              <Input
+                type="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                placeholder="nuevo.admin@outlook.com"
+                className="text-xs"
+              />
+              <Button
+                type="button"
+                size="sm"
+                disabled={savingEmails || !newEmail.includes('@')}
+                onClick={() => {
+                  const clean = newEmail.trim().toLowerCase();
+                  if (!clean || adminEmails.includes(clean)) return;
+                  const next = [...adminEmails, clean];
+                  setNewEmail('');
+                  handleSaveEmails(next);
+                }}
+              >
+                <Plus className="mr-1 h-3.5 w-3.5" /> Agregar
+              </Button>
+            </div>
+
+            <div className="space-y-1.5">
+              {adminEmails.map((email) => (
+                <div
+                  key={email}
+                  className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/50"
+                >
+                  <span className="font-mono text-slate-700 dark:text-slate-200">{email}</span>
+                  <button
+                    type="button"
+                    disabled={savingEmails}
+                    onClick={() => handleSaveEmails(adminEmails.filter((e) => e !== email))}
+                    className="text-rose-500 hover:text-rose-600 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* 3. ENVÍO AUTOMÁTICO DE HORARIOS */}
+        {tab === 'envio' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                  Envío Automático Semanal (Excel · Enlace válido 24h)
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Disparo exacto al minuto en hora Argentina (UTC-3).
+                </div>
+              </div>
+              <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={schedCfg.enabled}
+                  onChange={(e) => setSchedCfg({ ...schedCfg, enabled: e.target.checked })}
+                />
+                {schedCfg.enabled ? 'Activo' : 'Pausado'}
+              </label>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Día de envío (Hora AR)</label>
+                <Select
+                  value={schedCfg.day_of_week}
+                  onChange={(e) => setSchedCfg({ ...schedCfg, day_of_week: e.target.value })}
+                  className="w-full"
+                >
+                  <option value="sunday">Domingo</option>
+                  <option value="saturday">Sábado</option>
+                  <option value="friday">Viernes</option>
+                  <option value="monday">Lunes</option>
+                  <option value="tuesday">Martes</option>
+                  <option value="wednesday">Miércoles</option>
+                  <option value="thursday">Jueves</option>
+                </Select>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Hora Argentina (UTC-3)</label>
+                <Input
+                  type="time"
+                  value={schedCfg.hour_ar}
+                  onChange={(e) => setSchedCfg({ ...schedCfg, hour_ar: e.target.value })}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={schedCfg.channels?.email ?? true}
+                  onChange={(e) =>
+                    setSchedCfg({ ...schedCfg, channels: { ...schedCfg.channels, email: e.target.checked } })
+                  }
+                />
+                Correo electrónico
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={schedCfg.channels?.whatsapp ?? false}
+                  onChange={(e) =>
+                    setSchedCfg({ ...schedCfg, channels: { ...schedCfg.channels, whatsapp: e.target.checked } })
+                  }
+                />
+                WhatsApp (API Meta)
+              </label>
+            </div>
+
+            <div className="flex flex-wrap justify-between gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={savingSched}
+                onClick={async () => {
+                  setSavingSched(true);
+                  try {
+                    await api.updateScheduleDispatchSettings({ ...schedCfg, usuario: auditUserLabel });
+                    toast.success('Programación guardada en Azure SQL');
+                  } finally {
+                    setSavingSched(false);
+                  }
+                }}
+              >
+                {savingSched ? 'Guardando...' : 'Guardar Día y Hora'}
+              </Button>
+              <Button
+                type="button"
+                disabled={dispatchingSched}
+                onClick={async () => {
+                  setDispatchingSched(true);
+                  try {
+                    const res = await api.dispatchWeeklySchedules({ usuario: auditUserLabel });
+                    setLastDispatchLinks(res.branches || []);
+                    toast.success(`Excel generados (${(res.branches || []).length} sucursales · válidos 24h)`);
+                  } finally {
+                    setDispatchingSched(false);
+                  }
+                }}
+              >
+                {dispatchingSched ? 'Generando...' : 'Generar y Enviar Ahora'}
+              </Button>
+            </div>
+
+            {lastDispatchLinks.length > 0 && (
+              <div className="space-y-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
+                <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                  Enlaces generados (expiran en 24h):
+                </div>
+                {lastDispatchLinks.map((b) => (
+                  <div key={b.branch} className="flex items-center justify-between">
+                    <span>{b.branch} ({b.employees_count} pers.)</span>
+                    <a href={b.download_url} target="_blank" rel="noreferrer" className="font-semibold text-blue-600 underline dark:text-blue-400">
+                      Descargar Excel
+                    </a>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* 4. SUCURSALES & DOTACIÓN MÍNIMA */}
+        {tab === 'sucursales' && (
+          <div className="space-y-4">
+            <div className="text-xs text-slate-500">
+              Horarios operativos y dotación mínima por área (basados en el Excel oficial de horarios).
+            </div>
+            <div className="space-y-3">
+              {Object.entries(branchRules).map(([branch, rule]) => (
+                <div key={branch} className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+                  <div className="mb-2 flex items-center justify-between">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      {branch} <span className="font-normal text-slate-500">({rule.razon_social})</span>
+                    </div>
+                    <Badge variant="outline">
+                      Dom: {rule.domingo_inicio}–{rule.domingo_fin}
+                    </Badge>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {Object.entries(rule.minimos_area || {}).map(([area, minVal]) => (
+                      <div key={area} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs dark:bg-slate-900/60">
+                        <span className="truncate text-slate-600 dark:text-slate-300">{area}</span>
+                        <Input
+                          type="number"
+                          min="0"
+                          max="20"
+                          value={String(minVal)}
+                          onChange={(e) => {
+                            const next = { ...branchRules };
+                            next[branch] = {
+                              ...rule,
+                              minimos_area: { ...rule.minimos_area, [area]: Number(e.target.value) || 0 },
+                            };
+                            setBranchRules(next);
+                          }}
+                          className="h-7 w-14 text-center text-xs"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                disabled={savingBranches}
+                onClick={async () => {
+                  setSavingBranches(true);
+                  try {
+                    await api.updateBranchRules(branchRules, auditUserLabel);
+                    toast.success('Dotación mínima y reglas por sucursal guardadas en Azure SQL');
+                  } finally {
+                    setSavingBranches(false);
+                  }
+                }}
+              >
+                {savingBranches ? 'Guardando...' : 'Guardar Reglas de Sucursales'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* 5. PARÁMETROS LABORALES (ARGENTINA) */}
+        {tab === 'parametros' && (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Horas mensuales base (Valor Hora)</label>
+                <Input
+                  type="number"
+                  value={laborParams.horas_mensuales_base}
+                  onChange={(e) => setLaborParams({ ...laborParams, horas_mensuales_base: Number(e.target.value) || 200 })}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Horas semanales de referencia</label>
+                <Input
+                  type="number"
+                  value={laborParams.horas_semanales_ref}
+                  onChange={(e) => setLaborParams({ ...laborParams, horas_semanales_ref: Number(e.target.value) || 48 })}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Cargas Sociales sobre Blanco (%)</label>
+                <Input
+                  type="number"
+                  value={laborParams.cargas_sociales_pct}
+                  onChange={(e) => setLaborParams({ ...laborParams, cargas_sociales_pct: Number(e.target.value) || 35 })}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Tope de Anticipos de Sueldo (%)</label>
+                <Input
+                  type="number"
+                  value={laborParams.tope_anticipo_pct}
+                  onChange={(e) => setLaborParams({ ...laborParams, tope_anticipo_pct: Number(e.target.value) || 30 })}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Días de alerta previa (Libreta / ART)</label>
+                <Input
+                  type="number"
+                  value={laborParams.alerta_vencimiento_dias}
+                  onChange={(e) => setLaborParams({ ...laborParams, alerta_vencimiento_dias: Number(e.target.value) || 30 })}
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                disabled={savingParams}
+                onClick={async () => {
+                  setSavingParams(true);
+                  try {
+                    await api.updateLaborParams({ ...laborParams, usuario: auditUserLabel });
+                    toast.success('Parámetros laborales guardados en Azure SQL');
+                  } finally {
+                    setSavingParams(false);
+                  }
+                }}
+              >
+                {savingParams ? 'Guardando...' : 'Guardar Parámetros'}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* 6. CALIDAD DE DATOS & VALIDACIÓN */}
+        {tab === 'calidad' && (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-3">
+              {[
+                { label: 'Sin correo cargado', value: quality?.sin_correo ?? '—', tone: 'text-amber-500' },
+                { label: 'Sin celular / WhatsApp', value: quality?.sin_celular ?? '—', tone: 'text-amber-500' },
+                { label: 'Registración pendiente', value: quality?.registracion_pendiente ?? '—', tone: 'text-blue-500' },
+                { label: 'Identidad sin validar', value: quality?.identidad_pendiente ?? '—', tone: 'text-rose-500' },
+                { label: 'Sin póliza ART', value: quality?.sin_art ?? '—', tone: 'text-rose-500' },
+                { label: 'Total activos', value: quality?.total_activos ?? '—', tone: 'text-emerald-500' },
+              ].map((item) => (
+                <div key={item.label} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  <div className="text-[11px] text-slate-500">{item.label}</div>
+                  <div className={`mt-1 text-xl font-extrabold ${item.tone}`}>{item.value}</div>
+                </div>
+              ))}
+            </div>
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onNavigate('employees');
+                }}
+              >
+                <CheckCircle2 className="mr-1.5 h-4 w-4" />
+                Ir a completar Legajos Digitales →
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </Drawer>
+  );
+}

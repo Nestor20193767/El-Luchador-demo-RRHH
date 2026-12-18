@@ -361,15 +361,27 @@ export function HiringPage({
               </div>
             </div>
 
-            {/* Valorizador Automático de Liquidación Final / Despido (LCT Argentina) */}
+            {/* Valorizador Automático de Liquidación Final / Despido (LCT Argentina + Registración) */}
             {selectedBajaEmp && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.04] p-4">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.04] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-bold text-slate-900 dark:text-white">
                     Valorización Estimada de Desvinculación (LCT Argentina) — {selectedBajaEmp.nombre}
                   </div>
-                  <Badge variant="danger">Sueldo ref.: {formatARS(despidoCalc.sueldo)}</Badge>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge variant="outline">
+                      {(selectedBajaEmp as any).situacion_registral || 'Pendiente de confirmar'}
+                    </Badge>
+                    <Badge variant="danger">Sueldo ref.: {formatARS(despidoCalc.sueldo)}</Badge>
+                  </div>
                 </div>
+                {((selectedBajaEmp as any).situacion_registral === 'Informal (En negro)' ||
+                  (selectedBajaEmp as any).situacion_registral === 'Mixto (Recibo + Adicional)') && (
+                  <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200">
+                    <strong>Aviso Legal (LCT 20.744 / Ley Bases 27.742):</strong> El trabajador figura en situación{' '}
+                    <strong>{(selectedBajaEmp as any).situacion_registral}</strong>. Aunque la Ley Bases derogó las multas automáticas de la Ley 24.013, ante reclamo laboral subsiste la obligación de indemnización Art. 245, preaviso sobre la remuneración real total, aportes retroactivos ante ARCA/AFIP y costas judiciales.
+                  </div>
+                )}
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                   <div className="rounded-lg border border-slate-200/80 bg-white/80 p-2.5 dark:border-slate-800 dark:bg-slate-900/60">
                     <div className="text-[11px] text-slate-500">Indemnización (Art. 245)</div>

@@ -43,7 +43,7 @@ type VisualReport = {
 
 type NavLinkItem = {
   label: string;
-  module_id?: ModuleId;
+  module_id?: ModuleId | 'open_settings';
   url?: string;
 };
 
@@ -71,9 +71,11 @@ const WELCOME_MESSAGE: ChatMessage = {
 export function AgentsHubPage({
   filters,
   onNavigate,
+  onOpenSettings,
 }: {
   filters: GlobalFilters;
   onNavigate?: (m: ModuleId) => void;
+  onOpenSettings?: () => void;
 }) {
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
   const [prompt, setPrompt] = useState('');
@@ -312,11 +314,20 @@ export function AgentsHubPage({
                         >
                           {lnk.label} ↗
                         </a>
-                      ) : lnk.module_id && onNavigate ? (
+                      ) : lnk.module_id === 'open_settings' && onOpenSettings ? (
                         <button
                           key={idx}
                           type="button"
-                          onClick={() => onNavigate(lnk.module_id!)}
+                          onClick={onOpenSettings}
+                          className="inline-flex items-center gap-1 rounded-xl border border-blue-500/40 bg-blue-600/10 px-3 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-600 hover:text-white dark:text-blue-400 cursor-pointer"
+                        >
+                          {lnk.label} ⚙
+                        </button>
+                      ) : lnk.module_id && lnk.module_id !== 'open_settings' && onNavigate ? (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => onNavigate(lnk.module_id as ModuleId)}
                           className="inline-flex items-center gap-1 rounded-xl border border-blue-500/40 bg-blue-600/10 px-3 py-1.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-600 hover:text-white dark:text-blue-400 cursor-pointer"
                         >
                           {lnk.label} →

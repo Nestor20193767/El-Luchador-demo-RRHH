@@ -37,12 +37,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getMeta: () => request<any>('/api/v1/meta'),
-  getKpis: (f: Partial<GlobalFilters>) =>
+  getKpis: (f: Partial<GlobalFilters> & { situacion_registral?: string }) =>
     request<KpiResponse>(
       `/api/v1/kpis${buildQuery({
         razon_social: f.razon_social,
         local: f.local,
         unidad: f.unidad,
+        situacion_registral: f.situacion_registral,
       })}`
     ),
   getEmployees: (f: Partial<GlobalFilters> & { search?: string }) =>
@@ -266,5 +267,23 @@ export const api = {
         api_base_url: API_BASE,
         ...(payload || {}),
       }),
+    }),
+  getBranchRules: () => request<Record<string, any>>('/api/v1/settings/branch-rules'),
+  updateBranchRules: (rules: Record<string, any>, usuario?: string) =>
+    request<any>('/api/v1/settings/branch-rules', {
+      method: 'PUT',
+      body: JSON.stringify({ rules, usuario }),
+    }),
+  getLaborParams: () => request<any>('/api/v1/settings/labor-params'),
+  updateLaborParams: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/settings/labor-params', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getDataQuality: () => request<any>('/api/v1/settings/data-quality'),
+  sendTestEmail: (usuario?: string) =>
+    request<any>('/api/v1/settings/test-email', {
+      method: 'POST',
+      body: JSON.stringify({ usuario }),
     }),
 };

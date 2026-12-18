@@ -53,6 +53,7 @@ export function EmployeesPage({
   const [unitFilter, setUnitFilter] = useState('Todas');
   const [statusFilter, setStatusFilter] = useState('Todos');
   const [docFilter, setDocFilter] = useState('Todos');
+  const [regFilter, setRegFilter] = useState('Todos');
 
   const [selected, setSelected] = useState<Employee | null>(initialSelected || null);
   const [activeTab, setActiveTab] = useState<ModalTab>('personales');
@@ -84,6 +85,21 @@ export function EmployeesPage({
     observaciones_pdf: '',
     email: '',
     letra_balanza: '',
+    nombre: '',
+    dni: '',
+    fecha_nacimiento: '',
+    telefono_fijo: '',
+    local: '',
+    unidad_negocio: '',
+    rol: '',
+    fecha_ingreso: '',
+    mensual_ars: '',
+    situacion_registral: 'Pendiente de confirmar',
+    modalidad_contratacion: 'Sin registrar',
+    salario_recibo_ars: '',
+    salario_informal_ars: '',
+    franco_fijo: '',
+    estado_validacion: 'Pendiente',
   });
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -170,6 +186,21 @@ export function EmployeesPage({
         observaciones_pdf: sAny.observaciones_pdf || '',
         email: sAny.email || '',
         letra_balanza: sAny.letra_balanza || '',
+        nombre: selected.nombre || '',
+        dni: selected.dni === 'Sin registrar' ? '' : selected.dni || '',
+        fecha_nacimiento: selected.fecha_nacimiento || '',
+        telefono_fijo: sAny.telefono_fijo || '',
+        local: selected.local || 'Entrada',
+        unidad_negocio: selected.unidad_negocio || 'Carnicería',
+        rol: selected.rol || '',
+        fecha_ingreso: selected.fecha_ingreso || '',
+        mensual_ars: selected.mensual_ars != null ? String(selected.mensual_ars) : '',
+        situacion_registral: sAny.situacion_registral || 'Pendiente de confirmar',
+        modalidad_contratacion: sAny.modalidad_contratacion || 'Sin registrar',
+        salario_recibo_ars: sAny.salario_recibo_ars != null ? String(sAny.salario_recibo_ars) : '',
+        salario_informal_ars: sAny.salario_informal_ars != null ? String(sAny.salario_informal_ars) : '',
+        franco_fijo: sAny.franco_fijo || '',
+        estado_validacion: sAny.estado_validacion || 'Pendiente',
       });
       loadEmployeeExtras(selected.id);
     }
@@ -266,6 +297,9 @@ export function EmployeesPage({
     if (statusFilter !== 'Todos' && e.estado_laboral !== statusFilter) return false;
     if (docFilter === 'Sin ART' && e.art_aseguradora !== 'Sin registrar' && e.art_aseguradora !== '') return false;
     if (docFilter === 'Sin Domicilio' && e.ultima_confirmacion_domicilio) return false;
+    if (regFilter !== 'Todos' && ((e as any).situacion_registral || 'Pendiente de confirmar') !== regFilter) {
+      return false;
+    }
     return true;
   });
 
@@ -299,7 +333,7 @@ export function EmployeesPage({
       </div>
 
       {/* Barra de filtros avanzados */}
-      <Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <Input
@@ -323,9 +357,16 @@ export function EmployeesPage({
           <option value="Desvinculado">Desvinculado</option>
         </Select>
         <Select value={docFilter} onChange={(e) => setDocFilter(e.target.value)}>
-          <option value="Todos">Estado Documental: Todos</option>
+          <option value="Todos">Documentación: Todos</option>
           <option value="Sin ART">Sin póliza ART cargada</option>
           <option value="Sin Domicilio">Domicilio sin confirmar</option>
+        </Select>
+        <Select value={regFilter} onChange={(e) => setRegFilter(e.target.value)}>
+          <option value="Todos">Registración: Todos</option>
+          <option value="Formal (En blanco)">Formal (En blanco)</option>
+          <option value="Informal (En negro)">Informal (En negro)</option>
+          <option value="Mixto (Recibo + Adicional)">Mixto (Recibo + Adic.)</option>
+          <option value="Pendiente de confirmar">Pendiente de confirmar</option>
         </Select>
       </Card>
 
@@ -468,43 +509,75 @@ export function EmployeesPage({
               })}
             </div>
 
-            {/* TAB 1: PERSONALES */}
+            {/* TAB 1: PERSONALES (EDICIÓN COMPLETA) */}
             {activeTab === 'personales' && (
               <div className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                    <div className="text-[11px] uppercase text-slate-400">DNI</div>
-                    <div className="mt-1 font-mono text-sm font-semibold">
-                      {anonymize ? '••••••••' : selected.dni || 'Sin registrar'}
-                    </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Nombre Completo</label>
+                    <Input
+                      value={profileForm.nombre}
+                      onChange={(e) => setProfileForm({ ...profileForm, nombre: e.target.value })}
+                      placeholder="Nombre y Apellido"
+                    />
                   </div>
-                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                    <div className="text-[11px] uppercase text-slate-400">Edad / Nacimiento</div>
-                    <div className="mt-1 font-mono text-sm font-semibold">
-                      {selected.edad ?? '—'} años ({formatDateAR(selected.fecha_nacimiento)})
-                    </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">DNI</label>
+                    <Input
+                      value={profileForm.dni}
+                      onChange={(e) => setProfileForm({ ...profileForm, dni: e.target.value })}
+                      placeholder="Ej. 25192840"
+                    />
                   </div>
-                  <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                    <div className="text-[11px] uppercase text-slate-400">Confirmación Domicilio</div>
-                    <div className="mt-1 font-mono text-sm font-semibold text-emerald-500">
-                      {formatDateAR(selected.ultima_confirmacion_domicilio)}
-                    </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Fecha de Nacimiento</label>
+                    <Input
+                      type="date"
+                      value={profileForm.fecha_nacimiento}
+                      onChange={(e) => setProfileForm({ ...profileForm, fecha_nacimiento: e.target.value })}
+                    />
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">CUIL</label>
                     <Input value={form.cuil} onChange={(e) => setForm({ ...form, cuil: e.target.value })} placeholder="20-XXXXXXXX-X" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Celular</label>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Correo Electrónico</label>
+                    <Input
+                      type="email"
+                      value={profileForm.email}
+                      onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })}
+                      placeholder="empleado@outlook.com"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Celular (WhatsApp)</label>
                     <Input value={form.celular} onChange={(e) => setForm({ ...form, celular: e.target.value })} placeholder="+54 9 11..." />
                   </div>
                 </div>
 
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Teléfono Fijo (opcional)</label>
+                    <Input
+                      value={profileForm.telefono_fijo}
+                      onChange={(e) => setProfileForm({ ...profileForm, telefono_fijo: e.target.value })}
+                      placeholder="Ej. 0348-..."
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Contacto de Emergencia</label>
+                    <Input value={form.contacto_emergencia} onChange={(e) => setForm({ ...form, contacto_emergencia: e.target.value })} placeholder="Nombre y teléfono" />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">Domicilio Actual</label>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">
+                    Domicilio Actual (Última confirmación: {formatDateAR(selected.ultima_confirmacion_domicilio)})
+                  </label>
                   <div className="flex gap-2">
                     <Input value={form.domicilio} onChange={(e) => setForm({ ...form, domicilio: e.target.value })} placeholder="Calle, número, localidad" />
                     <Button type="button" variant="outline" size="sm" onClick={() => handleSave(true)} disabled={saving}>
@@ -513,14 +586,23 @@ export function EmployeesPage({
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">Contacto de Emergencia</label>
-                  <Input value={form.contacto_emergencia} onChange={(e) => setForm({ ...form, contacto_emergencia: e.target.value })} placeholder="Nombre y teléfono" />
-                </div>
-
                 <div className="flex justify-end gap-2 pt-2">
-                  <Button onClick={() => handleSave(false)} disabled={saving}>
-                    {saving ? 'Guardando...' : 'Guardar Datos Personales'}
+                  <Button
+                    disabled={saving || savingProfile}
+                    onClick={async () => {
+                      if (!selected) return;
+                      await api.updateEmployeeProfile(selected.id, {
+                        nombre: profileForm.nombre,
+                        dni: profileForm.dni,
+                        fecha_nacimiento: profileForm.fecha_nacimiento || null,
+                        email: profileForm.email,
+                        telefono_fijo: profileForm.telefono_fijo,
+                        rol_usuario: filters.role,
+                      });
+                      await handleSave(false);
+                    }}
+                  >
+                    {saving ? 'Guardando...' : 'Guardar Todos los Datos Personales'}
                   </Button>
                 </div>
               </div>
@@ -686,14 +768,200 @@ export function EmployeesPage({
               </div>
             )}
 
-            {/* TAB 2: LABORALES & REINGRESOS */}
+            {/* TAB 2: LABORALES, REGISTRACIÓN (BLANCO/NEGRO) & REINGRESOS */}
             {activeTab === 'laborales' && (
               <div className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Sucursal (Razón Social auto)</label>
+                    <Select
+                      value={profileForm.local}
+                      onChange={(e) => setProfileForm({ ...profileForm, local: e.target.value })}
+                      className="w-full"
+                    >
+                      <option value="Entrada">Entrada (Misión)</option>
+                      <option value="Savio">Savio (Misión)</option>
+                      <option value="Ruta 26">Ruta 26 (Il Comendatori)</option>
+                      <option value="Colectora">Colectora (Il Comendatori)</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Unidad de Negocio</label>
+                    <Select
+                      value={profileForm.unidad_negocio}
+                      onChange={(e) => setProfileForm({ ...profileForm, unidad_negocio: e.target.value })}
+                      className="w-full"
+                    >
+                      <option value="Carnicería">Carnicería</option>
+                      <option value="Verdulería">Verdulería</option>
+                      <option value="Cajas / Facturación">Cajas / Facturación</option>
+                      <option value="Fiambrería">Fiambrería</option>
+                      <option value="Producción / Avícola">Producción / Avícola</option>
+                      <option value="Administración">Administración</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Puesto / Rol</label>
+                    <Input
+                      value={profileForm.rol}
+                      onChange={(e) => setProfileForm({ ...profileForm, rol: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                {/* Bloque de Situación Registral (Ley Argentina) */}
+                {filters.role !== 'Supervisor de Área' && (
+                  <div className="space-y-3 rounded-xl border border-amber-500/30 bg-amber-500/[0.04] p-3.5">
+                    <div className="text-xs font-bold text-slate-900 dark:text-white">
+                      Situación Registral y Remuneración (Ley Argentina)
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500">Situación Registral</label>
+                        <Select
+                          value={profileForm.situacion_registral}
+                          onChange={(e) => setProfileForm({ ...profileForm, situacion_registral: e.target.value })}
+                          className="w-full text-xs"
+                        >
+                          <option value="Pendiente de confirmar">Pendiente de confirmar</option>
+                          <option value="Formal (En blanco)">Formal (En blanco)</option>
+                          <option value="Informal (En negro)">Informal (En negro)</option>
+                          <option value="Mixto (Recibo + Adicional)">Mixto (Recibo + Adicional)</option>
+                        </Select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500">Modalidad Contratación</label>
+                        <Select
+                          value={profileForm.modalidad_contratacion}
+                          onChange={(e) => setProfileForm({ ...profileForm, modalidad_contratacion: e.target.value })}
+                          className="w-full text-xs"
+                        >
+                          <option value="Sin registrar">Sin registrar</option>
+                          <option value="Tiempo indeterminado">Tiempo indeterminado</option>
+                          <option value="Período de prueba">Período de prueba</option>
+                          <option value="Eventual / Franquero">Eventual / Franquero</option>
+                          <option value="Monotributo">Monotributo</option>
+                        </Select>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500">Sueldo Mensual Total (ARS)</label>
+                        <Input
+                          type="number"
+                          value={profileForm.mensual_ars}
+                          onChange={(e) => setProfileForm({ ...profileForm, mensual_ars: e.target.value })}
+                          className="text-xs"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                          Salario en Recibo / En Blanco (ARS)
+                        </label>
+                        <Input
+                          type="number"
+                          value={profileForm.salario_recibo_ars}
+                          onChange={(e) => setProfileForm({ ...profileForm, salario_recibo_ars: e.target.value })}
+                          placeholder="Ej. 1000000"
+                          className="text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                          Adicional Fuera de Recibo (ARS)
+                        </label>
+                        <Input
+                          type="number"
+                          value={profileForm.salario_informal_ars}
+                          onChange={(e) => setProfileForm({ ...profileForm, salario_informal_ars: e.target.value })}
+                          placeholder="Ej. 600000"
+                          className="text-xs"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Fecha de Ingreso</label>
+                    <Input
+                      type="date"
+                      value={profileForm.fecha_ingreso}
+                      onChange={(e) => setProfileForm({ ...profileForm, fecha_ingreso: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Franco Semanal Fijo</label>
+                    <Select
+                      value={profileForm.franco_fijo}
+                      onChange={(e) => setProfileForm({ ...profileForm, franco_fijo: e.target.value })}
+                      className="w-full"
+                    >
+                      <option value="">Según plantilla / Rotativo</option>
+                      <option value="Lunes">Lunes</option>
+                      <option value="Martes">Martes</option>
+                      <option value="Miércoles">Miércoles</option>
+                      <option value="Jueves">Jueves</option>
+                      <option value="Viernes">Viernes</option>
+                      <option value="Sábado">Sábado</option>
+                      <option value="Domingo">Domingo</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Validación de Identidad</label>
+                    <Select
+                      value={profileForm.estado_validacion}
+                      onChange={(e) => setProfileForm({ ...profileForm, estado_validacion: e.target.value })}
+                      className="w-full"
+                    >
+                      <option value="Validado">Validado</option>
+                      <option value="Pendiente">Pendiente</option>
+                      <option value="Sin identificar">Sin identificar (no cuenta cobertura)</option>
+                      <option value="Posible duplicado">Posible duplicado</option>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="flex justify-end pt-1">
+                  <Button
+                    disabled={savingProfile}
+                    onClick={async () => {
+                      if (!selected) return;
+                      setSavingProfile(true);
+                      try {
+                        await api.updateEmployeeProfile(selected.id, {
+                          local: profileForm.local,
+                          unidad_negocio: profileForm.unidad_negocio,
+                          rol: profileForm.rol,
+                          fecha_ingreso: profileForm.fecha_ingreso || null,
+                          mensual_ars: profileForm.mensual_ars,
+                          situacion_registral: profileForm.situacion_registral,
+                          modalidad_contratacion: profileForm.modalidad_contratacion,
+                          salario_recibo_ars: profileForm.salario_recibo_ars,
+                          salario_informal_ars: profileForm.salario_informal_ars,
+                          franco_fijo: profileForm.franco_fijo,
+                          estado_validacion: profileForm.estado_validacion,
+                          rol_usuario: filters.role,
+                        });
+                        toast.success('Datos laborales y situación registral guardados en Azure SQL');
+                        load();
+                        onDataChanged?.();
+                      } catch (err: any) {
+                        toast.error(err.message || 'Error al guardar datos laborales');
+                      } finally {
+                        setSavingProfile(false);
+                      }
+                    }}
+                  >
+                    {savingProfile ? 'Guardando...' : 'Guardar Datos Laborales & Registración'}
+                  </Button>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
                   <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-                    <div className="text-[11px] uppercase text-slate-400">Fecha Ingreso</div>
-                    <div className="mt-1 font-mono text-sm font-semibold">{formatDateAR(selected.fecha_ingreso)}</div>
-                    <div className="text-xs text-slate-500">Antigüedad: {selected.antiguedad_texto}</div>
+                    <div className="text-[11px] uppercase text-slate-400">Antigüedad</div>
+                    <div className="mt-1 font-mono text-xs font-semibold">{selected.antiguedad_texto}</div>
                   </div>
                   <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
                     <div className="text-[11px] uppercase text-slate-400">Reingreso 1 / Reingreso 2</div>

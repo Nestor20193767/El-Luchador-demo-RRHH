@@ -135,12 +135,24 @@ PLATFORM_MANUAL: list[dict[str, Any]] = [
         ),
     },
     {
-        "keywords": ["auditoria", "quien entro", "registro", "historial", "configuracion", "privacidad", "oscuro", "envio automatico"],
+        "keywords": ["configuracion", "configurar", "privacidad", "oscuro", "claro", "envio automatico", "excel", "correo admin", "parametros", "dotacion minima", "calidad de datos"],
+        "module_id": "open_settings",
+        "label": "Abrir Configuración",
+        "steps": (
+            "1. Haz clic en el botón 'Configuración' (ícono de engranaje) en la esquina superior derecha.\n"
+            "2. Cuenta & Apariencia: cambia Modo Oscuro/Claro, activa Modo Privacidad (oculta nombres y datos sensibles), cambia rol o cierra sesión.\n"
+            "3. Notificaciones & Canales: agrega o quita correos de administradores (Azure SQL) y envía un correo de prueba.\n"
+            "4. Envío Automático de Horarios: elige el día (ej. Domingo), la hora Argentina (ej. 16:00) y canales para enviar los Excel con link de 24h.\n"
+            "5. Horarios & Dotación Mínima: ajusta horarios de apertura/domingos (13:30 o 13:00 en Colectora) y mínimos por área de cada sucursal.\n"
+            "6. Parámetros Laborales y Calidad de Datos: configura cargas sociales (35%), base mensual (200h), tope anticipos (30%) y revisa cuántos legajos faltan completar."
+        ),
+    },
+    {
+        "keywords": ["auditoria", "quien entro", "registro", "historial"],
         "module_id": "audit",
         "label": "Ir a Auditoría",
         "steps": (
-            "1. Para ver quién ingresó y qué acciones realizó con fecha/hora exacta, abre 'Auditoría' en el menú lateral.\n"
-            "2. Para cambiar Modo Oscuro/Claro, Modo Privacidad, Correos de Administradores o el día/hora del envío automático de horarios (Excel 24h), haz clic en el botón 'Configuración' (engranaje) en la esquina superior derecha."
+            "1. Abre 'Auditoría' en el menú lateral para ver el historial guardado en Azure SQL con fecha y hora exacta (DD/MM/YYYY HH:MM:SS), usuario y cada acción confirmada en la plataforma."
         ),
     },
 ]
@@ -179,17 +191,18 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
             id TEXT, nombre TEXT, dni TEXT, razon_social TEXT, local TEXT,
             unidad_negocio TEXT, rol TEXT, fecha_ingreso TEXT, antiguedad_anios INTEGER,
             dias_vacaciones_lct INTEGER, jornada_horaria TEXT, dias_laborables TEXT,
-            mensual_ars REAL, estado_laboral TEXT
+            mensual_ars REAL, estado_laboral TEXT, situacion_registral TEXT, estado_validacion TEXT
         )"""
     )
     for e in rrhh.get_all_employees():
+        sit_reg = "Restringido" if user_role == "Supervisor de Área" else e.get("situacion_registral", "Pendiente de confirmar")
         cur.execute(
-            "INSERT INTO empleados VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO empleados VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 e["id"], e["nombre"], e["dni"], e["razon_social"], e["local"],
                 e["unidad_negocio"], e["rol"], e["fecha_ingreso"], e["antiguedad_anios"],
                 e["dias_vacaciones_lct"], e["jornada_horaria"], e["dias_laborables"],
-                e["mensual_ars"], e["estado_laboral"],
+                e["mensual_ars"], e["estado_laboral"], sit_reg, e.get("estado_validacion", "Validado"),
             ),
         )
     # Cargar también libretas_sanitarias y ausentismo_eventos para que Lucha responda con datos reales

@@ -33,6 +33,7 @@ export default function App() {
   const [darkMode, setDarkMode] = useState(true);
   const [anonymize, setAnonymize] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [selectedFromCommand, setSelectedFromCommand] = useState<Employee | null>(null);
   const [alertCount, setAlertCount] = useState(0);
@@ -156,6 +157,8 @@ export default function App() {
         pendingRequestsCount={pendingRequestsCount}
         currentUser={currentUser}
         currentUserName={currentUserName}
+        settingsOpen={settingsOpen}
+        onSettingsOpenChange={setSettingsOpen}
       >
         <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Cargando módulo...</div>}>
         {activeModule === 'dashboard' && (
@@ -198,7 +201,13 @@ export default function App() {
           <AlertsPage filters={filters} employees={employees} onAlertsChanged={refreshAlerts} />
         )}
         {activeModule === 'audit' && <AuditPage />}
-        {activeModule === 'agents' && <AgentsHubPage filters={filters} onNavigate={setActiveModule} />}
+        {activeModule === 'agents' && (
+          <AgentsHubPage
+            filters={filters}
+            onNavigate={setActiveModule}
+            onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
         </Suspense>
       </AppShell>
     </>

@@ -27,6 +27,11 @@ from app.models import (
     VacationCreate,
 )
 from app.repository import ExcelEmployeeRepository
+from app.schedule_templates import (
+    DEFAULT_BRANCH_RULES,
+    DEFAULT_LABOR_PARAMS,
+    lookup_worker_template,
+)
 from app.state import RuntimeStateStore
 from app.worker_profiles_seed import enrich_employee_with_pdf
 
@@ -42,7 +47,25 @@ def get_all_employees() -> list[dict[str, Any]]:
     if hired:
         raw.extend(hired)
     with_overrides = store.apply_employee_overrides(raw)
-    return [enrich_employee_with_pdf(e) for e in with_overrides]
+    enriched: list[dict[str, Any]] = []
+    for e in with_overrides:
+        item = enrich_employee_with_pdf(e)
+        item.setdefault("situacion_registral", "Pendiente de confirmar")
+        item.setdefault("modalidad_contratacion", "Sin registrar")
+        item.setdefault("salario_recibo_ars", None)
+        item.setdefault("salario_informal_ars", None)
+        item.setdefault("franco_fijo", "")
+        item.setdefault("email", "")
+        item.setdefault("letra_balanza", "")
+        n_low = norm(item.get("nombre", ""))
+        default_val = (
+            "Sin identificar"
+            if ("sin nombre" in n_low or "sin identificar" in n_low or n_low.startswith("produccion "))
+            else "Pendiente"
+        )
+        item.setdefault("estado_validacion", default_val)
+        enriched.append(item)
+    return enriched
 
 
 def filter_employees(
@@ -51,6 +74,7 @@ def filter_employees(
     local: Optional[str] = None,
     unidad: Optional[str] = None,
     search: Optional[str] = None,
+    situacion_registral: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     res = employees
     if razon_social and razon_social != "Todas":
@@ -59,6 +83,8 @@ def filter_employees(
         res = [e for e in res if e["local"] == local]
     if unidad and unidad != "Todas":
         res = [e for e in res if e["unidad_negocio"] == unidad]
+    if situacion_registral and situacion_registral not in ("Todas", "Todos"):
+        res = [e for e in res if e.get("situacion_registral") == situacion_registral]
     if search:
         q = norm(search)
         res = [
@@ -75,6 +101,15 @@ def filter_employees(
 
 
 def _turno_base(emp: dict[str, Any], dia: date) -> str:
+    # 1. Respetar franco fijo configurado explícitamente en el legajo
+    franco_fijo = norm(emp.get("franco_fijo", ""))
+    if franco_fijo and franco_fijo == norm(DIAS_SEMANA[dia.weekday()]):
+        return "Descanso"
+    # 2. Plantilla real por trabajador (El_Luchador_Horarios_Semanales_Por_Sucursal.xlsx)
+    tpl = lookup_worker_template(emp.get("nombre", ""))
+    if tpl and len(tpl) == 7:
+        return tpl[dia.weekday()]
+    # 3. Fallback: días laborables del Excel o rotación estándar
     dias_txt = norm(emp.get("dias_laborables", ""))
     if dias_txt:
         if norm(DIAS_SEMANA[dia.weekday()]) not in dias_txt:
@@ -326,9 +361,10 @@ def list_employees(
     local: Optional[str] = None,
     unidad: Optional[str] = None,
     search: Optional[str] = None,
+    situacion_registral: Optional[str] = None,
 ):
     all_emps = get_all_employees()
-    filtered = filter_employees(all_emps, razon_social, local, unidad, search)
+    filtered = filter_employees(all_emps, razon_social, local, unidad, search, situacion_registral)
     return {"total": len(filtered), "items": filtered}
 
 
@@ -355,8 +391,9 @@ def get_kpis(
     razon_social: Optional[str] = None,
     local: Optional[str] = None,
     unidad: Optional[str] = None,
+    situacion_registral: Optional[str] = None,
 ):
-    emps = filter_employees(get_all_employees(), razon_social, local, unidad)
+    emps = filter_employees(get_all_employees(), razon_social, local, unidad, None, situacion_registral)
     headcount = len(emps)
     edades = [e["edad"] for e in emps if e["edad"] is not None]
     antiguedades = [e["antiguedad_anios"] for e in emps if e["antiguedad_anios"] is not None]
@@ -446,12 +483,59 @@ def get_kpis(
     masa_mensual = round(sum(mensuales), 2)
     costo_mensual_total = round(sum(costos_totales), 2)
 
+    # Distribución por Situación Registral (En blanco / En negro / Mixto / Pendiente)
+    labor_params = get_labor_params_settings()
+    cargas_pct = float(labor_params.get("cargas_sociales_pct", 35.0)) / 100.0
+    reg_buckets: dict[str, dict[str, Any]] = {}
+    masa_blanco = 0.0
+    masa_no_reg = 0.0
+    for e in emps:
+        sr = e.get("situacion_registral") or "Pendiente de confirmar"
+        m = float(e.get("mensual_ars") or 0.0)
+        b = reg_buckets.setdefault(sr, {"situacion": sr, "headcount": 0, "masa_mensual": 0.0})
+        b["headcount"] += 1
+        b["masa_mensual"] = round(b["masa_mensual"] + m, 2)
+        if sr == "Formal (En blanco)":
+            masa_blanco += m
+        elif sr == "Mixto (Recibo + Adicional)":
+            rec = float(e.get("salario_recibo_ars") or (m * 0.5))
+            masa_blanco += rec
+            masa_no_reg += max(0.0, m - rec)
+        elif sr == "Informal (En negro)":
+            masa_no_reg += m
+
+    # Brechas de cobertura por Sucursal × Área (regla Excel: 'Sin identificar' no cuenta como cobertura real)
+    branch_rules = get_branch_rules_settings()
+    brechas_cobertura = []
+    for loc_name, rule in branch_rules.items():
+        if razon_social and razon_social != "Todas" and rule.get("razon_social") != razon_social:
+            continue
+        if local and local != "Todas" and loc_name != local:
+            continue
+        sub_loc = [e for e in emps if e["local"] == loc_name and (e.get("estado_laboral") or "Activo") != "Desvinculado"]
+        validos = [e for e in sub_loc if e.get("estado_validacion") not in ("Sin identificar", "Posible duplicado")]
+        sin_id = len(sub_loc) - len(validos)
+        requerido_total = sum(int(v) for v in (rule.get("minimos_area") or {}).values())
+        brechas_cobertura.append(
+            {
+                "local": loc_name,
+                "razon_social": rule.get("razon_social", ""),
+                "requerido": requerido_total,
+                "validados": len(validos),
+                "sin_identificar": sin_id,
+                "brecha": max(0, requerido_total - len(validos)),
+            }
+        )
+
     return {
         "headcount": headcount,
         "edad_promedio": round(sum(edades) / len(edades), 1) if edades else None,
         "antiguedad_promedio": round(sum(antiguedades) / len(antiguedades), 1) if antiguedades else None,
         "masa_salarial_mensual": masa_mensual,
         "masa_salarial_semanal": round(masa_mensual * 12.0 / 52.0, 2),
+        "masa_en_blanco": round(masa_blanco, 2),
+        "masa_no_registrada": round(masa_no_reg, 2),
+        "cargas_sociales_blanco": round(masa_blanco * cargas_pct, 2),
         "costo_laboral_mensual": costo_mensual_total,
         "costo_laboral_anual": round(costo_mensual_total * 12.0, 2),
         "provision_sac_semestral": round(masa_mensual * 0.5, 2),
@@ -468,6 +552,8 @@ def get_kpis(
         },
         "por_sucursal": sorted(by_local.values(), key=lambda x: x["headcount"], reverse=True),
         "por_unidad": sorted(by_unit.values(), key=lambda x: x["headcount"], reverse=True),
+        "por_registracion": list(reg_buckets.values()),
+        "brechas_cobertura": brechas_cobertura,
     }
 
 
@@ -1363,6 +1449,33 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
 
     allowed = [
+        "nombre",
+        "dni",
+        "cuil",
+        "fecha_nacimiento",
+        "email",
+        "celular",
+        "telefono_fijo",
+        "domicilio",
+        "contacto_emergencia",
+        "local",
+        "razon_social",
+        "unidad_negocio",
+        "rol",
+        "fecha_ingreso",
+        "fecha_reingreso_1",
+        "fecha_reingreso_2",
+        "mensual_ars",
+        "semanal_ars",
+        "situacion_registral",
+        "modalidad_contratacion",
+        "salario_recibo_ars",
+        "salario_informal_ars",
+        "jornada_horaria",
+        "dias_laborables",
+        "franco_fijo",
+        "estado_validacion",
+        "estado_laboral",
         "nombre_oficial",
         "puesto_ficha",
         "areas_funcionales",
@@ -1371,17 +1484,81 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         "sugerencias_trabajador",
         "vacaciones_2027",
         "observaciones_pdf",
-        "email",
         "letra_balanza",
     ]
+    enum_options: dict[str, set[str]] = {
+        "situacion_registral": {
+            "Pendiente de confirmar",
+            "Formal (En blanco)",
+            "Informal (En negro)",
+            "Mixto (Recibo + Adicional)",
+        },
+        "modalidad_contratacion": {
+            "Tiempo Indeterminado",
+            "Período de Prueba",
+            "A Plazo Fijo",
+            "Eventual / Temporada",
+            "Sin Registrar",
+        },
+        "estado_validacion": {
+            "Validado",
+            "Pendiente de datos",
+            "Sin identificar",
+            "Posible duplicado",
+        },
+        "franco_fijo": {
+            "",
+            "Lunes",
+            "Martes",
+            "Miércoles",
+            "Jueves",
+            "Viernes",
+            "Sábado",
+            "Domingo",
+            "Rotativo",
+        },
+        "local": {"Entrada", "Ruta 26", "Colectora", "Savio"},
+        "unidad_negocio": {
+            "Carnicería",
+            "Verdulería",
+            "Cajas / Facturación",
+            "Fiambrería",
+            "Salón / Reposición",
+            "Depósito / Logística",
+            "Administración / Encargado",
+            "Limpieza / Mantenimiento",
+        },
+        "letra_balanza": {"", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"},
+        "estado_laboral": {"Activo", "Desvinculado", "Licencia"},
+    }
+
     updates: dict[str, Any] = {}
     for k in allowed:
         if k in payload:
             val = payload[k]
-            if k == "actividades_responsabilidades" and isinstance(val, str):
+            if k in enum_options:
+                val_str = str(val or "").strip()
+                if val_str not in enum_options[k]:
+                    opts = ", ".join(sorted(o for o in enum_options[k] if o))
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Valor inválido para '{k}': '{val_str}'. Opciones permitidas: {opts}.",
+                    )
+                updates[k] = val_str
+            elif k == "actividades_responsabilidades" and isinstance(val, str):
                 updates[k] = [line.strip() for line in val.splitlines() if line.strip()]
+            elif k in ("mensual_ars", "semanal_ars", "salario_recibo_ars", "salario_informal_ars"):
+                updates[k] = float(val) if val not in ("", None) else None
             else:
                 updates[k] = val
+
+    # Si cambia de sucursal, asignar Razón Social automáticamente
+    if "local" in updates:
+        loc = updates["local"]
+        if loc in ("Entrada", "Savio"):
+            updates["razon_social"] = "Misión"
+        elif loc in ("Ruta 26", "Colectora"):
+            updates["razon_social"] = "Il Comendatori"
 
     store.update_employee_override(
         employee_id,
@@ -1390,3 +1567,98 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
     )
     return {"ok": True, "employee_id": employee_id, "updated_fields": list(updates.keys())}
+
+
+@router.get("/settings/branch-rules")
+def get_branch_rules_settings() -> dict[str, Any]:
+    saved = store.data.get("branch_rules")
+    if isinstance(saved, dict) and saved:
+        return saved
+    return DEFAULT_BRANCH_RULES
+
+
+@router.put("/settings/branch-rules")
+def update_branch_rules_settings(payload: dict[str, Any]):
+    rules = payload.get("rules") or payload
+    if not isinstance(rules, dict):
+        raise HTTPException(status_code=400, detail="Formato de reglas por sucursal inválido.")
+    store.data["branch_rules"] = rules
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol") or "Gerente de Recursos Humanos"),
+        modulo="Configuración",
+        accion="Actualizó horarios y dotación mínima por sucursal",
+        detalle=f"Sucursales actualizadas: {', '.join(rules.keys())}",
+    )
+    store.save()
+    return {"ok": True, "rules": rules}
+
+
+@router.get("/settings/labor-params")
+def get_labor_params_settings() -> dict[str, Any]:
+    cfg = dict(DEFAULT_LABOR_PARAMS)
+    saved = store.data.get("labor_params")
+    if isinstance(saved, dict):
+        cfg.update(saved)
+    return cfg
+
+
+@router.put("/settings/labor-params")
+def update_labor_params_settings(payload: dict[str, Any]):
+    cfg = get_labor_params_settings()
+    for k in ("horas_mensuales_base", "horas_semanales_ref", "cargas_sociales_pct", "tope_anticipo_pct"):
+        if k in payload and payload[k] not in ("", None):
+            cfg[k] = float(payload[k])
+    if "alerta_vencimiento_dias" in payload and payload["alerta_vencimiento_dias"] not in ("", None):
+        cfg["alerta_vencimiento_dias"] = int(payload["alerta_vencimiento_dias"])
+    store.data["labor_params"] = cfg
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        rol=str(payload.get("rol") or "Gerente de Recursos Humanos"),
+        modulo="Configuración",
+        accion="Actualizó parámetros laborales (Argentina)",
+        detalle=f"Base {cfg['horas_mensuales_base']}h/mes · Cargas {cfg['cargas_sociales_pct']}% · Tope anticipos {cfg['tope_anticipo_pct']}%.",
+    )
+    store.save()
+    return {"ok": True, **cfg}
+
+
+@router.get("/settings/data-quality")
+def get_data_quality_summary():
+    emps = [e for e in get_all_employees() if (e.get("estado_laboral") or "Activo") != "Desvinculado"]
+    return {
+        "total_activos": len(emps),
+        "sin_correo": sum(1 for e in emps if not e.get("email") or "@" not in str(e.get("email"))),
+        "sin_celular": sum(1 for e in emps if not e.get("celular")),
+        "sin_dni": sum(1 for e in emps if not e.get("dni") or str(e.get("dni")) == "Sin registrar"),
+        "sin_art": sum(1 for e in emps if e.get("art_aseguradora") in ("", "Sin registrar", None)),
+        "registracion_pendiente": sum(
+            1 for e in emps if (e.get("situacion_registral") or "Pendiente de confirmar") == "Pendiente de confirmar"
+        ),
+        "identidad_pendiente": sum(
+            1 for e in emps if e.get("estado_validacion") in ("Sin identificar", "Posible duplicado")
+        ),
+    }
+
+
+@router.post("/settings/test-email")
+def send_test_email(payload: Optional[dict[str, Any]] = None):
+    from app.notifier import send_email_acs
+
+    body = payload or {}
+    recipients = get_notification_settings().get("emails", [])
+    if not recipients:
+        return {"sent": False, "reason": "No hay correos de administradores configurados."}
+    res = send_email_acs(
+        to_emails=recipients,
+        subject="El Luchador RRHH · Correo de Prueba",
+        plain_text="Este es un correo de prueba enviado desde el panel de Configuración de El Luchador RRHH.",
+    )
+    store.log_audit(
+        usuario=str(body.get("usuario") or "Administrador"),
+        rol=str(body.get("rol") or "Gerente de Recursos Humanos"),
+        modulo="Configuración",
+        accion="Envió correo de prueba",
+        detalle=f"Destinatarios: {', '.join(recipients)} — Resultado: {'Enviado' if res.get('sent') else res.get('reason')}",
+    )
+    return res

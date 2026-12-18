@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
@@ -8,32 +8,22 @@ import {
   CalendarDays,
   CreditCard,
   Database,
-  Eye,
-  EyeOff,
   FileCheck2,
   Inbox,
   LayoutDashboard,
-  LogOut,
-  Mail,
   Menu,
-  Moon,
-  Plus,
   Search,
   Settings,
-  Shield,
-  Sun,
-  Trash2,
   TrendingUp,
   Umbrella,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
-import { toast } from 'sonner';
-import { api } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import type { GlobalFilters, ModuleId } from '../../types/rrhh';
-import { Button, Drawer, Input, Select } from '../ui/primitives';
+import { SettingsModal } from '../SettingsModal';
+import { Select } from '../ui/primitives';
 
 const NAV_GROUPS: {
   title: string;
@@ -77,6 +67,8 @@ export function AppShell({
   pendingRequestsCount = 0,
   currentUser = '',
   currentUserName = '',
+  settingsOpen: controlledSettingsOpen,
+  onSettingsOpenChange,
   children,
 }: {
   activeModule: ModuleId;
@@ -92,55 +84,16 @@ export function AppShell({
   pendingRequestsCount?: number;
   currentUser?: string;
   currentUserName?: string;
+  settingsOpen?: boolean;
+  onSettingsOpenChange?: (open: boolean) => void;
   children: React.ReactNode;
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [adminEmails, setAdminEmails] = useState<string[]>([]);
-  const [newEmail, setNewEmail] = useState('');
-  const [savingEmails, setSavingEmails] = useState(false);
-
-  // Configuración de envío automático de horarios semanales (Excel 24h)
-  const [schedCfg, setSchedCfg] = useState({
-    enabled: true,
-    day_of_week: 'sunday',
-    hour_ar: '16:00',
-    channels: { email: true, whatsapp: false },
-    last_sent_week: null as string | null,
-  });
-  const [savingSched, setSavingSched] = useState(false);
-  const [dispatchingSched, setDispatchingSched] = useState(false);
-  const [lastDispatchLinks, setLastDispatchLinks] = useState<any[]>([]);
-
-  useEffect(() => {
-    if (settingsOpen) {
-      api
-        .getNotificationSettings()
-        .then((res) => setAdminEmails(res.emails || []))
-        .catch(() => {});
-      api
-        .getScheduleDispatchSettings()
-        .then((res) => setSchedCfg(res))
-        .catch(() => {});
-    }
-  }, [settingsOpen]);
-
-  const auditUserLabel =
-    currentUserName && currentUser
-      ? `${currentUserName} (${currentUser})`
-      : currentUserName || currentUser || 'Administrador';
-
-  const handleSaveEmails = async (nextEmails: string[]) => {
-    setSavingEmails(true);
-    try {
-      const res = await api.updateNotificationSettings(nextEmails, auditUserLabel);
-      setAdminEmails(res.emails || nextEmails);
-      toast.success('Correos de administradores guardados en Azure SQL');
-    } catch (err: any) {
-      toast.error(err.message || 'No se pudieron guardar los correos');
-    } finally {
-      setSavingEmails(false);
-    }
+  const [internalSettingsOpen, setInternalSettingsOpen] = useState(false);
+  const settingsOpen = controlledSettingsOpen ?? internalSettingsOpen;
+  const setSettingsOpen = (v: boolean) => {
+    setInternalSettingsOpen(v);
+    onSettingsOpenChange?.(v);
   };
 
   const handleNav = (id: ModuleId) => {
@@ -453,296 +406,20 @@ export function AppShell({
           </div>
         </header>
 
-        {/* Modal de Configuración Sencillo */}
-        <Drawer
+        {/* Ventana Emergente de Configuración Completa (6 pestañas) */}
+        <SettingsModal
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
-          title="Configuración de la Plataforma"
-          subtitle="Preferencias visuales, cuenta activa y correos de administradores (Azure SQL)"
-        >
-          <div className="space-y-5">
-            {/* Cuenta activa y cerrar sesión */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-              <div>
-                <div className="text-[11px] font-semibold uppercase text-slate-400">Usuario Conectado</div>
-                <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
-                  {currentUserName || currentUser || 'Sesión local de desarrollo'}
-                </div>
-                {currentUser && (
-                  <div className="text-xs text-slate-500 dark:text-slate-400">{currentUser}</div>
-                )}
-              </div>
-              <a
-                href="/.auth/logout?post_logout_redirect_uri=/"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-600 transition-colors hover:bg-rose-500/25 dark:text-rose-400"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-                Cerrar sesión
-              </a>
-            </div>
-
-            {/* Apariencia y Privacidad */}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition-colors hover:border-blue-400 dark:border-slate-800 cursor-pointer"
-              >
-                <div>
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">Tema Visual</div>
-                  <div className="text-[11px] text-slate-500">
-                    {darkMode ? 'Modo oscuro activo' : 'Modo claro activo'}
-                  </div>
-                </div>
-                {darkMode ? <Sun className="h-5 w-5 text-amber-400" /> : <Moon className="h-5 w-5 text-slate-700" />}
-              </button>
-
-              {onToggleAnonymize && (
-                <button
-                  type="button"
-                  onClick={onToggleAnonymize}
-                  className="flex items-center justify-between rounded-xl border border-slate-200 p-3.5 text-left transition-colors hover:border-blue-400 dark:border-slate-800 cursor-pointer"
-                >
-                  <div>
-                    <div className="text-xs font-bold text-slate-900 dark:text-white">Modo Privacidad</div>
-                    <div className="text-[11px] text-slate-500">
-                      {anonymize ? 'Nombres ocultos (presentación)' : 'Mostrando nombres reales'}
-                    </div>
-                  </div>
-                  {anonymize ? <EyeOff className="h-5 w-5 text-amber-500" /> : <Eye className="h-5 w-5 text-blue-500" />}
-                </button>
-              )}
-            </div>
-
-            {/* Rol de vista */}
-            <div>
-              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-                <Shield className="h-3.5 w-3.5 text-blue-500" />
-                Perfil / Rol Operativo
-              </label>
-              <Select
-                value={filters.role}
-                onChange={(e) => onFiltersChange({ ...filters, role: e.target.value })}
-                className="w-full"
-              >
-                <option value="Administrador General">Administrador General</option>
-                <option value="Gerente de Recursos Humanos">Gerente de Recursos Humanos</option>
-                <option value="Responsable de Sucursal">Responsable de Sucursal</option>
-                <option value="Supervisor de Área">Supervisor de Área</option>
-                <option value="Asesor Laboral / Auditor">Asesor Laboral / Auditor</option>
-              </Select>
-            </div>
-
-            {/* Correos de Administradores (guardados en Azure SQL) */}
-            <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <Mail className="h-4 w-4 text-blue-500" />
-                <div>
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">
-                    Correos de Administradores (Notificaciones y Alertas)
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Se guardan en Azure SQL y reciben solicitudes nuevas y alertas prioritarias.
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex gap-2">
-                <Input
-                  type="email"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="nuevo.admin@outlook.com"
-                  className="text-xs"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={savingEmails || !newEmail.includes('@')}
-                  onClick={() => {
-                    const clean = newEmail.trim().toLowerCase();
-                    if (!clean || adminEmails.includes(clean)) return;
-                    const next = [...adminEmails, clean];
-                    setNewEmail('');
-                    handleSaveEmails(next);
-                  }}
-                >
-                  <Plus className="mr-1 h-3.5 w-3.5" /> Agregar
-                </Button>
-              </div>
-
-              <div className="space-y-1.5">
-                {adminEmails.map((email) => (
-                  <div
-                    key={email}
-                    className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/50"
-                  >
-                    <span className="font-mono text-slate-700 dark:text-slate-200">{email}</span>
-                    <button
-                      type="button"
-                      disabled={savingEmails}
-                      onClick={() => handleSaveEmails(adminEmails.filter((e) => e !== email))}
-                      className="text-rose-500 hover:text-rose-600 cursor-pointer"
-                      title="Quitar correo"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-                {adminEmails.length === 0 && (
-                  <div className="text-xs text-slate-500">Sin correos configurados aún.</div>
-                )}
-              </div>
-            </div>
-
-            {/* Envío Automático de Horarios Semanales (Excel con link válido 24h) */}
-            <div className="space-y-3 rounded-xl border border-blue-500/25 bg-blue-500/[0.03] p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <div className="text-xs font-bold text-slate-900 dark:text-white">
-                    Envío Automático de Horarios Semanales (Excel · Link 24h)
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Genera un Excel por sucursal con los horarios y compañeros; el enlace expira a las 24 horas.
-                  </div>
-                </div>
-                <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={schedCfg.enabled}
-                    onChange={(e) => setSchedCfg({ ...schedCfg, enabled: e.target.checked })}
-                  />
-                  {schedCfg.enabled ? 'Activo' : 'Pausado'}
-                </label>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-500">Día de envío (Hora AR)</label>
-                  <Select
-                    value={schedCfg.day_of_week}
-                    onChange={(e) => setSchedCfg({ ...schedCfg, day_of_week: e.target.value })}
-                    className="w-full text-xs"
-                  >
-                    <option value="sunday">Domingo</option>
-                    <option value="saturday">Sábado</option>
-                    <option value="friday">Viernes</option>
-                    <option value="monday">Lunes</option>
-                    <option value="tuesday">Martes</option>
-                    <option value="wednesday">Miércoles</option>
-                    <option value="thursday">Jueves</option>
-                  </Select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-500">Hora Argentina (UTC-3)</label>
-                  <Input
-                    type="time"
-                    value={schedCfg.hour_ar}
-                    onChange={(e) => setSchedCfg({ ...schedCfg, hour_ar: e.target.value })}
-                    className="text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-4 text-xs">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={schedCfg.channels?.email ?? true}
-                    onChange={(e) =>
-                      setSchedCfg({
-                        ...schedCfg,
-                        channels: { ...schedCfg.channels, email: e.target.checked },
-                      })
-                    }
-                  />
-                  Correo electrónico
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={schedCfg.channels?.whatsapp ?? false}
-                    onChange={(e) =>
-                      setSchedCfg({
-                        ...schedCfg,
-                        channels: { ...schedCfg.channels, whatsapp: e.target.checked },
-                      })
-                    }
-                  />
-                  WhatsApp (API Meta)
-                </label>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={savingSched}
-                  onClick={async () => {
-                    setSavingSched(true);
-                    try {
-                      await api.updateScheduleDispatchSettings({
-                        ...schedCfg,
-                        usuario: auditUserLabel,
-                      });
-                      toast.success('Programación semanal guardada en Azure SQL');
-                    } catch (err: any) {
-                      toast.error(err.message || 'Error al guardar programación');
-                    } finally {
-                      setSavingSched(false);
-                    }
-                  }}
-                >
-                  {savingSched ? 'Guardando...' : 'Guardar Día y Hora'}
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={dispatchingSched}
-                  onClick={async () => {
-                    setDispatchingSched(true);
-                    try {
-                      const res = await api.dispatchWeeklySchedules({
-                        usuario: auditUserLabel,
-                      });
-                      setLastDispatchLinks(res.branches || []);
-                      toast.success(`Excel semanales generados (${(res.branches || []).length} sucursales · válidos 24h)`);
-                    } catch (err: any) {
-                      toast.error(err.message || 'No se pudo generar el envío semanal');
-                    } finally {
-                      setDispatchingSched(false);
-                    }
-                  }}
-                >
-                  {dispatchingSched ? 'Generando Excel...' : 'Generar y Enviar Ahora'}
-                </Button>
-              </div>
-
-              {lastDispatchLinks.length > 0 && (
-                <div className="space-y-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-[11px]">
-                  <div className="font-bold text-emerald-700 dark:text-emerald-300">
-                    Enlaces de descarga generados (expiran en 24 horas):
-                  </div>
-                  {lastDispatchLinks.map((b) => (
-                    <div key={b.branch} className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">{b.branch} ({b.employees_count} pers.)</span>
-                      <a
-                        href={b.download_url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="font-semibold text-blue-600 underline dark:text-blue-400"
-                      >
-                        Descargar Excel
-                      </a>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </Drawer>
+          darkMode={darkMode}
+          onToggleTheme={onToggleTheme}
+          anonymize={anonymize}
+          onToggleAnonymize={onToggleAnonymize}
+          filters={filters}
+          onFiltersChange={onFiltersChange}
+          currentUser={currentUser}
+          currentUserName={currentUserName}
+          onNavigate={onNavigate}
+        />
 
         {/* Page body */}
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-8">{children}</main>
