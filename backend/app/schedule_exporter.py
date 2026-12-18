@@ -44,12 +44,15 @@ def _write_branch_schedule_sheet(
     fechas: list[date],
     feriados: dict[str, str],
     rows: list[dict[str, Any]],
+    highlight_employee_id: str | None = None,
 ) -> None:
     """Escribe la tabla semanal de una sucursal en la hoja `ws` con título y colores claros."""
     title_font = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
     header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    highlight_font = Font(name="Calibri", size=10, bold=True, color="0F172A")
     title_fill = PatternFill(start_color="1D4ED8", end_color="1D4ED8", fill_type="solid")
     header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
+    fill_highlight = PatternFill(start_color="FEF08A", end_color="FEF08A", fill_type="solid")
     fill_descanso = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
     fill_licencia = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
     fill_reemplazo = PatternFill(start_color="EDE9FE", end_color="EDE9FE", fill_type="solid")
@@ -79,22 +82,32 @@ def _write_branch_schedule_sheet(
     ws.row_dimensions[2].height = 22
 
     for r_idx, emp_row in enumerate(rows, start=3):
-        values = [emp_row["nombre"], emp_row["unidad_negocio"], emp_row["rol"]]
+        is_target = bool(highlight_employee_id and emp_row.get("employee_id") == highlight_employee_id)
+        display_name = f"★ {emp_row['nombre']}" if is_target else emp_row["nombre"]
+        values = [display_name, emp_row["unidad_negocio"], emp_row["rol"]]
         for c in emp_row["cells"]:
             values.append(c["turno"])
         ws.append(values)
-        for c_idx, c in enumerate(emp_row["cells"], start=4):
-            cell = ws.cell(row=r_idx, column=c_idx)
-            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-            tipo = c.get("tipo", "laboral")
-            if tipo == "descanso":
-                cell.fill = fill_descanso
-            elif tipo == "licencia":
-                cell.fill = fill_licencia
-            elif tipo == "reemplazo":
-                cell.fill = fill_reemplazo
-            else:
-                cell.fill = fill_laboral
+        if is_target:
+            for col_i in range(1, len(values) + 1):
+                cell = ws.cell(row=r_idx, column=col_i)
+                cell.fill = fill_highlight
+                cell.font = highlight_font
+                if col_i >= 4:
+                    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        else:
+            for c_idx, c in enumerate(emp_row["cells"], start=4):
+                cell = ws.cell(row=r_idx, column=c_idx)
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+                tipo = c.get("tipo", "laboral")
+                if tipo == "descanso":
+                    cell.fill = fill_descanso
+                elif tipo == "licencia":
+                    cell.fill = fill_licencia
+                elif tipo == "reemplazo":
+                    cell.fill = fill_reemplazo
+                else:
+                    cell.fill = fill_laboral
 
     ws.column_dimensions["A"].width = 24
     ws.column_dimensions["B"].width = 18
@@ -215,6 +228,7 @@ def build_branch_schedule_xlsx(
     rows: list[dict[str, Any]],
     coverage_report: list[dict[str, Any]] | None = None,
     rebalanced_count: int = 0,
+    highlight_employee_id: str | None = None,
 ) -> bytes:
     """Genera el Excel (.xlsx) individual de una sucursal (enviado a empleados de esa sucursal)."""
     wb = Workbook()
@@ -226,7 +240,9 @@ def build_branch_schedule_xlsx(
     if (week_start + timedelta(days=6)).year != week_start.year:
         feriados.update(feriados_argentina(week_start.year + 1))
 
-    _write_branch_schedule_sheet(ws, branch, razon_social, week_start, fechas, feriados, rows)
+    _write_branch_schedule_sheet(
+        ws, branch, razon_social, week_start, fechas, feriados, rows, highlight_employee_id=highlight_employee_id
+    )
 
     ws2 = wb.create_sheet("Cobertura Diaria")
     _append_branch_coverage_block_xlsx(
@@ -298,6 +314,7 @@ def _draw_branch_schedule_pdf_page(
     fechas: list[date],
     feriados: dict[str, str],
     rows: list[dict[str, Any]],
+    highlight_employee_id: str | None = None,
 ) -> None:
     """Dibuja una hoja completa del horario semanal de una sucursal en el PDF."""
     pdf.add_page()
@@ -338,22 +355,32 @@ def _draw_branch_schedule_pdf_page(
             draw_header()
             pdf.set_font("Helvetica", "", 7)
 
+        is_target = bool(highlight_employee_id and emp_row.get("employee_id") == highlight_employee_id)
         pdf.set_text_color(15, 23, 42)
-        pdf.set_fill_color(255, 255, 255)
-        pdf.cell(col_w[0], 6.5, _pdf_safe(emp_row["nombre"])[:25], border=1, align="L", fill=True)
+        if is_target:
+            pdf.set_font("Helvetica", "B", 7.2)
+            pdf.set_fill_color(254, 240, 138)
+        else:
+            pdf.set_font("Helvetica", "", 7)
+            pdf.set_fill_color(255, 255, 255)
+        name_txt = _pdf_safe(f"* {emp_row['nombre']}" if is_target else emp_row["nombre"])[:25]
+        pdf.cell(col_w[0], 6.5, name_txt, border=1, align="L", fill=True)
         pdf.cell(col_w[1], 6.5, _pdf_safe(emp_row["unidad_negocio"])[:18], border=1, align="L", fill=True)
         pdf.cell(col_w[2], 6.5, _pdf_safe(emp_row["rol"])[:19], border=1, align="L", fill=True)
 
         for idx, c in enumerate(emp_row["cells"]):
-            tipo = c.get("tipo", "laboral")
-            if tipo == "descanso":
-                pdf.set_fill_color(241, 245, 249)
-            elif tipo == "licencia":
-                pdf.set_fill_color(254, 243, 199)
-            elif tipo == "reemplazo":
-                pdf.set_fill_color(237, 233, 254)
+            if is_target:
+                pdf.set_fill_color(254, 240, 138)
             else:
-                pdf.set_fill_color(239, 246, 255)
+                tipo = c.get("tipo", "laboral")
+                if tipo == "descanso":
+                    pdf.set_fill_color(241, 245, 249)
+                elif tipo == "licencia":
+                    pdf.set_fill_color(254, 243, 199)
+                elif tipo == "reemplazo":
+                    pdf.set_fill_color(237, 233, 254)
+                else:
+                    pdf.set_fill_color(239, 246, 255)
             pdf.cell(col_w[3 + idx], 6.5, _pdf_safe(c.get("turno", ""))[:17], border=1, align="C", fill=True)
         pdf.ln()
 
@@ -468,6 +495,7 @@ def build_branch_schedule_pdf(
     rows: list[dict[str, Any]],
     coverage_report: list[dict[str, Any]] | None = None,
     rebalanced_count: int = 0,
+    highlight_employee_id: str | None = None,
 ) -> bytes:
     """Genera el PDF individual apaisado de una sucursal (enviado a empleados de esa sucursal)."""
     from fpdf import FPDF
@@ -479,7 +507,9 @@ def build_branch_schedule_pdf(
 
     pdf = FPDF(orientation="L", unit="mm", format="A4")
     pdf.set_auto_page_break(auto=True, margin=10)
-    _draw_branch_schedule_pdf_page(pdf, branch, razon_social, week_start, fechas, feriados, rows)
+    _draw_branch_schedule_pdf_page(
+        pdf, branch, razon_social, week_start, fechas, feriados, rows, highlight_employee_id=highlight_employee_id
+    )
     pdf.ln(4)
     _draw_branch_coverage_pdf_block(
         pdf, branch, razon_social, fechas, feriados, rows, coverage_report, rebalanced_count, include_daily_summary=True

@@ -1360,49 +1360,62 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
             api_base_url=api_base,
         )
 
-        branch_attachments: list[dict[str, Any]] = []
-        if file_format in ("xlsx", "both"):
-            branch_attachments.append(
-                {
-                    "name": f"Horario_{safe_branch}_{date_tag}.xlsx",
-                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    "content_bytes": xlsx_bytes,
-                }
-            )
-        if file_format in ("pdf", "both"):
-            pdf_bytes = build_branch_schedule_pdf(
-                branch,
-                rs,
-                week_start,
-                rows,
-                coverage_report=coverage_report,
-                rebalanced_count=rebalanced_count,
-            )
-            branch_attachments.append(
-                {
-                    "name": f"Horario_{safe_branch}_{date_tag}.pdf",
-                    "content_type": "application/pdf",
-                    "content_bytes": pdf_bytes,
-                }
-            )
-
-        emp_emails = [e["email"] for e in sub_emps if e.get("email") and "@" in str(e.get("email"))]
+        emps_with_email = [e for e in sub_emps if e.get("email") and "@" in str(e.get("email"))]
         emp_phones = [str(e.get("celular") or "") for e in sub_emps if e.get("celular")]
 
         fmt_label = {"xlsx": "Excel (.xlsx)", "pdf": "PDF (.pdf)", "both": "Excel y PDF"}[file_format]
-        email_res = None
-        if cfg["channels"].get("email") and emp_emails:
-            email_res = send_email_acs(
-                to_emails=emp_emails,
-                subject=f"El Luchador · Tu horario semanal ({branch} — desde {week_start.strftime('%d/%m/%Y')})",
-                plain_text=(
-                    f"Hola equipo de {branch},\n\n"
-                    f"Adjuntamos en formato {fmt_label} el horario semanal del {week_start.strftime('%d/%m/%Y')} al "
-                    f"{(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}, incluyendo tus turnos y los de tus compañeros.\n\n"
-                    f"El Luchador · RRHH"
-                ),
-                attachments=branch_attachments,
-            )
+        email_results: list[dict[str, Any]] = []
+        if cfg["channels"].get("email") and emps_with_email:
+            for emp_target in emps_with_email:
+                personal_attachments: list[dict[str, Any]] = []
+                if file_format in ("xlsx", "both"):
+                    emp_xlsx = build_branch_schedule_xlsx(
+                        branch,
+                        rs,
+                        week_start,
+                        rows,
+                        coverage_report=coverage_report,
+                        rebalanced_count=rebalanced_count,
+                        highlight_employee_id=emp_target["id"],
+                    )
+                    personal_attachments.append(
+                        {
+                            "name": f"Horario_{safe_branch}_{date_tag}.xlsx",
+                            "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "content_bytes": emp_xlsx,
+                        }
+                    )
+                if file_format in ("pdf", "both"):
+                    emp_pdf = build_branch_schedule_pdf(
+                        branch,
+                        rs,
+                        week_start,
+                        rows,
+                        coverage_report=coverage_report,
+                        rebalanced_count=rebalanced_count,
+                        highlight_employee_id=emp_target["id"],
+                    )
+                    personal_attachments.append(
+                        {
+                            "name": f"Horario_{safe_branch}_{date_tag}.pdf",
+                            "content_type": "application/pdf",
+                            "content_bytes": emp_pdf,
+                        }
+                    )
+                res_emp = send_email_acs(
+                    to_emails=[str(emp_target["email"]).strip()],
+                    subject=f"El Luchador · Tu horario semanal ({branch} — desde {week_start.strftime('%d/%m/%Y')})",
+                    plain_text=(
+                        f"Hola {emp_target['nombre']},\n\n"
+                        f"Adjuntamos en formato {fmt_label} el horario semanal de {branch} del {week_start.strftime('%d/%m/%Y')} al "
+                        f"{(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}.\n"
+                        f"Tu fila aparece resaltada en amarillo para que ubiques rápidamente tus turnos y los de tus compañeros.\n\n"
+                        f"El Luchador · RRHH"
+                    ),
+                    attachments=personal_attachments,
+                )
+                email_results.append({"employee_id": emp_target["id"], "email": emp_target["email"], **res_emp})
+        email_res = {"sent_count": sum(1 for r in email_results if r.get("sent")), "details": email_results} if email_results else None
 
         wa_res = None
         if cfg["channels"].get("whatsapp") and emp_phones:
@@ -1420,7 +1433,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                 "branch": branch,
                 "razon_social": rs,
                 "employees_count": len(sub_emps),
-                "employee_emails_sent": len(emp_emails),
+                "employee_emails_sent": len(emps_with_email),
                 "format": file_format,
                 "rebalanced_days_off": rebalanced_count,
                 "deficits": deficit_alerts,
