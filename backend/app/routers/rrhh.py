@@ -1291,11 +1291,17 @@ def update_schedule_dispatch_settings(payload: dict[str, Any]):
 
 @router.post("/schedule/dispatch-weekly")
 def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
-    """Genera los horarios semanales (Excel y/o PDF) por sucursal y los adjunta directamente en los correos."""
+    """Genera los horarios semanales (Excel y/o PDF):
+    - Empleados: reciben el archivo de su sucursal adjunto por correo.
+    - Administradores: reciben UN solo Excel unificado (pestañas por sucursal + 'Cobertura Diaria') y/o UN solo PDF unificado,
+      generados exactamente desde la misma matriz semanal para garantizar 100% de coincidencia.
+    """
     from app.notifier import send_email_acs, send_whatsapp_meta
     from app.schedule_exporter import (
         build_branch_schedule_pdf,
         build_branch_schedule_xlsx,
+        build_consolidated_schedule_pdf,
+        build_consolidated_schedule_xlsx,
         next_monday,
         store_schedule_and_get_24h_url,
     )
@@ -1307,12 +1313,13 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
         file_format = "xlsx"
 
     week_start = next_monday()
+    date_tag = week_start.strftime("%d-%m-%Y")
     fechas = [week_start + timedelta(days=i) for i in range(7)]
     all_emps = [e for e in get_all_employees() if (e.get("estado_laboral") or "Activo") != "Desvinculado"]
     api_base = str(body.get("api_base_url") or "").strip()
 
     branches_out: list[dict[str, Any]] = []
-    admin_attachments: list[dict[str, Any]] = []
+    branches_data: list[dict[str, Any]] = []
     admin_emails = get_notification_settings().get("emails", [])
     branch_rules_map = get_branch_rules_settings()
 
@@ -1325,9 +1332,18 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
         rows, coverage_report, deficit_alerts, rebalanced_count = _build_branch_week_with_minima(
             branch, sub_emps, fechas, b_rule
         )
+        # Guardar exactamente la misma matriz calculada para el consolidado de administradores
+        branches_data.append(
+            {
+                "branch": branch,
+                "razon_social": rs,
+                "rows": rows,
+                "coverage_report": coverage_report,
+                "rebalanced_count": rebalanced_count,
+            }
+        )
 
         safe_branch = branch.replace(" ", "_")
-        date_tag = week_start.strftime("%d-%m-%Y")
         xlsx_bytes = build_branch_schedule_xlsx(
             branch,
             rs,
@@ -1369,7 +1385,6 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                     "content_bytes": pdf_bytes,
                 }
             )
-        admin_attachments.extend(branch_attachments)
 
         emp_emails = [e["email"] for e in sub_emps if e.get("email") and "@" in str(e.get("email"))]
         emp_phones = [str(e.get("celular") or "") for e in sub_emps if e.get("celular")]
@@ -1419,13 +1434,43 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
             }
         )
 
-    # Copia resumen a administradores con todos los archivos adjuntos directamente + alertas de cobertura mínima
+    # Generar UN solo Excel consolidado y/o UN solo PDF consolidado para administradores (misma fuente de verdad)
+    admin_attachments: list[dict[str, Any]] = []
+    consolidated_link_info: dict[str, Any] | None = None
+    if branches_data:
+        consolidated_xlsx = build_consolidated_schedule_xlsx(week_start, branches_data)
+        consolidated_link_info = store_schedule_and_get_24h_url(
+            branch="consolidado_todas_sucursales",
+            week_start=week_start,
+            xlsx_bytes=consolidated_xlsx,
+            ttl_hours=24,
+            api_base_url=api_base,
+        )
+        if file_format in ("xlsx", "both"):
+            admin_attachments.append(
+                {
+                    "name": f"Horarios_Consolidado_El_Luchador_{date_tag}.xlsx",
+                    "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "content_bytes": consolidated_xlsx,
+                }
+            )
+        if file_format in ("pdf", "both"):
+            consolidated_pdf = build_consolidated_schedule_pdf(week_start, branches_data)
+            admin_attachments.append(
+                {
+                    "name": f"Horarios_Consolidado_El_Luchador_{date_tag}.pdf",
+                    "content_type": "application/pdf",
+                    "content_bytes": consolidated_pdf,
+                }
+            )
+
+    # Correo resumen a administradores con el archivo consolidado único adjunto
     admin_email_res = None
     if admin_emails and branches_out:
-        fmt_label = {"xlsx": "Excel (.xlsx)", "pdf": "PDF (.pdf)", "both": "Excel (.xlsx) y PDF (.pdf)"}[file_format]
+        fmt_label = {"xlsx": "Excel unificado (.xlsx)", "pdf": "PDF unificado (.pdf)", "both": "Excel y PDF unificados"}[file_format]
         lines = [
-            f"Horarios semanales generados (semana del {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}).",
-            f"Adjuntamos los archivos en formato {fmt_label} para todas las sucursales:\n",
+            f"Horarios semanales consolidados (semana del {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}).",
+            f"Adjuntamos el documento en formato {fmt_label} con una hoja/sección por cada sucursal y la pestaña/sección final de Cobertura Diaria y Dotación Mínima (100% idéntico a lo enviado a los empleados):\n",
         ]
         for b in branches_out:
             status_txt = (
@@ -1440,7 +1485,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
         lines.append("El Luchador · Plataforma RRHH")
         admin_email_res = send_email_acs(
             to_emails=admin_emails,
-            subject=f"El Luchador RRHH · Horarios Semanales Adjuntos ({week_start.strftime('%d/%m/%Y')})",
+            subject=f"El Luchador RRHH · Horarios Consolidados ({week_start.strftime('%d/%m/%Y')})",
             plain_text="\n".join(lines),
             attachments=admin_attachments,
         )
@@ -1451,13 +1496,14 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
         usuario=str(body.get("usuario") or "Sistema (Envío Semanal)"),
         rol=str(body.get("rol") or "Gerente de Recursos Humanos"),
         modulo="Turnos & Feriados",
-        accion=f"Generó y envió horarios semanales adjuntos ({file_format.upper()})",
-        detalle=f"Semana {week_start.strftime('%d/%m/%Y')} — {len(branches_out)} sucursales ({len(admin_attachments)} archivo(s) adjunto(s) por correo).",
+        accion=f"Generó y envió horarios semanales consolidados ({file_format.upper()})",
+        detalle=f"Semana {week_start.strftime('%d/%m/%Y')} — {len(branches_out)} sucursales ({len(admin_attachments)} archivo(s) consolidado(s) adjunto(s) para admins).",
     )
     store.save()
     return {
         "ok": True,
         "week_start": week_start.isoformat(),
+        "consolidated_download_url": consolidated_link_info["url"] if consolidated_link_info else None,
         "branches": branches_out,
         "admin_notified": admin_email_res,
     }

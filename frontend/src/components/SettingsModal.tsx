@@ -75,6 +75,7 @@ export function SettingsModal({
   const [savingSched, setSavingSched] = useState(false);
   const [dispatchingSched, setDispatchingSched] = useState(false);
   const [lastDispatchLinks, setLastDispatchLinks] = useState<any[]>([]);
+  const [consolidatedUrl, setConsolidatedUrl] = useState<string | null>(null);
 
   // Reglas por sucursal
   const [branchRules, setBranchRules] = useState<Record<string, any>>({});
@@ -439,6 +440,7 @@ export function SettingsModal({
                       format: schedCfg.format || 'xlsx',
                     });
                     setLastDispatchLinks(res.branches || []);
+                    setConsolidatedUrl(res.consolidated_download_url || null);
                     toast.success(`Horarios enviados adjuntos por correo (${(res.branches || []).length} sucursales)`);
                   } finally {
                     setDispatchingSched(false);
@@ -451,8 +453,20 @@ export function SettingsModal({
 
             {lastDispatchLinks.length > 0 && (
               <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
-                <div className="font-bold text-emerald-700 dark:text-emerald-300">
-                  Envío completado (archivos adjuntados por correo + copia directa):
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                    Envío completado (consolidado único enviado a admins):
+                  </div>
+                  {consolidatedUrl && (
+                    <a
+                      href={consolidatedUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                    >
+                      Descargar Excel Consolidado
+                    </a>
+                  )}
                 </div>
                 {lastDispatchLinks.map((b) => (
                   <div key={b.branch} className="space-y-0.5 border-b border-emerald-500/15 pb-1.5 last:border-b-0 last:pb-0">

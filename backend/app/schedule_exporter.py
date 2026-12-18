@@ -28,25 +28,24 @@ def next_monday(ref: date | None = None) -> date:
     return base + timedelta(days=days_ahead)
 
 
-def build_branch_schedule_xlsx(
+def _safe_sheet_title(name: str) -> str:
+    """Limpia caracteres inválidos para nombres de hojas de Excel (máx 31 caracteres)."""
+    clean = str(name or "Sucursal")
+    for ch in ("[", "]", "*", "?", "/", "\\", ":"):
+        clean = clean.replace(ch, "-")
+    return clean.strip()[:31] or "Sucursal"
+
+
+def _write_branch_schedule_sheet(
+    ws: Any,
     branch: str,
     razon_social: str,
     week_start: date,
+    fechas: list[date],
+    feriados: dict[str, str],
     rows: list[dict[str, Any]],
-    coverage_report: list[dict[str, Any]] | None = None,
-    rebalanced_count: int = 0,
-) -> bytes:
-    """Genera un Excel (.xlsx) profesional con el horario semanal (lunes a domingo) de toda la sucursal."""
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Horarios Semana"
-
-    fechas = [week_start + timedelta(days=i) for i in range(7)]
-    feriados = feriados_argentina(week_start.year)
-    if (week_start + timedelta(days=6)).year != week_start.year:
-        feriados.update(feriados_argentina(week_start.year + 1))
-
-    # Estilos
+) -> None:
+    """Escribe la tabla semanal de una sucursal en la hoja `ws` con título y colores claros."""
     title_font = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
     header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
     title_fill = PatternFill(start_color="1D4ED8", end_color="1D4ED8", fill_type="solid")
@@ -56,7 +55,6 @@ def build_branch_schedule_xlsx(
     fill_reemplazo = PatternFill(start_color="EDE9FE", end_color="EDE9FE", fill_type="solid")
     fill_laboral = PatternFill(start_color="EFF6FF", end_color="EFF6FF", fill_type="solid")
 
-    # Título
     ws.merge_cells("A1:J1")
     ws["A1"] = (
         f"EL LUCHADOR · Horarios Semanales — Sucursal {branch} ({razon_social}) "
@@ -98,31 +96,63 @@ def build_branch_schedule_xlsx(
             else:
                 cell.fill = fill_laboral
 
-    # Anchos de columna
     ws.column_dimensions["A"].width = 24
     ws.column_dimensions["B"].width = 18
     ws.column_dimensions["C"].width = 18
     for col_letter in ["D", "E", "F", "G", "H", "I", "J"]:
         ws.column_dimensions[col_letter].width = 20
 
-    # Hoja 2: Cobertura vs. Dotación Mínima por Área (Lun–Dom) + Resumen Diario
-    ws2 = wb.create_sheet("Cobertura vs Mínimo")
+
+def _append_branch_coverage_block_xlsx(
+    ws2: Any,
+    branch: str,
+    razon_social: str,
+    fechas: list[date],
+    feriados: dict[str, str],
+    rows: list[dict[str, Any]],
+    coverage_report: list[dict[str, Any]] | None = None,
+    rebalanced_count: int = 0,
+) -> None:
+    """Agrega un bloque claramente titulado de Cobertura vs Mínimo + Resumen Diario para una sucursal."""
+    banner_font = Font(name="Calibri", size=12, bold=True, color="FFFFFF")
+    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    banner_fill = PatternFill(start_color="1D4ED8", end_color="1D4ED8", fill_type="solid")
+    sub_fill = PatternFill(start_color="334155", end_color="334155", fill_type="solid")
+    header_fill = PatternFill(start_color="0F172A", end_color="0F172A", fill_type="solid")
     fill_ok = PatternFill(start_color="DCFCE7", end_color="DCFCE7", fill_type="solid")
     fill_deficit = PatternFill(start_color="FEE2E2", end_color="FEE2E2", fill_type="solid")
 
+    start_row = ws2.max_row + (2 if ws2.max_row > 1 or ws2["A1"].value is not None else 0)
+    if start_row < 1:
+        start_row = 1
+
+    # Banner principal de la sucursal
+    ws2.merge_cells(start_row=start_row, start_column=1, end_row=start_row, end_column=10)
+    bcell = ws2.cell(row=start_row, column=1)
+    bcell.value = (
+        f"SUCURSAL {branch.upper()} ({razon_social}) — Cobertura Diaria y Control de Dotación Mínima "
+        f"| Francos rebalanceados: {rebalanced_count}"
+    )
+    bcell.font = banner_font
+    bcell.fill = banner_fill
+    bcell.alignment = Alignment(horizontal="left", vertical="center")
+    ws2.row_dimensions[start_row].height = 24
+
+    # Cuadro 1: Cobertura vs Mínimo por Área (Lun–Dom)
     if coverage_report:
-        cov_headers = ["Área / Unidad", "Mínimo Requerido"] + [
+        cov_header_row = start_row + 1
+        cov_headers = [f"Área / Unidad ({branch})", "Mínimo Req."] + [
             f"{DIAS_SEMANA[d.weekday()][:3]} {d.strftime('%d/%m')}" for d in fechas
         ] + ["Estado Semana"]
-        ws2.append(cov_headers)
-        for col_idx in range(1, len(cov_headers) + 1):
-            cell = ws2.cell(row=1, column=col_idx)
-            cell.font = header_font
-            cell.fill = header_fill
-            cell.alignment = Alignment(horizontal="center", vertical="center")
-        ws2.row_dimensions[1].height = 22
+        for col_idx, val in enumerate(cov_headers, start=1):
+            c = ws2.cell(row=cov_header_row, column=col_idx, value=val)
+            c.font = header_font
+            c.fill = header_fill
+            c.alignment = Alignment(horizontal="center", vertical="center")
+        ws2.row_dimensions[cov_header_row].height = 20
 
-        for r_idx, area_cov in enumerate(coverage_report, start=2):
+        cur_row = cov_header_row + 1
+        for area_cov in coverage_report:
             min_req = int(area_cov["minimo"])
             dias_vals = area_cov["dias"]
             all_ok = all(d_info["cumple"] for d_info in dias_vals)
@@ -130,29 +160,34 @@ def build_branch_schedule_xlsx(
                 f"{d_info['activos']} / {min_req}" + ("" if d_info["cumple"] else f" (Faltan {d_info['deficit']})")
                 for d_info in dias_vals
             ] + ["OK" if all_ok else "CON DÉFICIT"]
-            ws2.append(row_vals)
-            for c_idx, d_info in enumerate(dias_vals, start=3):
-                cell = ws2.cell(row=r_idx, column=c_idx)
-                cell.alignment = Alignment(horizontal="center", vertical="center")
-                cell.fill = fill_ok if d_info["cumple"] else fill_deficit
-            st_cell = ws2.cell(row=r_idx, column=len(cov_headers))
-            st_cell.alignment = Alignment(horizontal="center", vertical="center")
-            st_cell.fill = fill_ok if all_ok else fill_deficit
+            for col_idx, val in enumerate(row_vals, start=1):
+                cell = ws2.cell(row=cur_row, column=col_idx, value=val)
+                if col_idx >= 2:
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+                if 3 <= col_idx <= 9:
+                    cell.fill = fill_ok if dias_vals[col_idx - 3]["cumple"] else fill_deficit
+                elif col_idx == 10:
+                    cell.fill = fill_ok if all_ok else fill_deficit
+            cur_row += 1
 
-        ws2.append([])
-        ws2.append([
-            "Nota:",
-            f"Regla operativa aplicada: registros 'Sin identificar' o 'Posible duplicado' no cuentan como cobertura real. "
-            f"Francos rotativos reacomodados automáticamente para proteger mínimos: {rebalanced_count}.",
-        ])
-        ws2.append([])
+    # Cuadro 2: Resumen Diario de Sucursal
+    daily_title_row = ws2.max_row + 1
+    ws2.merge_cells(start_row=daily_title_row, start_column=1, end_row=daily_title_row, end_column=5)
+    dt_cell = ws2.cell(row=daily_title_row, column=1, value=f"Resumen Diario — Sucursal {branch} ({razon_social})")
+    dt_cell.font = header_font
+    dt_cell.fill = sub_fill
+    dt_cell.alignment = Alignment(horizontal="left", vertical="center")
+    ws2.row_dimensions[daily_title_row].height = 20
 
-    start_daily = ws2.max_row + 1
-    ws2.append(["Día", "Fecha", "Activos Validados", "En Descanso / Licencia", "Feriado AR"])
-    for col_idx in range(1, 6):
-        cell = ws2.cell(row=start_daily, column=col_idx)
-        cell.font = header_font
-        cell.fill = header_fill
+    daily_header_row = daily_title_row + 1
+    daily_headers = ["Día", "Fecha", "Activos Validados", "En Descanso / Licencia", "Feriado AR"]
+    for col_idx, val in enumerate(daily_headers, start=1):
+        c = ws2.cell(row=daily_header_row, column=col_idx, value=val)
+        c.font = header_font
+        c.fill = header_fill
+        c.alignment = Alignment(horizontal="center", vertical="center")
+
+    cur_d_row = daily_header_row + 1
     for i, d in enumerate(fechas):
         activos = sum(
             1
@@ -161,10 +196,87 @@ def build_branch_schedule_xlsx(
             and r.get("estado_validacion") not in ("Sin identificar", "Posible duplicado")
         )
         inactivos = len(rows) - activos
-        ws2.append([DIAS_SEMANA[d.weekday()], d.strftime("%d/%m/%Y"), activos, inactivos, feriados.get(d.isoformat(), "—")])
+        vals = [DIAS_SEMANA[d.weekday()], d.strftime("%d/%m/%Y"), activos, inactivos, feriados.get(d.isoformat(), "—")]
+        for col_idx, val in enumerate(vals, start=1):
+            c = ws2.cell(row=cur_d_row, column=col_idx, value=val)
+            if col_idx >= 2:
+                c.alignment = Alignment(horizontal="center", vertical="center")
+        cur_d_row += 1
+
     for col_letter in ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]:
         ws2.column_dimensions[col_letter].width = 18
-    ws2.column_dimensions["A"].width = 24
+    ws2.column_dimensions["A"].width = 26
+
+
+def build_branch_schedule_xlsx(
+    branch: str,
+    razon_social: str,
+    week_start: date,
+    rows: list[dict[str, Any]],
+    coverage_report: list[dict[str, Any]] | None = None,
+    rebalanced_count: int = 0,
+) -> bytes:
+    """Genera el Excel (.xlsx) individual de una sucursal (enviado a empleados de esa sucursal)."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = _safe_sheet_title(branch)
+
+    fechas = [week_start + timedelta(days=i) for i in range(7)]
+    feriados = feriados_argentina(week_start.year)
+    if (week_start + timedelta(days=6)).year != week_start.year:
+        feriados.update(feriados_argentina(week_start.year + 1))
+
+    _write_branch_schedule_sheet(ws, branch, razon_social, week_start, fechas, feriados, rows)
+
+    ws2 = wb.create_sheet("Cobertura Diaria")
+    _append_branch_coverage_block_xlsx(
+        ws2, branch, razon_social, fechas, feriados, rows, coverage_report, rebalanced_count
+    )
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def build_consolidated_schedule_xlsx(
+    week_start: date,
+    branches_data: list[dict[str, Any]],
+) -> bytes:
+    """Genera UN solo Excel unificado para administradores:
+    - Una pestaña por sucursal (con el nombre exacto de la sucursal y los mismos horarios que reciben los empleados).
+    - Una última pestaña 'Cobertura Diaria' con los cuadros claramente titulados de cada sucursal.
+    """
+    wb = Workbook()
+    fechas = [week_start + timedelta(days=i) for i in range(7)]
+    feriados = feriados_argentina(week_start.year)
+    if (week_start + timedelta(days=6)).year != week_start.year:
+        feriados.update(feriados_argentina(week_start.year + 1))
+
+    for idx, b in enumerate(branches_data):
+        ws = wb.active if idx == 0 else wb.create_sheet()
+        ws.title = _safe_sheet_title(b["branch"])
+        _write_branch_schedule_sheet(
+            ws,
+            b["branch"],
+            b["razon_social"],
+            week_start,
+            fechas,
+            feriados,
+            b["rows"],
+        )
+
+    ws_cov = wb.create_sheet("Cobertura Diaria")
+    for b in branches_data:
+        _append_branch_coverage_block_xlsx(
+            ws_cov,
+            b["branch"],
+            b["razon_social"],
+            fechas,
+            feriados,
+            b["rows"],
+            b.get("coverage_report"),
+            b.get("rebalanced_count", 0),
+        )
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -178,27 +290,17 @@ def _pdf_safe(text: Any) -> str:
     return s.encode("latin-1", errors="replace").decode("latin-1")
 
 
-def build_branch_schedule_pdf(
+def _draw_branch_schedule_pdf_page(
+    pdf: Any,
     branch: str,
     razon_social: str,
     week_start: date,
+    fechas: list[date],
+    feriados: dict[str, str],
     rows: list[dict[str, Any]],
-    coverage_report: list[dict[str, Any]] | None = None,
-    rebalanced_count: int = 0,
-) -> bytes:
-    """Genera un PDF apaisado (A4 Landscape) con el horario semanal y el control de dotación mínima por área."""
-    from fpdf import FPDF
-
-    fechas = [week_start + timedelta(days=i) for i in range(7)]
-    feriados = feriados_argentina(week_start.year)
-    if (week_start + timedelta(days=6)).year != week_start.year:
-        feriados.update(feriados_argentina(week_start.year + 1))
-
-    pdf = FPDF(orientation="L", unit="mm", format="A4")
-    pdf.set_auto_page_break(auto=True, margin=10)
+) -> None:
+    """Dibuja una hoja completa del horario semanal de una sucursal en el PDF."""
     pdf.add_page()
-
-    # Encabezado azul
     pdf.set_fill_color(29, 78, 216)
     pdf.set_text_color(255, 255, 255)
     pdf.set_font("Helvetica", "B", 12)
@@ -209,7 +311,6 @@ def build_branch_schedule_pdf(
     pdf.cell(0, 10, title, ln=True, fill=True, align="L")
     pdf.ln(3)
 
-    # Anchos de columna (A4 landscape = 297mm - 20mm márgenes = 277mm)
     col_w = [38, 28, 29] + [26] * 7
     headers = ["Trabajador", "Unidad / Area", "Puesto"] + [
         _pdf_safe(f"{DIAS_SEMANA[d.weekday()][:3]} {d.strftime('%d/%m')}" + (" *" if d.isoformat() in feriados else ""))
@@ -229,6 +330,11 @@ def build_branch_schedule_pdf(
     for emp_row in rows:
         if pdf.get_y() > 186:
             pdf.add_page()
+            pdf.set_fill_color(29, 78, 216)
+            pdf.set_text_color(255, 255, 255)
+            pdf.set_font("Helvetica", "B", 10)
+            pdf.cell(0, 7, _pdf_safe(f"Sucursal {branch} ({razon_social}) - Continuacion"), ln=True, fill=True)
+            pdf.ln(1)
             draw_header()
             pdf.set_font("Helvetica", "", 7)
 
@@ -251,28 +357,43 @@ def build_branch_schedule_pdf(
             pdf.cell(col_w[3 + idx], 6.5, _pdf_safe(c.get("turno", ""))[:17], border=1, align="C", fill=True)
         pdf.ln()
 
-    # Tabla de Cobertura vs. Dotación Mínima por Área
+
+def _draw_branch_coverage_pdf_block(
+    pdf: Any,
+    branch: str,
+    razon_social: str,
+    fechas: list[date],
+    feriados: dict[str, str],
+    rows: list[dict[str, Any]],
+    coverage_report: list[dict[str, Any]] | None = None,
+    rebalanced_count: int = 0,
+    include_daily_summary: bool = True,
+) -> None:
+    """Dibuja el bloque de Cobertura vs Mínimo + Resumen Diario claramente titulado con la sucursal."""
+    estimated_height = 24 + (len(coverage_report or []) * 7) + (28 if include_daily_summary else 0)
+    if pdf.get_y() + estimated_height > 195:
+        pdf.add_page()
+
+    pdf.set_fill_color(29, 78, 216)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 9)
+    pdf.cell(
+        0,
+        7.5,
+        _pdf_safe(
+            f"COBERTURA DIARIA Y DOTACION MINIMA - SUCURSAL {branch.upper()} ({razon_social}) "
+            f"| Francos rebalanceados: {rebalanced_count}"
+        ),
+        ln=True,
+        fill=True,
+    )
+
     if coverage_report:
-        pdf.ln(5)
-        if pdf.get_y() > 160:
-            pdf.add_page()
-        pdf.set_fill_color(30, 41, 59)
-        pdf.set_text_color(255, 255, 255)
-        pdf.set_font("Helvetica", "B", 8.5)
-        pdf.cell(
-            0,
-            7,
-            _pdf_safe(
-                f"CONTROL DE DOTACION MINIMA POR AREA (Sucursal {branch}) - "
-                f"Francos rotativos balanceados: {rebalanced_count}"
-            ),
-            ln=True,
-            fill=True,
-        )
         cov_w = [66, 29] + [26] * 7
         pdf.set_fill_color(15, 23, 42)
+        pdf.set_text_color(255, 255, 255)
         pdf.set_font("Helvetica", "B", 7.5)
-        cov_heads = ["Area / Unidad", "Minimo Req."] + [
+        cov_heads = [_pdf_safe(f"Area / Unidad ({branch})"), "Minimo Req."] + [
             _pdf_safe(f"{DIAS_SEMANA[d.weekday()][:3]} {d.strftime('%d/%m')}") for d in fechas
         ]
         for w, h in zip(cov_w, cov_heads):
@@ -295,6 +416,138 @@ def build_branch_schedule_pdf(
                     lbl = f"{d_info['activos']}/{min_req} (-{d_info['deficit']})"
                 pdf.cell(cov_w[2 + idx], 6.5, _pdf_safe(lbl), border=1, align="C", fill=True)
             pdf.ln()
+
+    if include_daily_summary:
+        pdf.ln(1.5)
+        sum_w = [66, 29] + [26] * 7
+        pdf.set_fill_color(51, 65, 85)
+        pdf.set_text_color(255, 255, 255)
+        pdf.set_font("Helvetica", "B", 7.5)
+        pdf.cell(sum_w[0], 6, _pdf_safe(f"Resumen Diario - Sucursal {branch}"), border=1, align="L", fill=True)
+        pdf.cell(sum_w[1], 6, "Totales", border=1, align="C", fill=True)
+        for d in fechas:
+            lbl = _pdf_safe(f"{DIAS_SEMANA[d.weekday()][:3]} {d.strftime('%d/%m')}" + ("*" if d.isoformat() in feriados else ""))
+            pdf.cell(sum_w[2], 6, lbl, border=1, align="C", fill=True)
+        pdf.ln()
+
+        activos_por_dia = []
+        inactivos_por_dia = []
+        for i in range(len(fechas)):
+            act = sum(
+                1
+                for r in rows
+                if r["cells"][i]["tipo"] in ("laboral", "reemplazo")
+                and r.get("estado_validacion") not in ("Sin identificar", "Posible duplicado")
+            )
+            activos_por_dia.append(act)
+            inactivos_por_dia.append(len(rows) - act)
+
+        pdf.set_font("Helvetica", "", 7.5)
+        pdf.set_text_color(15, 23, 42)
+        pdf.set_fill_color(239, 246, 255)
+        pdf.cell(sum_w[0], 6, _pdf_safe(f"Activos Validados ({branch})"), border=1, align="L", fill=True)
+        pdf.cell(sum_w[1], 6, str(len(rows)) + " emp.", border=1, align="C", fill=True)
+        for act in activos_por_dia:
+            pdf.cell(sum_w[2], 6, str(act), border=1, align="C", fill=True)
+        pdf.ln()
+
+        pdf.set_fill_color(241, 245, 249)
+        pdf.cell(sum_w[0], 6, _pdf_safe(f"Descanso / Licencia ({branch})"), border=1, align="L", fill=True)
+        pdf.cell(sum_w[1], 6, "-", border=1, align="C", fill=True)
+        for ina in inactivos_por_dia:
+            pdf.cell(sum_w[2], 6, str(ina), border=1, align="C", fill=True)
+        pdf.ln()
+
+    pdf.ln(4)
+
+
+def build_branch_schedule_pdf(
+    branch: str,
+    razon_social: str,
+    week_start: date,
+    rows: list[dict[str, Any]],
+    coverage_report: list[dict[str, Any]] | None = None,
+    rebalanced_count: int = 0,
+) -> bytes:
+    """Genera el PDF individual apaisado de una sucursal (enviado a empleados de esa sucursal)."""
+    from fpdf import FPDF
+
+    fechas = [week_start + timedelta(days=i) for i in range(7)]
+    feriados = feriados_argentina(week_start.year)
+    if (week_start + timedelta(days=6)).year != week_start.year:
+        feriados.update(feriados_argentina(week_start.year + 1))
+
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=10)
+    _draw_branch_schedule_pdf_page(pdf, branch, razon_social, week_start, fechas, feriados, rows)
+    pdf.ln(4)
+    _draw_branch_coverage_pdf_block(
+        pdf, branch, razon_social, fechas, feriados, rows, coverage_report, rebalanced_count, include_daily_summary=True
+    )
+
+    raw = pdf.output(dest="S")
+    return bytes(raw) if isinstance(raw, (bytes, bytearray)) else raw.encode("latin-1")
+
+
+def build_consolidated_schedule_pdf(
+    week_start: date,
+    branches_data: list[dict[str, Any]],
+) -> bytes:
+    """Genera UN solo PDF unificado para administradores:
+    - Hojas de horarios con título por sucursal (idénticas a las que reciben los empleados).
+    - Sección final de Cobertura Diaria y Dotación Mínima con cuadros titulados por cada sucursal.
+    """
+    from fpdf import FPDF
+
+    fechas = [week_start + timedelta(days=i) for i in range(7)]
+    feriados = feriados_argentina(week_start.year)
+    if (week_start + timedelta(days=6)).year != week_start.year:
+        feriados.update(feriados_argentina(week_start.year + 1))
+
+    pdf = FPDF(orientation="L", unit="mm", format="A4")
+    pdf.set_auto_page_break(auto=True, margin=10)
+
+    # 1. Hojas de horarios por sucursal
+    for b in branches_data:
+        _draw_branch_schedule_pdf_page(
+            pdf,
+            b["branch"],
+            b["razon_social"],
+            week_start,
+            fechas,
+            feriados,
+            b["rows"],
+        )
+
+    # 2. Sección final: Cobertura Diaria consolidada con títulos por sucursal
+    pdf.add_page()
+    pdf.set_fill_color(15, 23, 42)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(
+        0,
+        10,
+        _pdf_safe(
+            f"EL LUCHADOR - COBERTURA DIARIA Y DOTACION MINIMA (TODAS LAS SUCURSALES) "
+            f"| {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}"
+        ),
+        ln=True,
+        fill=True,
+    )
+    pdf.ln(3)
+
+    for b in branches_data:
+        _draw_branch_coverage_pdf_block(
+            pdf,
+            b["branch"],
+            b["razon_social"],
+            fechas,
+            feriados,
+            b["rows"],
+            b.get("coverage_report"),
+            b.get("rebalanced_count", 0),
+            include_daily_summary=True,
+        )
 
     raw = pdf.output(dest="S")
     return bytes(raw) if isinstance(raw, (bytes, bytearray)) else raw.encode("latin-1")
