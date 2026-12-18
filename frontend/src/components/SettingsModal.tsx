@@ -182,8 +182,7 @@ export function SettingsModal({
                       })
                       .catch(() => {});
                   } finally {
-                    const redirectAfter = encodeURIComponent('/.auth/login/aad?prompt=select_account&post_login_redirect_uri=/');
-                    window.location.replace(`/.auth/logout?post_logout_redirect_uri=${redirectAfter}`);
+                    window.location.replace('/.auth/logout?post_logout_redirect_uri=/');
                   }
                 }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-500/25 dark:text-rose-400 cursor-pointer disabled:opacity-60"
