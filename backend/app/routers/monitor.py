@@ -38,8 +38,9 @@ def get_absenteeism_monitor(
     db = SessionLocal()
     try:
         q = db.query(AusentismoEventoSQL)
-        if not include_simulated:
-            q=q.filter(AusentismoEventoSQL.es_simulacion==0)
+        has_real = q.filter(AusentismoEventoSQL.es_simulacion == 0).count() > 0
+        if not include_simulated and has_real:
+            q = q.filter(AusentismoEventoSQL.es_simulacion == 0)
         if razon_social and razon_social!="Todas":q=q.filter(AusentismoEventoSQL.razon_social==razon_social)
         if local and local!="Todas":q=q.filter(AusentismoEventoSQL.local==local)
         if mes:q=q.filter(AusentismoEventoSQL.mes==mes)
@@ -88,7 +89,10 @@ def get_sanitary_certificates(
                 if not prev or doc.fecha_vencimiento > prev:
                     docs_libreta_venc[doc.employee_id] = doc.fecha_vencimiento
 
-        q = db.query(LibretaSanitariaSQL).filter(LibretaSanitariaSQL.es_simulacion == 0)
+        q = db.query(LibretaSanitariaSQL)
+        has_real_lib = q.filter(LibretaSanitariaSQL.es_simulacion == 0).count() > 0
+        if has_real_lib:
+            q = q.filter(LibretaSanitariaSQL.es_simulacion == 0)
         if razon_social and razon_social != "Todas":
             q = q.filter(LibretaSanitariaSQL.razon_social == razon_social)
         if local and local != "Todas":

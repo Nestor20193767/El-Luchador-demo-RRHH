@@ -105,9 +105,9 @@ export function DashboardPage({
       accent: 'text-emerald-600 bg-emerald-500/10 dark:text-emerald-400',
     },
     {
-      label: 'Cobertura confirmada hoy',
+      label: 'Cobertura Operativa Hoy',
       value: `${data.cobertura_operativa_pct}%`,
-      sub: `${data.vacaciones_pendientes} pend. · ${data.vacaciones_aprobadas} aprobadas`,
+      sub: `Confirmada ${(data as any).cobertura_confirmada_pct ?? data.cobertura_operativa_pct}% · Proyectada ${(data as any).cobertura_proyectada_pct ?? data.cobertura_operativa_pct}%`,
       icon: CalendarCheck2,
       accent: 'text-violet-600 bg-violet-500/10 dark:text-violet-400',
     },

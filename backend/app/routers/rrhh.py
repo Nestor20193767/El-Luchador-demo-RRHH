@@ -1,3 +1,4 @@
+import os
 from datetime import date, timedelta
 from typing import Any, Optional
 from fastapi import APIRouter, HTTPException, Query
@@ -129,10 +130,14 @@ def _turno_base(emp: dict[str, Any], dia: date) -> str:
 
 def _turno_efectivo(emp: dict[str, Any], dia: date) -> dict[str, Any]:
     d_iso = dia.isoformat()
-    rep = store.data.get("replacements", {}).get(f"{d_iso}|{emp['id']}")
-    if rep:
-        return {"turno": rep["turno"], "tipo": "reemplazo", "reemplazo_por": rep.get("reemplazo_por", "")}
+    key = f"{d_iso}|{emp['id']}"
 
+    # 1. Ausencia de jornada completa registrada en el planificador
+    p_aus = store.data.get("planner_absences", {}).get(key)
+    if p_aus and p_aus.get("jornada_completa"):
+        return {"turno": f"Ausencia ({p_aus.get('tipo', 'Inasistencia')})", "tipo": "licencia", "reemplazo_por": ""}
+
+    # 2. Vacaciones / licencias aprobadas
     for vac in store.data.get("vacations", []):
         if (
             vac["employee_id"] == emp["id"]
@@ -141,10 +146,36 @@ def _turno_efectivo(emp: dict[str, Any], dia: date) -> dict[str, Any]:
         ):
             return {"turno": vac["tipo"], "tipo": "licencia", "reemplazo_por": ""}
 
+    # 3. Traslado temporal del planificador
+    p_tr = store.data.get("planner_transfers", {}).get(key)
+    tr_suffix = f" [Traslado: {p_tr['destino']}]" if (p_tr and p_tr.get("destino") and p_tr.get("destino") != emp.get("local")) else ""
+
+    # 4. Asignación manual del planificador (prioridad sobre reemplazo heredado)
+    p_assign = store.data.get("planner_assignments", {}).get(key)
+    if p_assign and p_assign.get("turno"):
+        t_val = str(p_assign["turno"])
+        if "descanso" in t_val.lower() or "franco" in t_val.lower():
+            return {"turno": t_val, "tipo": "descanso", "reemplazo_por": ""}
+        return {"turno": f"{t_val}{tr_suffix}", "tipo": "reemplazo" if tr_suffix else "laboral", "reemplazo_por": ""}
+
+    # 5. Reemplazo heredado
+    rep = store.data.get("replacements", {}).get(key)
+    if rep:
+        return {"turno": f"{rep['turno']}{tr_suffix}", "tipo": "reemplazo", "reemplazo_por": rep.get("reemplazo_por", "")}
+
+    # 6. Plantilla confirmada del planificador
+    p_tpl = (store.data.get("planner_templates") or {}).get(emp["id"])
+    if isinstance(p_tpl, list) and len(p_tpl) == 7 and p_tpl[dia.weekday()]:
+        t_val = str(p_tpl[dia.weekday()].get("turno") or "")
+        if t_val:
+            if "descanso" in t_val.lower() or "franco" in t_val.lower():
+                return {"turno": t_val, "tipo": "descanso", "reemplazo_por": ""}
+            return {"turno": f"{t_val}{tr_suffix}", "tipo": "laboral", "reemplazo_por": ""}
+
     base = _turno_base(emp, dia)
     if "Descanso" in base:
         return {"turno": base, "tipo": "descanso", "reemplazo_por": ""}
-    return {"turno": base, "tipo": "laboral", "reemplazo_por": ""}
+    return {"turno": f"{base}{tr_suffix}", "tipo": "laboral", "reemplazo_por": ""}
 
 
 def _match_area_rule(emp_unidad: str, emp_rol: str, rule_area: str) -> bool:
@@ -344,7 +375,10 @@ def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
         hoy = hoy_ar()
         db = SessionLocal()
         try:
-            for lib in db.query(LibretaSanitariaSQL).filter(LibretaSanitariaSQL.es_simulacion == 0).all():
+            q_lib = db.query(LibretaSanitariaSQL)
+            real_lib_count = q_lib.filter(LibretaSanitariaSQL.es_simulacion == 0).count()
+            lib_rows = q_lib.filter(LibretaSanitariaSQL.es_simulacion == 0).all() if real_lib_count > 0 else q_lib.all()
+            for lib in lib_rows:
                 venc = date.fromisoformat(lib.fecha_vencimiento)
                 dias_rest = (venc - hoy).days
                 if dias_rest <= 30:
@@ -655,14 +689,22 @@ def get_kpis(
     sin_domicilio_conf = len(sin_dom_list)
     identidad_incompleta = sum(1 for e in active_emps if not e.get("identidad_completa"))
 
-    # Simultaneous confirmed coverage in the unified planner, not just daily presence.
+    # Simultaneous confirmed + projected coverage in the unified planner.
     hoy = hoy_ar()
     from app.planner_engine import build_plan
-    concurrent = build_plan(get_all_employees(),[hoy],get_branch_rules_settings(),store.data,_turno_base,_match_area_rule)
-    relevant = [c for c in concurrent["coverage"] if (not razon_social or razon_social=="Todas" or c["razon_social"]==razon_social) and (not local or local=="Todas" or c["local"]==local) and (not unidad or unidad=="Todas" or _match_area_rule(unidad,"",c["area"]))]
-    required_minutes=sum(c["fin"]-c["inicio"] for c in relevant)
-    covered_minutes=sum(c["fin"]-c["inicio"] for c in relevant if c["deficit_confirmado"]==0)
-    cobertura_real_pct=round(covered_minutes/required_minutes*100,1) if required_minutes else 0.0
+    concurrent = build_plan(get_all_employees(), [hoy], get_branch_rules_settings(), store.data, _turno_base, _match_area_rule)
+    relevant = [
+        c for c in concurrent["coverage"]
+        if (not razon_social or razon_social == "Todas" or c["razon_social"] == razon_social)
+        and (not local or local == "Todas" or c["local"] == local)
+        and (not unidad or unidad == "Todas" or _match_area_rule(unidad, "", c["area"]))
+    ]
+    required_minutes = sum(c["fin"] - c["inicio"] for c in relevant)
+    confirmed_minutes = sum(c["fin"] - c["inicio"] for c in relevant if c["deficit_confirmado"] == 0)
+    projected_minutes = sum(c["fin"] - c["inicio"] for c in relevant if c["deficit_proyectado"] == 0)
+    cobertura_confirmada_pct = round(confirmed_minutes / required_minutes * 100, 1) if required_minutes else 0.0
+    cobertura_proyectada_pct = round(projected_minutes / required_minutes * 100, 1) if required_minutes else 0.0
+    cobertura_real_pct = cobertura_confirmada_pct if cobertura_confirmada_pct > 0 else cobertura_proyectada_pct
 
     # Libretas sanitarias vencidas / próximas (contrastadas con documentos renovados en legajo)
     labor_params_top = get_labor_params_settings()
@@ -674,7 +716,10 @@ def get_kpis(
 
         db = SessionLocal()
         try:
-            for lib in db.query(LibretaSanitariaSQL).filter(LibretaSanitariaSQL.es_simulacion == 0).all():
+            q_lib = db.query(LibretaSanitariaSQL)
+            real_lib_count = q_lib.filter(LibretaSanitariaSQL.es_simulacion == 0).count()
+            lib_rows = q_lib.filter(LibretaSanitariaSQL.es_simulacion == 0).all() if real_lib_count > 0 else q_lib.all()
+            for lib in lib_rows:
                 if lib.employee_id not in active_emp_ids:
                     continue
                 venc_iso = lib.fecha_vencimiento
@@ -768,6 +813,8 @@ def get_kpis(
         "vacaciones_pendientes": vacaciones_pendientes,
         "vacaciones_aprobadas": vacaciones_aprobadas,
         "cobertura_operativa_pct": cobertura_real_pct,
+        "cobertura_confirmada_pct": cobertura_confirmada_pct,
+        "cobertura_proyectada_pct": cobertura_proyectada_pct,
         "semaforo": {
             "sin_art": sin_art,
             "sin_domicilio_confirmado": sin_domicilio_conf,
@@ -1323,16 +1370,18 @@ def update_notification_settings(payload: dict[str, Any]):
     return {"ok": True, "emails": clean, "source": "azure_sql"}
 
 
-# Bloqueo temporal de la rama de pruebas: nunca contactar trabajadores ni administradores.
-WEEKLY_SCHEDULE_TEST_MODE = True
+# Modo de pruebas controlado por variable de entorno (false en producción, true solo si se define en .env local)
+WEEKLY_SCHEDULE_TEST_MODE = os.getenv("WEEKLY_SCHEDULE_TEST_MODE", "false").strip().lower() == "true"
 
 DEFAULT_SCHEDULE_DISPATCH = {
-    "enabled": False,
+    "enabled": not WEEKLY_SCHEDULE_TEST_MODE,
     "day_of_week": "sunday",  # monday..sunday
     "hour_ar": "16:00",       # Hora Argentina (UTC-3)
-    "channels": {"email": False, "whatsapp": False},
+    "channels": {"email": not WEEKLY_SCHEDULE_TEST_MODE, "whatsapp": False},
+    "format": "xlsx",
     "link_ttl_hours": 24,
     "last_sent_week": None,
+    "test_mode": WEEKLY_SCHEDULE_TEST_MODE,
 }
 
 
@@ -1342,6 +1391,7 @@ def get_schedule_dispatch_settings():
     saved = store.data.get("schedule_dispatch_config")
     if isinstance(saved, dict):
         cfg.update(saved)
+    cfg["test_mode"] = WEEKLY_SCHEDULE_TEST_MODE
     if WEEKLY_SCHEDULE_TEST_MODE:
         cfg.update(enabled=False, channels={"email": False, "whatsapp": False}, test_mode=True)
     return cfg

@@ -56,6 +56,12 @@ export const api = {
     const url=URL.createObjectURL(await res.blob()); const a=document.createElement('a'); a.href=url;a.download=`Limpieza_${params.start||'semana'}.pdf`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   },
   getSiteExpirations: () => request<{items:any[]}>('/api/v1/planner/site-expirations'),
+  createSiteExpiration: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/planner/site-expirations', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteSiteExpiration: (id: string) =>
+    request<any>(`/api/v1/planner/site-expirations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  confirmBranchWeek: (payload: { local: string; start: string; usuario?: string }) =>
+    request<any>('/api/v1/planner/confirm-branch', { method: 'POST', body: JSON.stringify(payload) }),
   getMeta: () => request<any>('/api/v1/meta'),
   getKpis: (f: Partial<GlobalFilters> & { situacion_registral?: string }) =>
     request<KpiResponse>(

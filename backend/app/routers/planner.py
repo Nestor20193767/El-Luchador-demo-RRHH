@@ -130,11 +130,25 @@ def vacation_calendar(month: str):
         raise HTTPException(400,"Mes inválido (AAAA-MM).")
     dates=[first+timedelta(days=i) for i in range(monthrange(first.year,first.month)[1])]
     data=plan(dates)
-    # Include pending requests as a separate hypothetical scenario, never silently approve them.
-    state=dict(rrhh.store.data)
-    pending=[dict(v) for v in state.get("vacations",[]) if v.get("estado")=="Pendiente" and "vacacion" in str(v.get("tipo","")).lower()]
-    state["vacations"]=[{**v,"estado":"Aprobada"} if v in pending else dict(v) for v in state.get("vacations",[])]
-    projected=plan(dates,state=state) if pending else data
+    # Include pending requests from BOTH vacations and public /solicitar employee_requests as a hypothetical scenario.
+    state = dict(rrhh.store.data)
+    pending_vac = [dict(v) for v in state.get("vacations", []) if v.get("estado") == "Pendiente" and "vacacion" in str(v.get("tipo", "")).lower()]
+    pending_req = [
+        {
+            "employee_id": r.get("employee_id"),
+            "inicio": r.get("fecha_inicio", ""),
+            "fin": r.get("fecha_fin") or r.get("fecha_inicio", ""),
+            "estado": "Aprobada",
+            "tipo": r.get("tipo", "Vacaciones LCT"),
+        }
+        for r in state.get("employee_requests", [])
+        if r.get("estado") == "Pendiente" and "vacacion" in str(r.get("tipo", "")).lower() and r.get("fecha_inicio")
+    ]
+    state["vacations"] = [
+        {**v, "estado": "Aprobada"} if v in pending_vac else dict(v)
+        for v in state.get("vacations", [])
+    ] + pending_req
+    projected = plan(dates, state=state) if (pending_vac or pending_req) else data
     approved=[s for s in data["shifts"] if s["tipo"]=="vacaciones"]
     proposed=[s for s in projected["shifts"] if s["tipo"]=="vacaciones" and not any(a["employee_id"]==s["employee_id"] and a["fecha"]==s["fecha"] for a in approved)]
     baseline_state=dict(rrhh.store.data)
@@ -208,9 +222,92 @@ def export_pdf(start: str, razon_social: str|None=None, local:str|None=None, are
     return Response(bytes(pdf.output()),media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="Horario_{p["dates"][0]}.pdf"'})
 
 
+class SiteExpirationPayload(BaseModel):
+    local: str
+    control: str
+    fecha_vencimiento: str  # YYYY-MM-DD o YYYY-MM
+    observacion: str = ""
+    usuario: str = "Administrador"
+
+
 @router.get("/site-expirations")
 def site_expirations():
-    return {"items":rrhh.store.data.get("site_expirations",[])}
+    return {"items": rrhh.store.data.get("site_expirations", [])}
+
+
+@router.post("/site-expirations")
+def create_site_expiration(payload: SiteExpirationPayload):
+    import uuid
+
+    items = rrhh.store.data.setdefault("site_expirations", [])
+    item = {
+        "id": f"SEDE-{str(uuid.uuid4())[:6].upper()}",
+        "local": payload.local.strip(),
+        "control": payload.control.strip(),
+        "fecha_vencimiento": payload.fecha_vencimiento.strip(),
+        "observacion": payload.observacion.strip(),
+    }
+    items.append(item)
+    rrhh.store.log_audit(
+        usuario=payload.usuario,
+        modulo="Monitor Gerencial",
+        accion="Registró vencimiento de sede",
+        detalle=f"{item['control']} · {item['local']} · vence {item['fecha_vencimiento']}",
+    )
+    rrhh.store.save()
+    return {"ok": True, "item": item}
+
+
+@router.delete("/site-expirations/{item_id}")
+def delete_site_expiration(item_id: str, usuario: str = "Administrador"):
+    items = rrhh.store.data.setdefault("site_expirations", [])
+    before = len(items)
+    rrhh.store.data["site_expirations"] = [x for x in items if x.get("id") != item_id]
+    if len(rrhh.store.data["site_expirations"]) == before:
+        raise HTTPException(404, "Vencimiento de sede no encontrado.")
+    rrhh.store.log_audit(
+        usuario=usuario,
+        modulo="Monitor Gerencial",
+        accion="Eliminó vencimiento de sede",
+        detalle=f"ID {item_id}",
+    )
+    rrhh.store.save()
+    return {"ok": True}
+
+
+class ConfirmBranchPayload(BaseModel):
+    local: str
+    start: str
+    usuario: str = "Administrador"
+
+
+@router.post("/confirm-branch")
+def confirm_branch_week(payload: ConfirmBranchPayload):
+    """Confirma en lote todos los turnos simulados de una sucursal para la semana indicada."""
+    dates = week_dates(payload.start)
+    p = plan(dates)
+    assignments = rrhh.store.data.setdefault("planner_assignments", {})
+    confirmed_count = 0
+    for s in p["shifts"]:
+        if s["local"] != payload.local or not s["identificado"] or s["tipo"] != "laboral" or s["confirmado"]:
+            continue
+        key = f"{s['fecha']}|{s['employee_id']}"
+        assignments[key] = {
+            "employee_id": s["employee_id"],
+            "fecha": s["fecha"],
+            "turno": s["turno"],
+            "confirmado": True,
+            "usuario": payload.usuario,
+        }
+        confirmed_count += 1
+    rrhh.store.log_audit(
+        usuario=payload.usuario,
+        modulo="Turnos & Feriados",
+        accion="Confirmó horarios semanales en lote",
+        detalle=f"Sucursal {payload.local} · semana {dates[0].isoformat()} · {confirmed_count} turnos confirmados.",
+    )
+    rrhh.store.save()
+    return {"ok": True, "confirmed_count": confirmed_count}
 
 
 @router.get("/cleaning")

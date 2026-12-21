@@ -298,7 +298,7 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
                 ),
             )
 
-    # 4. reemplazos_turnos
+    # 4. reemplazos_turnos, traslados_temporales y vencimientos_sede
     cur.execute("CREATE TABLE reemplazos_turnos (fecha TEXT, employee_id TEXT, turno TEXT, reemplazo_por TEXT)")
     for key, rep in (rrhh.store.data.get("replacements") or {}).items():
         if "|" in key:
@@ -307,6 +307,32 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
                 "INSERT INTO reemplazos_turnos VALUES (?,?,?,?)",
                 (f_iso, eid, rep.get("turno", ""), rep.get("reemplazo_por", "")),
             )
+
+    cur.execute(
+        "CREATE TABLE traslados_temporales (fecha TEXT, employee_id TEXT, destino TEXT, seguro_revisado INTEGER, riesgo_revisado INTEGER)"
+    )
+    for key, tr in (rrhh.store.data.get("planner_transfers") or {}).items():
+        if "|" in key:
+            f_iso, eid = key.split("|", 1)
+            cur.execute(
+                "INSERT INTO traslados_temporales VALUES (?,?,?,?,?)",
+                (f_iso, eid, tr.get("destino", ""), 1 if tr.get("seguro_revisado") else 0, 1 if tr.get("riesgo_revisado") else 0),
+            )
+
+    cur.execute(
+        "CREATE TABLE vencimientos_sede (id TEXT, local TEXT, control TEXT, fecha_vencimiento TEXT, observacion TEXT)"
+    )
+    for item in rrhh.store.data.get("site_expirations") or []:
+        cur.execute(
+            "INSERT INTO vencimientos_sede VALUES (?,?,?,?,?)",
+            (
+                item.get("id", ""),
+                item.get("local", ""),
+                item.get("control", ""),
+                item.get("fecha_vencimiento", ""),
+                item.get("observacion", ""),
+            ),
+        )
 
     # 5. vacaciones_solicitudes
     cur.execute(
@@ -520,7 +546,7 @@ def _query_foundry_direct(prompt: str, user_role: str, active_filters: dict[str,
         "1) empleados(id, nombre, dni, cuil, fecha_nacimiento, edad, email, celular, telefono_fijo, domicilio, contacto_emergencia, razon_social, local, unidad_negocio, rol, puesto_ficha, letra_balanza, estado_laboral, estado_validacion, fecha_ingreso, antiguedad_anios, dias_vacaciones_lct, art_aseguradora, ultima_confirmacion_domicilio, situacion_registral, modalidad_contratacion, mensual_ars, semanal_ars, salario_recibo_ars, salario_informal_ars, costo_total_mensual_ars, jornada_horaria, dias_laborables, franco_fijo, experiencia_previa, actividades_responsabilidades, sugerencias_trabajador, observaciones_pdf, vacaciones_2027); "
         "2) reglas_sucursales(local, razon_social, apertura_lun_sab, cierre_lun_sab, domingo_inicio, domingo_fin, domingo_horas, area, minimo_requerido); "
         "3) horarios_semana(employee_id, nombre, local, unidad_negocio, fecha, dia_semana, turno, tipo, reemplazo_por, es_feriado); "
-        "4) reemplazos_turnos(fecha, employee_id, turno, reemplazo_por); "
+        "4) reemplazos_turnos(fecha, employee_id, turno, reemplazo_por), traslados_temporales(fecha, employee_id, destino, seguro_revisado, riesgo_revisado) y vencimientos_sede(id, local, control, fecha_vencimiento, observacion); "
         "5) ausentismo_eventos(id, employee_id, nombre, razon_social, local, unidad_negocio, tipo, mes, dias, horas_estimadas, costo_perdido_ars); "
         "6) horas_extra(id, employee_id, nombre, razon_social, local, unidad_negocio, fecha, mes, horas, recargo_pct, valor_hora_base, valor_hora_extra, costo_total_ars, justificacion, estado); "
         "7) vacaciones_solicitudes(id, employee_id, nombre, local, tipo, inicio, fin, dias, estado, motivo, plus_vacacional_ars); "

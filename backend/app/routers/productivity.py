@@ -97,7 +97,9 @@ def list_absences(
 
     db = SessionLocal()
     try:
-        q = db.query(AusentismoEventoSQL).filter(AusentismoEventoSQL.es_simulacion == 0)
+        q = db.query(AusentismoEventoSQL)
+        if q.filter(AusentismoEventoSQL.es_simulacion == 0).count() > 0:
+            q = q.filter(AusentismoEventoSQL.es_simulacion == 0)
         if mes:
             q = q.filter(AusentismoEventoSQL.mes == mes)
         rows = q.order_by(AusentismoEventoSQL.id.desc()).all()
@@ -369,7 +371,12 @@ def productivity_summary(
 
     db = SessionLocal()
     try:
-        abs_rows = db.query(AusentismoEventoSQL).filter(AusentismoEventoSQL.es_simulacion == 0).all()
+        q_abs = db.query(AusentismoEventoSQL)
+        abs_rows = (
+            q_abs.filter(AusentismoEventoSQL.es_simulacion == 0).all()
+            if q_abs.filter(AusentismoEventoSQL.es_simulacion == 0).count() > 0
+            else q_abs.all()
+        )
         ot_rows = db.query(HoraExtraSQL).all()
 
         trend: dict[str, dict[str, Any]] = {}
