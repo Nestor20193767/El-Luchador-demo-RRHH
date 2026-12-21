@@ -166,7 +166,7 @@ def _match_area_rule(emp_unidad: str, emp_rol: str, rule_area: str) -> bool:
 
 
 def _is_valid_for_coverage(emp: dict[str, Any]) -> bool:
-    return emp.get("estado_validacion") not in ("Sin identificar", "Posible duplicado")
+    return not emp.get("planner_provisional") and emp.get("estado_validacion") not in ("Sin identificar", "Posible duplicado")
 
 
 def _has_fixed_day_off(emp: dict[str, Any]) -> bool:
@@ -344,7 +344,7 @@ def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
         hoy = hoy_ar()
         db = SessionLocal()
         try:
-            for lib in db.query(LibretaSanitariaSQL).all():
+            for lib in db.query(LibretaSanitariaSQL).filter(LibretaSanitariaSQL.es_simulacion == 0).all():
                 venc = date.fromisoformat(lib.fecha_vencimiento)
                 dias_rest = (venc - hoy).days
                 if dias_rest <= 30:
@@ -373,6 +373,22 @@ def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
             db.close()
     except Exception:
         pass
+
+    # Controls de sede: preserve month precision if the exact day is not supplied.
+    for item in store.data.get("site_expirations", []):
+        raw=item.get("fecha_vencimiento","")
+        try:
+            from calendar import monthrange
+            parts=raw.split("-")
+            if len(parts)==2:
+                yy,mm=map(int,parts); venc=date(yy,mm,monthrange(yy,mm)[1])
+            else:venc=date.fromisoformat(raw)
+            remaining=(venc-hoy_ar()).days
+            if remaining<=30:
+                aid=f"ALR-SEDE-{item['local']}-{item['control']}"
+                st=states.get(aid,{})
+                alerts.append({"id":aid,"tipo":"Vencimiento sucursal","prioridad":"Alta" if remaining<0 else "Media","local":item["local"],"empleado":item["control"],"employee_id":None,"mensaje":f"{item['control']} · {item['local']} · vencimiento {raw}"+(" (día pendiente)" if len(parts)==2 else ""),"estado":st.get("estado","Pendiente"),"enviada_whatsapp":False})
+        except (ValueError,KeyError):continue
 
     # 0d. Pólizas ART con fecha de vencimiento vencida o <= 30 días
     hoy = hoy_ar()
@@ -541,7 +557,7 @@ def get_kpis(
     unidad: Optional[str] = None,
     situacion_registral: Optional[str] = None,
 ):
-    emps = filter_employees(get_all_employees(), razon_social, local, unidad, None, situacion_registral)
+    emps = [e for e in filter_employees(get_all_employees(), razon_social, local, unidad, None, situacion_registral) if not e.get("planner_provisional")]
     headcount = len(emps)
     edades = [e["edad"] for e in emps if e["edad"] is not None]
     antiguedades = [e["antiguedad_anios"] for e in emps if e["antiguedad_anios"] is not None]
@@ -639,26 +655,14 @@ def get_kpis(
     sin_domicilio_conf = len(sin_dom_list)
     identidad_incompleta = sum(1 for e in active_emps if not e.get("identidad_completa"))
 
-    # Cobertura operativa REAL hoy (reglas por Sucursal × Área desde Configuración, excluyendo 'Sin identificar')
+    # Simultaneous confirmed coverage in the unified planner, not just daily presence.
     hoy = hoy_ar()
-    branch_rules_map = get_branch_rules_settings()
-    total_units = 0
-    ok_units = 0
-    for loc in sorted({e["local"] for e in emps}):
-        sub_loc = [
-            e for e in emps
-            if e["local"] == loc
-            and (e.get("estado_laboral") or "Activo") != "Desvinculado"
-            and _is_valid_for_coverage(e)
-        ]
-        minimos = (branch_rules_map.get(loc) or {}).get("minimos_area") or DOTACION_MINIMA_DEFECTO
-        for u, minimo in minimos.items():
-            sub_u = [e for e in sub_loc if _match_area_rule(e["unidad_negocio"], e["rol"], u)]
-            total_units += 1
-            activos = sum(1 for e in sub_u if _turno_efectivo(e, hoy)["tipo"] in ("laboral", "reemplazo"))
-            if activos >= int(minimo):
-                ok_units += 1
-    cobertura_real_pct = round((ok_units / total_units) * 100, 1) if total_units > 0 else 100.0
+    from app.planner_engine import build_plan
+    concurrent = build_plan(get_all_employees(),[hoy],get_branch_rules_settings(),store.data,_turno_base,_match_area_rule)
+    relevant = [c for c in concurrent["coverage"] if (not razon_social or razon_social=="Todas" or c["razon_social"]==razon_social) and (not local or local=="Todas" or c["local"]==local) and (not unidad or unidad=="Todas" or _match_area_rule(unidad,"",c["area"]))]
+    required_minutes=sum(c["fin"]-c["inicio"] for c in relevant)
+    covered_minutes=sum(c["fin"]-c["inicio"] for c in relevant if c["deficit_confirmado"]==0)
+    cobertura_real_pct=round(covered_minutes/required_minutes*100,1) if required_minutes else 0.0
 
     # Libretas sanitarias vencidas / próximas (contrastadas con documentos renovados en legajo)
     labor_params_top = get_labor_params_settings()
@@ -670,7 +674,7 @@ def get_kpis(
 
         db = SessionLocal()
         try:
-            for lib in db.query(LibretaSanitariaSQL).all():
+            for lib in db.query(LibretaSanitariaSQL).filter(LibretaSanitariaSQL.es_simulacion == 0).all():
                 if lib.employee_id not in active_emp_ids:
                     continue
                 venc_iso = lib.fecha_vencimiento
@@ -999,6 +1003,14 @@ def list_vacations(local: Optional[str] = None):
 
 @router.post("/vacations")
 def create_vacation(payload: VacationCreate):
+    try:
+        inicio, fin = date.fromisoformat(payload.inicio), date.fromisoformat(payload.fin)
+    except ValueError:
+        raise HTTPException(400, "Fechas inválidas.")
+    if fin < inicio:
+        raise HTTPException(400, "La fecha final debe ser igual o posterior al inicio.")
+    if any(v["employee_id"]==payload.employee_id and v["estado"]!="Rechazada" and v["inicio"]<=payload.fin and payload.inicio<=v["fin"] for v in store.data.get("vacations",[])):
+        raise HTTPException(409, "El trabajador ya tiene una licencia pendiente o aprobada en esas fechas.")
     emp = next((e for e in get_all_employees() if e["id"] == payload.employee_id), None)
     if not emp:
         raise HTTPException(status_code=404, detail="Empleado no encontrado.")
@@ -1311,11 +1323,14 @@ def update_notification_settings(payload: dict[str, Any]):
     return {"ok": True, "emails": clean, "source": "azure_sql"}
 
 
+# Bloqueo temporal de la rama de pruebas: nunca contactar trabajadores ni administradores.
+WEEKLY_SCHEDULE_TEST_MODE = True
+
 DEFAULT_SCHEDULE_DISPATCH = {
-    "enabled": True,
+    "enabled": False,
     "day_of_week": "sunday",  # monday..sunday
     "hour_ar": "16:00",       # Hora Argentina (UTC-3)
-    "channels": {"email": True, "whatsapp": False},
+    "channels": {"email": False, "whatsapp": False},
     "link_ttl_hours": 24,
     "last_sent_week": None,
 }
@@ -1327,6 +1342,8 @@ def get_schedule_dispatch_settings():
     saved = store.data.get("schedule_dispatch_config")
     if isinstance(saved, dict):
         cfg.update(saved)
+    if WEEKLY_SCHEDULE_TEST_MODE:
+        cfg.update(enabled=False, channels={"email": False, "whatsapp": False}, test_mode=True)
     return cfg
 
 
@@ -1348,8 +1365,11 @@ def update_schedule_dispatch_settings(payload: dict[str, Any]):
         cfg["format"] = payload["format"]
     cfg.setdefault("format", "xlsx")
     cfg["link_ttl_hours"] = 24
-    # Al cambiar día u hora manualmente, permitimos que el scheduler vuelva a dispararse para pruebas
-    cfg["last_sent_week"] = None
+    # Ninguna configuración guardada ni petición de API puede activar envíos en pruebas.
+    if WEEKLY_SCHEDULE_TEST_MODE:
+        cfg.update(enabled=False, channels={"email": False, "whatsapp": False}, test_mode=True)
+    else:
+        cfg["last_sent_week"] = None
     store.data["schedule_dispatch_config"] = cfg
     store.log_audit(
         usuario=str(payload.get("usuario") or "Administrador"),
@@ -1365,7 +1385,8 @@ def update_schedule_dispatch_settings(payload: dict[str, Any]):
 @router.post("/schedule/dispatch-weekly")
 def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
     """Genera los horarios semanales (Excel y/o PDF):
-    - Empleados: reciben el archivo de su sucursal adjunto por correo.
+    - En modo de pruebas solo genera archivos; no envía mensajes a nadie.
+    - Fuera de modo de pruebas, empleados reciben el archivo de su sucursal.
     - Administradores: reciben UN solo Excel unificado (pestañas por sucursal + 'Cobertura Diaria') y/o UN solo PDF unificado,
       generados exactamente desde la misma matriz semanal para garantizar 100% de coincidencia.
     """
@@ -1438,7 +1459,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
 
         fmt_label = {"xlsx": "Excel (.xlsx)", "pdf": "PDF (.pdf)", "both": "Excel y PDF"}[file_format]
         email_results: list[dict[str, Any]] = []
-        if cfg["channels"].get("email") and emps_with_email:
+        if not WEEKLY_SCHEDULE_TEST_MODE and cfg["channels"].get("email") and emps_with_email:
             for emp_target in emps_with_email:
                 personal_attachments: list[dict[str, Any]] = []
                 if file_format in ("xlsx", "both"):
@@ -1491,7 +1512,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
         email_res = {"sent_count": sum(1 for r in email_results if r.get("sent")), "details": email_results} if email_results else None
 
         wa_res = None
-        if cfg["channels"].get("whatsapp") and emp_phones:
+        if not WEEKLY_SCHEDULE_TEST_MODE and cfg["channels"].get("whatsapp") and emp_phones:
             wa_res = send_whatsapp_meta(
                 to_phones=emp_phones,
                 message=(
@@ -1506,7 +1527,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
                 "branch": branch,
                 "razon_social": rs,
                 "employees_count": len(sub_emps),
-                "employee_emails_sent": len(emps_with_email),
+                "employee_emails_sent": sum(1 for r in email_results if r.get("sent")),
                 "format": file_format,
                 "rebalanced_days_off": rebalanced_count,
                 "deficits": deficit_alerts,
@@ -1552,7 +1573,7 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
 
     # Correo resumen a administradores con el archivo consolidado único adjunto
     admin_email_res = None
-    if admin_emails and branches_out:
+    if not WEEKLY_SCHEDULE_TEST_MODE and cfg["channels"].get("email") and admin_emails and branches_out:
         fmt_label = {"xlsx": "Excel unificado (.xlsx)", "pdf": "PDF unificado (.pdf)", "both": "Excel y PDF unificados"}[file_format]
         lines = [
             f"Horarios semanales consolidados (semana del {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}).",
@@ -1576,18 +1597,20 @@ def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
             attachments=admin_attachments,
         )
 
-    cfg["last_sent_week"] = week_start.isoformat()
+    if not WEEKLY_SCHEDULE_TEST_MODE:
+        cfg["last_sent_week"] = week_start.isoformat()
     store.data["schedule_dispatch_config"] = cfg
     store.log_audit(
         usuario=str(body.get("usuario") or "Sistema (Envío Semanal)"),
         rol=str(body.get("rol") or "Gerente de Recursos Humanos"),
         modulo="Turnos & Feriados",
-        accion=f"Generó y envió horarios semanales consolidados ({file_format.upper()})",
+        accion=f"Generó horarios semanales consolidados ({file_format.upper()})" + (" sin envíos (pruebas)" if WEEKLY_SCHEDULE_TEST_MODE else " con intento de envío"),
         detalle=f"Semana {week_start.strftime('%d/%m/%Y')} — {len(branches_out)} sucursales ({len(admin_attachments)} archivo(s) consolidado(s) adjunto(s) para admins).",
     )
     store.save()
     return {
         "ok": True,
+        "test_mode": WEEKLY_SCHEDULE_TEST_MODE,
         "week_start": week_start.isoformat(),
         "consolidated_download_url": consolidated_link_info["url"] if consolidated_link_info else None,
         "branches": branches_out,

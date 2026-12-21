@@ -14,7 +14,7 @@ from app.database import (
     engine,
 )
 from app.lct import feriados_argentina, hoy_ar
-from app.routers.rrhh import filter_employees, get_all_employees
+from app.routers.rrhh import filter_employees, get_all_employees, store
 
 router = APIRouter(prefix="/api/v1/productivity", tags=["Productividad, Ausentismo y Horas Extra"])
 
@@ -27,6 +27,7 @@ class AbsenceCreate(BaseModel):
     tipo: str = "Inasistencia"  # Inasistencia | Enfermedad | ART | Licencia
     horas: Optional[float] = None  # Si es None: 6.5h domingo (hasta 13:30), 8.0h lun-sab
     motivo: str = ""
+    jornada_completa: bool = False
 
 
 class OvertimeCreate(BaseModel):
@@ -96,7 +97,7 @@ def list_absences(
 
     db = SessionLocal()
     try:
-        q = db.query(AusentismoEventoSQL)
+        q = db.query(AusentismoEventoSQL).filter(AusentismoEventoSQL.es_simulacion == 0)
         if mes:
             q = q.filter(AusentismoEventoSQL.mes == mes)
         rows = q.order_by(AusentismoEventoSQL.id.desc()).all()
@@ -173,6 +174,13 @@ def create_absence(payload: AbsenceCreate):
     if not emp:
         raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
 
+    try:
+        date.fromisoformat(payload.fecha)
+    except ValueError:
+        raise HTTPException(400, "Fecha inválida.")
+    key=f"{payload.fecha}|{payload.employee_id}"
+    if key in store.data.get("planner_absences",{}):
+        raise HTTPException(409,"Ya existe una ausencia del trabajador para ese día.")
     horas = (
         payload.horas
         if payload.horas is not None and payload.horas > 0
@@ -199,6 +207,8 @@ def create_absence(payload: AbsenceCreate):
         db.add(row)
         db.commit()
         db.refresh(row)
+        store.data.setdefault("planner_absences",{})[key]={"employee_id":payload.employee_id,"fecha":payload.fecha,"tipo":payload.tipo,"horas":horas,"jornada_completa":payload.jornada_completa}
+        store.save()
         return {
             "ok": True,
             "id": row.id,
@@ -359,7 +369,7 @@ def productivity_summary(
 
     db = SessionLocal()
     try:
-        abs_rows = db.query(AusentismoEventoSQL).all()
+        abs_rows = db.query(AusentismoEventoSQL).filter(AusentismoEventoSQL.es_simulacion == 0).all()
         ot_rows = db.query(HoraExtraSQL).all()
 
         trend: dict[str, dict[str, Any]] = {}

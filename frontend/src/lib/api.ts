@@ -1,3 +1,4 @@
+import type { PlannerWeek, TransferPreview, VacationCalendar } from '../types/planner';
 import type {
   AdvanceItem,
   AlertItem,
@@ -36,6 +37,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getPlannerWeek: (start?:string) => request<PlannerWeek>(`/api/v1/planner/week${buildQuery({start})}`),
+  savePlannerAssignment: (payload:Record<string,unknown>) => request<any>('/api/v1/planner/assignment',{method:'PUT',body:JSON.stringify(payload)}),
+  previewTransfer: (payload:Record<string,unknown>) => request<TransferPreview>('/api/v1/planner/transfer/preview',{method:'POST',body:JSON.stringify(payload)}),
+  saveTransfer: (payload:Record<string,unknown>) => request<any>('/api/v1/planner/transfer',{method:'POST',body:JSON.stringify(payload)}),
+  removeTransfer: (id:string,date:string) => request<any>(`/api/v1/planner/transfer/${encodeURIComponent(id)}/${date}`,{method:'DELETE'}),
+  getVacationCalendar: (month:string) => request<VacationCalendar>(`/api/v1/planner/vacations${buildQuery({month})}`),
+  downloadPlannerPdf: async (params:Record<string,string|undefined>) => {
+    const res=await fetch(`${API_BASE}/api/v1/planner/pdf${buildQuery(params)}`);
+    if(!res.ok) throw new Error(await res.text());
+    const blob=await res.blob(); const url=URL.createObjectURL(blob);
+    const a=document.createElement('a'); a.href=url; a.download=`Horario_${params.start || 'semana'}.pdf`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
+  getCleaning: (params:Record<string,string|undefined>)=>request<any>(`/api/v1/planner/cleaning${buildQuery(params)}`),
+  downloadCleaningPdf: async (params:Record<string,string|undefined>)=>{
+    const res=await fetch(`${API_BASE}/api/v1/planner/cleaning/pdf${buildQuery(params)}`);
+    if(!res.ok)throw new Error(await res.text());
+    const url=URL.createObjectURL(await res.blob()); const a=document.createElement('a'); a.href=url;a.download=`Limpieza_${params.start||'semana'}.pdf`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
+  getSiteExpirations: () => request<{items:any[]}>('/api/v1/planner/site-expirations'),
   getMeta: () => request<any>('/api/v1/meta'),
   getKpis: (f: Partial<GlobalFilters> & { situacion_registral?: string }) =>
     request<KpiResponse>(
@@ -167,12 +187,13 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  getAbsenteeismMonitor: (f: Partial<GlobalFilters>, anonymize = false) =>
+  getAbsenteeismMonitor: (f: Partial<GlobalFilters>, anonymize = false, mes?:string) =>
     request<any>(
       `/api/v1/monitor/absenteeism${buildQuery({
         razon_social: f.razon_social,
         local: f.local,
         anonymize: anonymize ? 'true' : 'false',
+        mes,
       })}`
     ),
   getSanitaryMonitor: (f: Partial<GlobalFilters>, anonymize = false) =>

@@ -29,3 +29,13 @@ backend/data/runtime_state.json
 .DS_Store
 Thumbs.db
 *.log
+
+# Private RRHH imports and local database (never publish employee contacts)
+backend/data/private_*.json
+backend/data/*.db
+backend/data/*.db-*
+backend/data/sueldos.xlsx
+
+frontend/tsconfig.tsbuildinfo
+
+backend/data/horarios_exports/

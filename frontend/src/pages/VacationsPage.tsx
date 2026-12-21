@@ -5,6 +5,8 @@ import { api } from '../lib/api';
 import { formatARS, formatDateAR } from '../lib/utils';
 import type { GlobalFilters, ModuleId, VacationBalance, VacationRequest } from '../types/rrhh';
 import { Badge, Button, Card, Skeleton } from '../components/ui/primitives';
+import { VacationMonth } from '../components/VacationMonth';
+import { toast } from 'sonner';
 
 export function VacationsPage({
   filters,
@@ -17,6 +19,7 @@ export function VacationsPage({
   const [saldos, setSaldos] = useState<VacationBalance[]>([]);
   const [loading, setLoading] = useState(true);
 
+  const [revision,setRevision]=useState(0);
   useEffect(() => {
     setLoading(true);
     api
@@ -26,7 +29,7 @@ export function VacationsPage({
         setSaldos(res.saldos);
       })
       .finally(() => setLoading(false));
-  }, [filters.local]);
+  }, [filters.local,revision]);
 
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-6">
@@ -37,7 +40,7 @@ export function VacationsPage({
             Saldos de Vacaciones LCT & Plus Vacacional
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Escala legal automática (14 / 21 / 28 / 35 días) y cálculo estimado de plus vacacional (base 25). Las nuevas solicitudes se gestionan desde <strong>Solicitudes</strong>.
+            Escala legal automática (14 / 21 / 28 / 35 días) y cálculo estimado de plus vacacional (base 25). Las solicitudes se pueden registrar desde el calendario o recibir desde Solicitudes.
           </p>
         </div>
         <Button size="sm" onClick={() => onNavigate('requests')}>
@@ -45,6 +48,7 @@ export function VacationsPage({
         </Button>
       </div>
 
+      <VacationMonth key={revision} filters={filters} onChanged={()=>setRevision(r=>r+1)}/>
       {/* Historial de licencias aprobadas/registradas */}
       {solicitudes.length > 0 && (
         <Card className="p-5">
@@ -60,7 +64,7 @@ export function VacationsPage({
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="font-mono font-bold text-blue-600 dark:text-blue-400">{s.id}</span>
                   <span className="font-semibold text-slate-900 dark:text-white">{s.nombre}</span>
-                  <Badge variant={s.estado === 'Aprobada' ? 'success' : 'warning'}>{s.estado}</Badge>
+                  <Badge variant={s.estado === 'Aprobada' ? 'success' : 'warning'}>{s.estado}</Badge>{s.estado==='Pendiente'&&<div className="flex gap-1"><Button size="sm" variant="outline" onClick={async()=>{if(!window.confirm('¿Revisaste los posibles cruces de vacaciones y la cobertura?'))return;try{await api.resolveVacation(s.id,{estado:'Aprobada',rol:filters.role});setRevision(r=>r+1)}catch(e:any){toast.error(e.message)}}}>Aprobar</Button><Button size="sm" variant="outline" onClick={async()=>{try{await api.resolveVacation(s.id,{estado:'Rechazada',rol:filters.role});setRevision(r=>r+1)}catch(e:any){toast.error(e.message)}}}>Rechazar</Button></div>}
                   <span className="text-slate-500">
                     {s.tipo} · {formatDateAR(s.inicio)} al {formatDateAR(s.fin)} ({s.dias}d) · {s.local}
                   </span>
@@ -100,7 +104,7 @@ export function VacationsPage({
                       </td>
                     </tr>
                   ))
-                : saldos.slice(0, 30).map((b) => (
+                : saldos.map((b) => (
                     <tr key={b.employee_id} className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40">
                       <td className="px-4 py-2.5 font-semibold text-slate-900 dark:text-white">
                         {b.nombre}{' '}
