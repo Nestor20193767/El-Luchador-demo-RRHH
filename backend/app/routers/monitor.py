@@ -31,75 +31,35 @@ def get_absenteeism_monitor(
     razon_social: Optional[str] = None,
     local: Optional[str] = None,
     anonymize: bool = False,
+    mes: Optional[str] = None,
+    include_simulated: bool = False,
 ):
-    """Monitor Gerencial de Ausentismo (Top 10 por razón social, tendencia mensual y ETC)."""
     _ensure_tables()
     db = SessionLocal()
     try:
         q = db.query(AusentismoEventoSQL)
-        if razon_social and razon_social != "Todas":
-            q = q.filter(AusentismoEventoSQL.razon_social == razon_social)
-        if local and local != "Todas":
-            q = q.filter(AusentismoEventoSQL.local == local)
-        rows = q.all()
-
-        # Top 10 estrictamente por Inasistencia (sin mezclar Enfermedad ni ART)
-        by_emp: dict[str, dict[str, Any]] = {}
-        by_month: dict[str, dict[str, Any]] = {}
-        tot_inas = 0
-        tot_enf = 0
-        tot_art = 0
-        tot_horas = 0.0
-
+        if not include_simulated:
+            q=q.filter(AusentismoEventoSQL.es_simulacion==0)
+        if razon_social and razon_social!="Todas":q=q.filter(AusentismoEventoSQL.razon_social==razon_social)
+        if local and local!="Todas":q=q.filter(AusentismoEventoSQL.local==local)
+        if mes:q=q.filter(AusentismoEventoSQL.mes==mes)
+        rows=q.all()
+        kinds=["Inasistencia","Enfermedad","ART","Licencia"]
+        totals={k:0 for k in kinds}
+        by_month={};by_emp={};by_site={};hours=0.0
         for r in rows:
-            m_entry = by_month.setdefault(
-                r.mes,
-                {"mes": r.mes, "Inasistencia": 0, "Enfermedad": 0, "ART": 0},
-            )
-            if r.tipo in m_entry:
-                m_entry[r.tipo] += r.dias
-
-            if r.tipo == "Inasistencia":
-                tot_inas += r.dias
-                tot_horas += r.horas_estimadas or 0.0
-                e_entry = by_emp.setdefault(
-                    r.employee_id,
-                    {
-                        "employee_id": r.employee_id,
-                        "nombre": _mask_name(r.employee_id, r.nombre, anonymize),
-                        "razon_social": r.razon_social,
-                        "local": r.local,
-                        "unidad_negocio": r.unidad_negocio,
-                        "dias": 0,
-                        "horas_estimadas": 0.0,
-                    },
-                )
-                e_entry["dias"] += r.dias
-                e_entry["horas_estimadas"] = round(e_entry["horas_estimadas"] + (r.horas_estimadas or 0.0), 1)
-            elif r.tipo == "Enfermedad":
-                tot_enf += r.dias
-            elif r.tipo == "ART":
-                tot_art += r.dias
-
-        top10 = sorted(by_emp.values(), key=lambda x: x["dias"], reverse=True)[:10]
-        tendencia = sorted(by_month.values(), key=lambda x: x["mes"])
-        etc_anual = round(tot_horas / 2000.0, 2)  # Equivalente tiempo completo anual orientativo
-
-        return {
-            "es_simulacion": True,
-            "aviso": "Distribución analítica V4 basada en la plantilla real. Los eventos de ausentismo son ilustrativos y no deben usarse para sancionar.",
-            "resumen": {
-                "dias_inasistencia": tot_inas,
-                "dias_enfermedad": tot_enf,
-                "dias_art": tot_art,
-                "horas_estimadas": round(tot_horas, 1),
-                "etc_equivalente": etc_anual,
-            },
-            "top10": top10,
-            "tendencia_mensual": tendencia,
-        }
-    finally:
-        db.close()
+            kind=r.tipo if r.tipo in kinds else "Licencia"
+            totals[kind]+=r.dias
+            hours+=r.horas_estimadas or 0
+            m=by_month.setdefault(r.mes,{"mes":r.mes,**{k:0 for k in kinds}});m[kind]+=r.dias
+            site=by_site.setdefault(r.local,{"local":r.local,"razon_social":r.razon_social,**{k:0 for k in kinds}});site[kind]+=r.dias
+            e=by_emp.setdefault(r.employee_id,{"employee_id":r.employee_id,"nombre":_mask_name(r.employee_id,r.nombre,anonymize),"razon_social":r.razon_social,"local":r.local,"unidad_negocio":r.unidad_negocio,"dias":0,"horas_estimadas":0,**{k:0 for k in kinds}})
+            e[kind]+=r.dias
+            # Keep the inasistencia ranking independent of medical/ART leave.
+            if kind=="Inasistencia":e["dias"]+=r.dias;e["horas_estimadas"]+=r.horas_estimadas or 0
+        rank=sorted([e for e in by_emp.values() if e["dias"]>0],key=lambda x:x["dias"],reverse=True)
+        return {"es_simulacion":any(r.es_simulacion for r in rows),"aviso":"Datos reales registrados; no incluye simulaciones." if not include_simulated else "Incluye datos de demostración.","resumen":{"dias_inasistencia":totals["Inasistencia"],"dias_enfermedad":totals["Enfermedad"],"dias_art":totals["ART"],"dias_licencia":totals["Licencia"],"horas_estimadas":round(hours,1),"etc_equivalente":round(hours/2000,2)},"top10":rank[:10],"top100":rank[:100],"por_sucursal":list(by_site.values()),"tendencia_mensual":sorted(by_month.values(),key=lambda x:x["mes"])}
+    finally:db.close()
 
 
 @router.get("/sanitary")
@@ -128,7 +88,7 @@ def get_sanitary_certificates(
                 if not prev or doc.fecha_vencimiento > prev:
                     docs_libreta_venc[doc.employee_id] = doc.fecha_vencimiento
 
-        q = db.query(LibretaSanitariaSQL)
+        q = db.query(LibretaSanitariaSQL).filter(LibretaSanitariaSQL.es_simulacion == 0)
         if razon_social and razon_social != "Todas":
             q = q.filter(LibretaSanitariaSQL.razon_social == razon_social)
         if local and local != "Todas":
@@ -174,7 +134,7 @@ def get_sanitary_certificates(
 
         items.sort(key=lambda x: x["dias_restantes"])
         return {
-            "es_simulacion": True,
+            "es_simulacion": False,
             "resumen": {
                 "vencidas": vencidas,
                 "proximas_30d": proximas,

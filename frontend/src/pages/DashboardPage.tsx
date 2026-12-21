@@ -24,6 +24,7 @@ import { api } from '../lib/api';
 import { formatARS, formatMillions } from '../lib/utils';
 import type { GlobalFilters, KpiResponse, ModuleId } from '../types/rrhh';
 import { Badge, Button, Card, Skeleton } from '../components/ui/primitives';
+import { PlannerCoverage } from '../components/PlannerCoverage';
 
 const COLORS = ['#2563EB', '#EA580C', '#10B981', '#8B5CF6', '#06B6D4', '#F59E0B', '#EC4899'];
 
@@ -104,7 +105,7 @@ export function DashboardPage({
       accent: 'text-emerald-600 bg-emerald-500/10 dark:text-emerald-400',
     },
     {
-      label: 'Cobertura & Vacaciones',
+      label: 'Cobertura confirmada hoy',
       value: `${data.cobertura_operativa_pct}%`,
       sub: `${data.vacaciones_pendientes} pend. · ${data.vacaciones_aprobadas} aprobadas`,
       icon: CalendarCheck2,
@@ -146,6 +147,7 @@ export function DashboardPage({
         </div>
       </div>
 
+      <PlannerCoverage filters={filters} onNavigate={()=>onNavigate('schedule')} />
       {/* Semáforo de Cumplimiento y Vencimientos (Prioridad Superior) */}
       <Card className="relative z-[25] overflow-visible p-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -696,13 +698,13 @@ export function DashboardPage({
               <div className="mb-3 flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    Brecha de Cobertura y Validación por Sucursal
+                    Dotación de referencia y legajos validados por sucursal
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Dotación requerida (Excel) vs personal validado (excluye &quot;Sin identificar&quot;)
+                    Referencia de plantilla, no cobertura simultánea. Consultar el monitor de horarios para ver déficit por hora.
                   </p>
                 </div>
-                <Badge variant="warning">Cobertura Real</Badge>
+                <Badge variant="outline">Validación de plantilla</Badge>
               </div>
               <div className="h-56 w-full">
                 <ResponsiveContainer width="100%" height="100%">

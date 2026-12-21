@@ -67,11 +67,12 @@ export function SettingsModal({
 
   // Envío automático semanal
   const [schedCfg, setSchedCfg] = useState({
-    enabled: true,
+    enabled: false,
+    test_mode: false,
     day_of_week: 'sunday',
     hour_ar: '16:00',
     format: 'xlsx',
-    channels: { email: true, whatsapp: false },
+    channels: { email: false, whatsapp: false },
   });
   const [savingSched, setSavingSched] = useState(false);
   const [dispatchingSched, setDispatchingSched] = useState(false);
@@ -352,26 +353,32 @@ export function SettingsModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-bold text-slate-900 dark:text-white">
-                  Envío Automático Semanal (Adjunto por Correo)
+                  Generación semanal de horarios
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  Adjunta el archivo directamente al correo en el formato elegido (Excel, PDF o ambos). Disparo exacto en hora Argentina (UTC-3).
+                  Modo de pruebas: los archivos se generan sin enviar correos ni WhatsApp a ninguna persona.
                 </div>
               </div>
               <label className="flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={schedCfg.enabled}
-                  onChange={(e) => setSchedCfg({ ...schedCfg, enabled: e.target.checked })}
+                  checked={false}
+                  disabled
                 />
-                {schedCfg.enabled ? 'Activo' : 'Pausado'}
+                Envíos bloqueados
               </label>
             </div>
 
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1">
+              <div className="font-semibold">Administradores configurados (no recibirán el horario en pruebas)</div>
+              {adminEmails.length ? <ul className="list-disc pl-4">{adminEmails.map(email=><li key={email}>{email}</li>)}</ul> : <p>Sin administradores cargados.</p>}
+              <p>Trabajadores: envío bloqueado. El programador automático permanece pausado.</p>
+            </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Día de envío (Hora AR)</label>
                 <Select
+                  disabled
                   value={schedCfg.day_of_week}
                   onChange={(e) => setSchedCfg({ ...schedCfg, day_of_week: e.target.value })}
                   className="w-full"
@@ -389,6 +396,7 @@ export function SettingsModal({
                 <label className="mb-1 block text-xs font-medium text-slate-500">Hora Argentina (UTC-3)</label>
                 <Input
                   type="time"
+                  disabled
                   value={schedCfg.hour_ar}
                   onChange={(e) => setSchedCfg({ ...schedCfg, hour_ar: e.target.value })}
                 />
@@ -411,20 +419,16 @@ export function SettingsModal({
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={schedCfg.channels?.email ?? true}
-                  onChange={(e) =>
-                    setSchedCfg({ ...schedCfg, channels: { ...schedCfg.channels, email: e.target.checked } })
-                  }
+                  checked={false}
+                  disabled
                 />
                 Correo electrónico
               </label>
               <label className="flex items-center gap-1.5 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={schedCfg.channels?.whatsapp ?? false}
-                  onChange={(e) =>
-                    setSchedCfg({ ...schedCfg, channels: { ...schedCfg.channels, whatsapp: e.target.checked } })
-                  }
+                  checked={false}
+                  disabled
                 />
                 WhatsApp (API Meta)
               </label>
@@ -438,34 +442,38 @@ export function SettingsModal({
                 onClick={async () => {
                   setSavingSched(true);
                   try {
-                    await api.updateScheduleDispatchSettings({ ...schedCfg, usuario: auditUserLabel });
-                    toast.success('Programación guardada en Azure SQL');
+                    const res = await api.updateScheduleDispatchSettings({ ...schedCfg, enabled: false, channels: {email: false, whatsapp: false}, usuario: auditUserLabel });
+                    setSchedCfg(res);
+                    toast.success('Configuración guardada; envíos pausados');
                   } finally {
                     setSavingSched(false);
                   }
                 }}
               >
-                {savingSched ? 'Guardando...' : 'Guardar Día y Hora'}
+                {savingSched ? 'Guardando...' : 'Guardar formato'}
               </Button>
               <Button
                 type="button"
-                disabled={dispatchingSched}
+                disabled={dispatchingSched || schedCfg.test_mode !== true}
                 onClick={async () => {
                   setDispatchingSched(true);
                   try {
+                    const latest = await api.getScheduleDispatchSettings();
+                    if (latest.test_mode !== true) { toast.error('No se confirmó el bloqueo de envíos en el backend. Reinícialo antes de generar.'); return; }
                     const res = await api.dispatchWeeklySchedules({
                       usuario: auditUserLabel,
                       format: schedCfg.format || 'xlsx',
                     });
+                    if (res.test_mode !== true) { toast.error('El backend no confirmó el modo de pruebas.'); return; }
                     setLastDispatchLinks(res.branches || []);
                     setConsolidatedUrl(res.consolidated_download_url || null);
-                    toast.success(`Horarios enviados adjuntos por correo (${(res.branches || []).length} sucursales)`);
+                    toast.success(`Archivos generados sin envíos (${(res.branches || []).length} sucursales)`);
                   } finally {
                     setDispatchingSched(false);
                   }
                 }}
               >
-                {dispatchingSched ? 'Generando...' : 'Generar y Enviar Ahora'}
+                {dispatchingSched ? 'Generando...' : 'Generar para descargar'}
               </Button>
             </div>
 
@@ -473,7 +481,7 @@ export function SettingsModal({
               <div className="space-y-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-emerald-700 dark:text-emerald-300">
-                    Envío completado (consolidado único enviado a admins):
+                    Archivos generados (ningún envío realizado):
                   </div>
                   {consolidatedUrl && (
                     <a

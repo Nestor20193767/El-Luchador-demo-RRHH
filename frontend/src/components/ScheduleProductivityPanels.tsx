@@ -37,6 +37,7 @@ export function AbsencesPanel({
   const [tipo, setTipo] = useState('Inasistencia');
   const [horas, setHoras] = useState('8');
   const [motivo, setMotivo] = useState('');
+  const [jornadaCompleta,setJornadaCompleta] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const load = () => {
@@ -78,6 +79,7 @@ export function AbsencesPanel({
         tipo,
         horas: Number(horas) || (isSundayISO(fecha) ? 6.5 : 8),
         motivo,
+        jornada_completa:jornadaCompleta,
       });
       toast.success('Ausencia registrada y traducida a costo ARS');
       setMotivo('');
@@ -184,6 +186,7 @@ export function AbsencesPanel({
               {saving ? 'Guardando...' : 'Registrar'}
             </Button>
           </div>
+          <label className="md:col-span-12 flex gap-2 items-center text-xs text-slate-500"><input type="checkbox" checked={jornadaCompleta} onChange={e=>setJornadaCompleta(e.target.checked)}/> Ausencia de jornada completa: excluir del calendario. Si es parcial, requiere confirmar el intervalo.</label>
         </form>
 
         {selectedEmp && (
