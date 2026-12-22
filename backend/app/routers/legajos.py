@@ -158,8 +158,9 @@ async def upload_employee_document(
     safe_cat = re.sub(r"[^a-zA-Z0-9_-]", "_", categoria)
     safe_emp = re.sub(r"[^a-zA-Z0-9_-]", "_", emp_id)
     blob_path = f"{safe_emp}/{safe_cat[:80]}_{doc_id}_{safe_name[:140]}"
-    # Persist a storage marker to prevent download/delete from switching to Azure later.
-    if solo_local or parsed_category:
+    # En Azure producción guardar siempre en Blob Storage para no perder archivos en reinicios del contenedor.
+    # Solo usar almacenamiento local si se pide explícitamente `solo_local=True` o si no hay Azure Blob configurado.
+    if solo_local or not is_azure_blob_enabled():
         blob_path = "local-only/" + blob_path
 
     upload_document_bytes(blob_path, content, content_type=content_type)

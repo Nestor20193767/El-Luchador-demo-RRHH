@@ -219,3 +219,217 @@ def read_tracking(db_path, month, cutoff, branches, references):
                         versiones=[r for r in versions if r["mes"] == key])
             items.append(item)
     return {"mes": key, "corte": cutoff.isoformat(), "items": items, "modo": "sqlite_local_manual"}
+
+
+# --- Soporte SQLAlchemy (Azure SQL + SQLite) ---
+
+def _row_to_target(r) -> dict:
+    return {
+        "local": r.local,
+        "concepto": r.concepto,
+        "mes": r.mes,
+        "version": int(r.version),
+        "centavos": int(r.centavos),
+        "fecha_limite": r.fecha_limite,
+        "base": json.loads(r.base_json),
+        "motivo": r.motivo,
+        "creado_en": r.creado_en,
+    }
+
+
+def _row_to_move(r) -> dict:
+    return {
+        "id": r.id,
+        "local": r.local,
+        "concepto": r.concepto,
+        "fecha": r.fecha,
+        "tipo": r.tipo,
+        "centavos": int(r.centavos),
+        "nota": r.nota,
+        "creado_en": r.creado_en,
+        "reversa_de": r.reversa_de,
+    }
+
+
+def read_tracking_sql(month, cutoff, branches, references):
+    from app.database import Base, ProvisionMovimientoSQL, ProvisionObjetivoSQL, SessionLocal, engine
+
+    Base.metadata.create_all(bind=engine)
+    key = month.strftime("%Y-%m")
+    db = SessionLocal()
+    try:
+        all_targets = [
+            _row_to_target(r)
+            for r in db.query(ProvisionObjetivoSQL)
+            .filter(ProvisionObjetivoSQL.mes <= key)
+            .order_by(ProvisionObjetivoSQL.mes, ProvisionObjetivoSQL.version)
+            .all()
+        ]
+        all_moves = [
+            _row_to_move(r)
+            for r in db.query(ProvisionMovimientoSQL)
+            .filter(ProvisionMovimientoSQL.fecha <= cutoff.isoformat())
+            .order_by(ProvisionMovimientoSQL.fecha, ProvisionMovimientoSQL.creado_en, ProvisionMovimientoSQL.id)
+            .all()
+        ]
+    finally:
+        db.close()
+
+    items = []
+    for local in branches:
+        for concept in CONCEPTS:
+            versions = [r for r in all_targets if r["local"] == local and r["concepto"] == concept]
+            latest = {r["mes"]: r for r in versions}
+            movements = [r for r in all_moves if r["local"] == local and r["concepto"] == concept]
+            item = tracking_summary(concept, month, cutoff, latest, movements)
+            item.update(
+                local=local,
+                concepto=concept,
+                referencia=references[local][concept],
+                fecha_limite_sugerida=default_deadline(concept, month).isoformat(),
+                versiones=[r for r in versions if r["mes"] == key],
+            )
+            items.append(item)
+    return {"mes": key, "corte": cutoff.isoformat(), "items": items, "modo": "azure_sql_manual"}
+
+
+def capture_sql(local, concept, month_key, reference, expected_version, expected_cents, reason, today, deadline=None):
+    from app.database import Base, ProvisionObjetivoSQL, SessionLocal, engine
+
+    Base.metadata.create_all(bind=engine)
+    month = month_start(month_key)
+    if month > today.replace(day=1):
+        raise ValueError("Solo se pueden fijar metas del mes actual o anteriores.")
+    if reference.get("centavos") is None:
+        raise ValueError("No hay proyección disponible para este concepto.")
+    target_cents = int(reference["centavos"])
+    if expected_cents is not None and int(expected_cents) != target_cents:
+        raise Conflict("La proyección cambió antes de guardar. Actualiza la pantalla y vuelve a confirmar.")
+    dl = deadline or default_deadline(concept, month).isoformat()
+    db = SessionLocal()
+    try:
+        existing = (
+            db.query(ProvisionObjetivoSQL)
+            .filter_by(local=local, concepto=concept, mes=month_key)
+            .order_by(ProvisionObjetivoSQL.version.desc())
+            .first()
+        )
+        current_v = int(existing.version) if existing else 0
+        if expected_version is not None and int(expected_version) != current_v:
+            raise Conflict("La meta ya fue actualizada por otra operación. Recarga para ver la última versión.")
+        next_v = current_v + 1
+        clean_reason = note(reason, optional=(next_v == 1)) or "Meta inicial capturada"
+        row = ProvisionObjetivoSQL(
+            local=local,
+            concepto=concept,
+            mes=month_key,
+            version=next_v,
+            centavos=target_cents,
+            fecha_limite=dl,
+            base_json=json.dumps(reference, ensure_ascii=False),
+            motivo=clean_reason,
+            creado_en=now(),
+        )
+        db.add(row)
+        db.commit()
+        return {"ok": True, "version": next_v, "centavos": target_cents, "fecha_limite": dl}
+    finally:
+        db.close()
+
+
+def register_sql(local, concept, payload, today):
+    from app.database import Base, ProvisionMovimientoSQL, SessionLocal, engine
+
+    Base.metadata.create_all(bind=engine)
+    kind = payload.get("tipo")
+    if kind not in ("ahorro", "pago", "retiro"):
+        raise ValueError("Tipo de movimiento inválido (ahorro, pago o retiro).")
+    day = valid_date(payload.get("fecha"), today)
+    amount = cents(payload.get("monto"))
+    if amount <= 0:
+        raise ValueError("El importe debe ser mayor a cero.")
+    clean_note = note(payload.get("nota"), optional=(kind == "ahorro"))
+    move_id = valid_id(payload.get("id") or uuid.uuid4())
+    db = SessionLocal()
+    try:
+        existing = db.query(ProvisionMovimientoSQL).filter_by(id=move_id).first()
+        if existing is not None:
+            if (
+                existing.local == local
+                and existing.concepto == concept
+                and existing.fecha == day
+                and existing.tipo == kind
+                and int(existing.centavos) == amount
+                and existing.nota == clean_note
+            ):
+                return {"ok": True, "id": move_id, "duplicado": True}
+            raise Conflict("El identificador de movimiento ya existe con otros datos.")
+        current_moves = [
+            _row_to_move(r)
+            for r in db.query(ProvisionMovimientoSQL)
+            .filter_by(local=local, concepto=concept)
+            .order_by(ProvisionMovimientoSQL.fecha, ProvisionMovimientoSQL.creado_en, ProvisionMovimientoSQL.id)
+            .all()
+        ]
+        item = {
+            "id": move_id,
+            "local": local,
+            "concepto": concept,
+            "fecha": day,
+            "tipo": kind,
+            "centavos": amount,
+            "nota": clean_note,
+            "creado_en": now(),
+            "reversa_de": None,
+        }
+        ensure_nonnegative_balance(current_moves + [item])
+        db.add(ProvisionMovimientoSQL(**item))
+        db.commit()
+        return {"ok": True, "id": move_id}
+    finally:
+        db.close()
+
+
+def reverse_sql(local, concept, movement_id, payload):
+    from app.database import Base, ProvisionMovimientoSQL, SessionLocal, engine
+
+    Base.metadata.create_all(bind=engine)
+    identifier = valid_id(movement_id)
+    reversal_id = valid_id(payload.get("id") or uuid.uuid4())
+    reason = note(payload.get("motivo") or payload.get("nota"), optional=False)
+    db = SessionLocal()
+    try:
+        row = db.query(ProvisionMovimientoSQL).filter_by(id=identifier).first()
+        if row is None or row.local != local or row.concepto != concept or row.tipo == "reversion":
+            raise ValueError("Movimiento original no encontrado para esta sucursal y concepto.")
+        prev = db.query(ProvisionMovimientoSQL).filter_by(reversa_de=identifier).first()
+        if prev is not None:
+            if prev.id == reversal_id and prev.nota == reason:
+                return {"ok": True, "id": reversal_id, "duplicado": True}
+            raise Conflict("El movimiento ya fue revertido.")
+        if db.query(ProvisionMovimientoSQL).filter_by(id=reversal_id).first():
+            raise Conflict("El identificador ya existe.")
+        current_moves = [
+            _row_to_move(r)
+            for r in db.query(ProvisionMovimientoSQL)
+            .filter_by(local=local, concepto=concept)
+            .order_by(ProvisionMovimientoSQL.fecha, ProvisionMovimientoSQL.creado_en, ProvisionMovimientoSQL.id)
+            .all()
+        ]
+        item = {
+            "id": reversal_id,
+            "local": local,
+            "concepto": concept,
+            "fecha": row.fecha,
+            "tipo": "reversion",
+            "centavos": int(row.centavos),
+            "nota": reason,
+            "creado_en": now(),
+            "reversa_de": identifier,
+        }
+        ensure_nonnegative_balance(current_moves + [item])
+        db.add(ProvisionMovimientoSQL(**item))
+        db.commit()
+        return {"ok": True, "id": reversal_id}
+    finally:
+        db.close()

@@ -421,6 +421,12 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
         )"""
     )
     cur.execute(
+        """CREATE TABLE controles_documentales (
+            employee_id TEXT, categoria_key TEXT, categoria TEXT, requerida INTEGER,
+            fecha_emision TEXT, fecha_vencimiento TEXT, clases TEXT
+        )"""
+    )
+    cur.execute(
         """CREATE TABLE legajo_documentos (
             id TEXT, employee_id TEXT, categoria TEXT, nombre_archivo TEXT,
             fecha_vencimiento TEXT, subido_por TEXT, fecha_subida TEXT
@@ -448,6 +454,7 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
         from app.database import (
             ActividadAuditoriaSQL,
             AusentismoEventoSQL,
+            ControlDocumentoSQL,
             HoraExtraSQL,
             LegajoDocumentoSQL,
             LegajoEventoSQL,
@@ -458,7 +465,13 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
 
         db = SessionLocal()
         try:
-            for lib in db.query(LibretaSanitariaSQL).filter(LibretaSanitariaSQL.es_simulacion == 0).all():
+            q_lib_ag = db.query(LibretaSanitariaSQL)
+            lib_ag_rows = (
+                q_lib_ag.filter(LibretaSanitariaSQL.es_simulacion == 0).all()
+                if q_lib_ag.filter(LibretaSanitariaSQL.es_simulacion == 0).count() > 0
+                else q_lib_ag.all()
+            )
+            for lib in lib_ag_rows:
                 d_rest = (_date.fromisoformat(lib.fecha_vencimiento) - hoy).days if lib.fecha_vencimiento else None
                 est_vig = (
                     "Vencida" if (d_rest is not None and d_rest < 0)
@@ -492,6 +505,14 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
                         None if is_supervisor else hx.valor_hora_extra,
                         None if is_supervisor else hx.costo_total_ars,
                         hx.justificacion, hx.estado,
+                    ),
+                )
+            for ctrl in db.query(ControlDocumentoSQL).all():
+                cur.execute(
+                    "INSERT INTO controles_documentales VALUES (?,?,?,?,?,?,?)",
+                    (
+                        ctrl.employee_id, ctrl.categoria_key, ctrl.categoria, ctrl.requerida,
+                        ctrl.fecha_emision or "", ctrl.fecha_vencimiento or "", ctrl.clases or "",
                     ),
                 )
             for doc in db.query(LegajoDocumentoSQL).all():
@@ -555,7 +576,7 @@ def _query_foundry_direct(prompt: str, user_role: str, active_filters: dict[str,
         "8) anticipos(id, employee_id, nombre, local, fecha, monto_ars, cuotas, saldo_pendiente_ars, estado, motivo); "
         "9) solicitudes_empleados(id, employee_id, nombre, local, tipo, fecha_inicio, fecha_fin, estado, motivo, creado_en); "
         "10) libretas_sanitarias(employee_id, nombre, razon_social, local, unidad_negocio, fecha_emision, fecha_vencimiento, dias_restantes, estado_vigencia); "
-        "11) legajo_documentos(id, employee_id, categoria, nombre_archivo, fecha_vencimiento, subido_por, fecha_subida); "
+        "11) controles_documentales(employee_id, categoria_key, categoria, requerida, fecha_emision, fecha_vencimiento, clases) y legajo_documentos(id, employee_id, categoria, nombre_archivo, fecha_vencimiento, subido_por, fecha_subida); "
         "12) legajo_uniformes(id, employee_id, fecha, tipo_epp, cantidad, registrado_por); "
         "13) legajo_eventos(id, employee_id, clase_evento, fecha, detalle, es_sancion, registrado_por); "
         "14) parametros_laborales(clave, valor) y actividad_auditoria(id, fecha_hora, usuario, seccion, accion, detalle)."

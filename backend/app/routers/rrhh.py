@@ -2135,18 +2135,18 @@ def labor_provisions(
     }
 
 
-# Local manual reserve tracking. Uses the same provision engine and configured SQLite.
+# Manual reserve tracking: uses SQLite registry in local dev, or SQLAlchemy (Azure SQL) in production.
 def _provision_database_path():
     from app.database import engine
     from pathlib import Path
     if engine.url.get_backend_name() != "sqlite":
-        raise HTTPException(403, "Seguimiento de ahorro disponible únicamente en SQLite local.")
+        return None
     database = engine.url.database
     if not database or database == ":memory:" or str(database).startswith("file:"):
-        raise HTTPException(403, "Se requiere el archivo SQLite local de RRHH.")
+        return None
     path = Path(database).resolve()
     if not path.is_file():
-        raise HTTPException(503, "No existe el archivo SQLite local configurado.")
+        return None
     return path
 
 
@@ -2172,12 +2172,14 @@ def _provision_operation(operation):
         raise HTTPException(400, str(exc)) from exc
     except sqlite3.Error as exc:
         raise HTTPException(503, "No se pudo completar la operación en SQLite. Revisa la conexión local y reintenta.") from exc
+    except Exception as exc:
+        raise HTTPException(503, f"Error de base de datos en seguimiento de provisiones: {exc}") from exc
 
 
 @router.get("/provision-tracking")
 def provision_tracking(mes: Optional[str] = None):
     from app.provision_tracking import month_start, next_month
-    from app.provision_registry import read_tracking
+    from app.provision_registry import read_tracking, read_tracking_sql
     path = _provision_database_path()
     today = hoy_ar()
 
@@ -2186,16 +2188,16 @@ def provision_tracking(mes: Optional[str] = None):
         if month > today.replace(day=1):
             raise ValueError("Selecciona el mes actual o uno anterior.")
         cutoff = min(today, next_month(month) - timedelta(days=1))
-        return {**read_tracking(path, month, cutoff, SUCURSALES_INFO,
-                                _provision_references(month.strftime("%Y-%m"))),
-                "hoy": today.isoformat()}
+        refs = _provision_references(month.strftime("%Y-%m"))
+        res = read_tracking(path, month, cutoff, SUCURSALES_INFO, refs) if path else read_tracking_sql(month, cutoff, SUCURSALES_INFO, refs)
+        return {**res, "hoy": today.isoformat()}
     return _provision_operation(run)
 
 
 @router.post("/provision-tracking/objetivos")
 def capture_provision_target(payload: dict[str, Any]):
     from app.provision_tracking import month_start
-    from app.provision_registry import capture, valid_scope
+    from app.provision_registry import capture, capture_sql, valid_scope
     path = _provision_database_path()
 
     def run():
@@ -2204,33 +2206,34 @@ def capture_provision_target(payload: dict[str, Any]):
         month = month_start(payload.get("mes")).strftime("%Y-%m")
         if payload.get("confirmar") is not True:
             raise ValueError("Confirma que quieres fijar la proyección calculada para ese mes.")
-        return capture(path, local, concept, month, _provision_references(month)[local][concept],
-                       payload.get("version"), payload.get("centavos"), payload.get("motivo"), hoy_ar(),
-                       payload.get("fecha_limite"))
+        ref = _provision_references(month)[local][concept]
+        if path:
+            return capture(path, local, concept, month, ref, payload.get("version"), payload.get("centavos"), payload.get("motivo"), hoy_ar(), payload.get("fecha_limite"))
+        return capture_sql(local, concept, month, ref, payload.get("version"), payload.get("centavos"), payload.get("motivo"), hoy_ar(), payload.get("fecha_limite"))
     return _provision_operation(run)
 
 
 @router.post("/provision-tracking/movimientos")
 def register_provision_movement(payload: dict[str, Any]):
-    from app.provision_registry import register, valid_scope
+    from app.provision_registry import register, register_sql, valid_scope
     path = _provision_database_path()
 
     def run():
         local, concept = payload.get("local"), payload.get("concepto")
         valid_scope(local, concept, SUCURSALES_INFO)
-        return register(path, local, concept, payload, hoy_ar())
+        return register(path, local, concept, payload, hoy_ar()) if path else register_sql(local, concept, payload, hoy_ar())
     return _provision_operation(run)
 
 
 @router.post("/provision-tracking/movimientos/{movement_id}/revertir")
 def reverse_provision_movement(movement_id: str, payload: dict[str, Any]):
-    from app.provision_registry import reverse, valid_scope
+    from app.provision_registry import reverse, reverse_sql, valid_scope
     path = _provision_database_path()
 
     def run():
         local, concept = payload.get("local"), payload.get("concepto")
         valid_scope(local, concept, SUCURSALES_INFO)
-        return reverse(path, local, concept, movement_id, payload)
+        return reverse(path, local, concept, movement_id, payload) if path else reverse_sql(local, concept, movement_id, payload)
     return _provision_operation(run)
 
 

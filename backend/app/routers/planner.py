@@ -317,12 +317,10 @@ def preview_vacation_plan(payload:VacationPlanInput):
 
 @router.post("/vacation-plan/apply")
 def apply_vacation_plan(payload:VacationPlanApply):
-    from app.database import DATABASE_URL, save_sql_state
+    from app.database import save_sql_state
     from app.lct import ahora_ar_str
     from copy import deepcopy
     from uuid import uuid4
-    if not DATABASE_URL.startswith("sqlite"):
-        raise HTTPException(403,"La distribución automática está habilitada únicamente en SQLite local.")
     if not payload.revisar:
         raise HTTPException(422,"Confirma la revisión de los saldos, cobertura y acuerdos antes de guardar.")
     with _AUTO_LOCK:

@@ -161,6 +161,36 @@ class ActividadAuditoriaSQL(Base):
     creado_en = Column(DateTime, default=datetime.utcnow)
 
 
+class ProvisionObjetivoSQL(Base):
+    """Metas mensuales versionadas de provisión (compatible con SQLite y Azure SQL)."""
+    __tablename__ = "rrhh_provision_objetivos"
+
+    local = Column(String(80), primary_key=True)
+    concepto = Column(String(40), primary_key=True)
+    mes = Column(String(10), primary_key=True)
+    version = Column(Integer, primary_key=True)
+    centavos = Column(Integer, nullable=False)
+    fecha_limite = Column(String(20), nullable=False)
+    base_json = Column(Text, nullable=False)
+    motivo = Column(Text, nullable=False)
+    creado_en = Column(String(40), nullable=False)
+
+
+class ProvisionMovimientoSQL(Base):
+    """Movimientos efectivos de ahorro/pago/retiro/reversión (compatible con SQLite y Azure SQL)."""
+    __tablename__ = "rrhh_provision_movimientos"
+
+    id = Column(String(64), primary_key=True)
+    local = Column(String(80), nullable=False, index=True)
+    concepto = Column(String(40), nullable=False, index=True)
+    fecha = Column(String(20), nullable=False, index=True)
+    tipo = Column(String(20), nullable=False)  # ahorro | pago | retiro | reversion
+    centavos = Column(Integer, nullable=False)
+    nota = Column(Text, nullable=False)
+    creado_en = Column(String(40), nullable=False)
+    reversa_de = Column(String(64), nullable=True, unique=True)
+
+
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
