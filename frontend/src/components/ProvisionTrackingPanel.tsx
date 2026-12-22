@@ -1,0 +1,248 @@
+import React, { useEffect, useState } from 'react';
+import { CalendarDays, History, Wallet, Plus, RefreshCcw } from 'lucide-react';
+import { toast } from 'sonner';
+import { api } from '../lib/api';
+import type { GlobalFilters } from '../types/rrhh';
+import type { MovementKind, TrackingConcept, TrackingItem, TrackingResponse } from '../types/provisionTracking';
+import { Badge, Button, Card, Input, Select } from './ui/primitives';
+
+const concepts: Record<TrackingConcept, string> = {
+  sac:'Aguinaldo (SAC)', cargas_sociales:'Contribuciones patronales',
+  vacaciones_liquidez:'Vacaciones · liquidez completa', art:'ART (si está informada)',
+};
+const keys=Object.keys(concepts) as TrackingConcept[];
+const branches=['Entrada','Ruta 26','Colectora','Savio'];
+const owner:Record<string,string>={'Entrada':'Misión','Savio':'Misión','Ruta 26':'Il Comendatori','Colectora':'Il Comendatori'};
+const types:Record<MovementKind|'reversion',string>={ahorro:'Ahorro registrado',pago:'Pago con reserva',retiro:'Retiro de reserva',reversion:'Reversión'};
+const cash=(n:number|null|undefined)=>n==null?'—':new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',minimumFractionDigits:2}).format(n/100);
+const dateAR=(s:string)=>s.split('-').reverse().join('/');
+const currentAR=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).filter(p=>['year','month','day'].includes(p.type)).reduce((a,p)=>({...a,[p.type]:p.value}),{} as Record<string,string>);
+function todayAR(){const p=currentAR();return p.year+'-'+p.month+'-'+p.day;}
+function errorText(e:unknown){const msg=e instanceof Error?e.message:String(e);try{return JSON.parse(msg).detail||msg;}catch{return msg;}}
+function uuid(){return crypto.randomUUID();}
+function Money({value,className=''}:{value:number|null|undefined;className?:string}){
+  return <span className={'whitespace-nowrap font-mono tabular-nums '+className}>{cash(value)}</span>;
+}
+
+export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
+  const [month,setMonth]=useState(()=>todayAR().slice(0,7));
+  const [data,setData]=useState<TrackingResponse|null>(null);
+  const [revision,setRevision]=useState(0);
+  const [loading,setLoading]=useState(true);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [scope,setScope]=useState(branches.includes(filters.local)?filters.local:'Todas');
+  const [company,setCompany]=useState(owner[filters.local]|| (Object.values(owner).includes(filters.razon_social)?filters.razon_social:'Todas'));
+  const [branch,setBranch]=useState(branches.includes(filters.local)?filters.local:(branches.find(b=>owner[b]===filters.razon_social)||branches[0]));
+  const [concept,setConcept]=useState<TrackingConcept>('sac');
+  const [kind,setKind]=useState<MovementKind>('ahorro');
+  const [movementDate,setMovementDate]=useState(todayAR);
+  const [amount,setAmount]=useState('');
+  const [note,setNote]=useState('');
+  const [requestId,setRequestId]=useState('');
+  const [reverseRequest,setReverseRequest]=useState<{original:string;id:string;nota:string}|null>(null);
+  const [deadline,setDeadline]=useState('');
+  const [tab,setTab]=useState<'dia'|'semana'|'movimientos'>('dia');
+  useEffect(()=>{
+    if(branches.includes(filters.local)){
+      setScope(filters.local);setBranch(filters.local);setCompany(owner[filters.local]);
+    }else{
+      setScope('Todas');setCompany(Object.values(owner).includes(filters.razon_social)?filters.razon_social:'Todas');
+      setBranch(branches.find(b=>owner[b]===filters.razon_social)||branches[0]);
+    }
+  },[filters.local,filters.razon_social]);
+  useEffect(()=>{
+    let active=true;
+    setLoading(true);setError('');setData(null);
+    api.getProvisionTracking(month).then(r=>{if(active){setData(r);setMovementDate(r.corte);}})
+      .catch(e=>{if(active)setError(errorText(e));}).finally(()=>{if(active)setLoading(false);});
+    return ()=>{active=false;};
+  },[month,revision]);
+  const selected=data?.items.find(x=>x.local===branch&&x.concepto===concept);
+  useEffect(()=>{setDeadline(selected?.objetivo?.fecha_limite||selected?.fecha_limite_sugerida||'');},[selected]);
+  const scoped=data?.items.filter(x=>(scope==='Todas'||x.local===scope)&&(company==='Todas'||owner[x.local]===company))||[];
+  const resetMovement=()=>{setAmount('');setNote('');setRequestId('');setReverseRequest(null);};
+  function choose(local:string,c:TrackingConcept){setBranch(local);setConcept(c);resetMovement();}
+  const refresh=()=>setRevision(v=>v+1);
+  const run=async(fn:()=>Promise<unknown>,message:string)=>{
+    setBusy(true);
+    try{await fn();toast.success(message);refresh();return true;}
+    catch(e){toast.error(errorText(e));return false;}
+    finally{setBusy(false);}
+  };
+  const capture=async()=>{
+    if(!selected||selected.referencia.centavos==null||!deadline)return;
+    let reason='';
+    if(selected.objetivo){
+      const text=window.prompt('La nueva versión recalculará la meta de todos los días de este mes y los acumulados posteriores. Los movimientos de ahorro no cambian. Indica el motivo:');
+      if(!text?.trim())return;reason=text.trim();
+    }else if(!window.confirm('¿Fijar la meta del mes completo con los salarios y tasas de referencia actuales y fecha límite de ahorro '+dateAR(deadline)+'? Los días anteriores también tendrán meta; no se crearán movimientos de dinero.'))return;
+    await run(()=>api.captureProvisionTarget({local:branch,concepto:concept,mes:month,
+      version:selected.objetivo?.version||0,centavos:selected.referencia.centavos!,motivo:reason,confirmar:true,fecha_limite:deadline}),'Meta mensual fijada');
+  };
+  const saveMovement=async(e:React.FormEvent)=>{
+    e.preventDefault();
+    if(!selected||!amount.trim()||!note.trim())return;
+    const id=requestId||uuid();setRequestId(id);
+    const ok=await run(()=>api.registerProvisionMovement({id,local:branch,concepto:concept,fecha:movementDate,
+      tipo:kind,importe:amount.trim().replace(',','.'),nota:note.trim()}),'Movimiento registrado en SQLite');
+    if(ok)resetMovement();
+  };
+  const reverse=async(id:string)=>{
+    if(!selected)return;
+    const pending=reverseRequest?.original===id?reverseRequest:null;
+    const reason=pending?.nota||window.prompt('Motivo de la corrección. Se conservará el original y la reversión en el historial.');
+    if(!reason?.trim())return;
+    const payload={original:id,id:pending?.id||uuid(),nota:reason.trim()};
+    setReverseRequest(payload);
+    const ok=await run(()=>api.reverseProvisionMovement(id,{id:payload.id,local:branch,concepto:concept,nota:payload.nota}),'Movimiento revertido');
+    if(ok)setReverseRequest(null);
+  };
+  const total=(rows:TrackingItem[],field:'meta_mes'|'saldo_reserva'|'pendiente'|'sugerido_restante')=>{
+    const nums=rows.map(r=>r[field]).filter((v):v is number=>v!==null);
+    return nums.length?nums.reduce((a,b)=>a+b,0):null;
+  };
+  const td='border-t border-slate-200 p-2 dark:border-slate-800';
+  const th='p-2 text-xs font-semibold text-slate-500';
+  return <div className="space-y-4">
+    <Card className="p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div><h2 className="flex items-center gap-2 text-lg font-bold"><Wallet className="h-5 w-5 text-blue-500"/> Seguimiento del ahorro</h2>
+          <p className="text-sm text-slate-500">Metas de provisión y movimientos de reserva registrados manualmente en ARS.</p></div>
+        <Badge variant="outline">SQLite local · sin Mercado Pago</Badge>
+      </div>
+      <div className="mt-4 flex flex-wrap items-end gap-3">
+        <label className="text-xs text-slate-500">Mes<Input className="mt-1 block" type="month" min="2000-01" max={(data?.hoy||todayAR()).slice(0,7)} value={month} disabled={busy} onChange={e=>{if(e.target.value){setMonth(e.target.value);resetMovement();}}}/></label>
+        <label className="text-xs text-slate-500">Razón social operativa<Select className="mt-1 block" value={company} disabled={busy} onChange={e=>{setCompany(e.target.value);setScope('Todas');}}>
+          <option value="Todas">Todas</option><option>Misión</option><option>Il Comendatori</option></Select></label>
+        <label className="text-xs text-slate-500">Resumen por sucursal<Select className="mt-1 block" value={scope} disabled={busy} onChange={e=>{setScope(e.target.value);if(e.target.value!=='Todas')choose(e.target.value,concept);}}>
+          <option value="Todas">Todas</option>{branches.filter(b=>company==='Todas'||owner[b]===company).map(b=><option key={b}>{b}</option>)}</Select></label>
+        <Button variant="outline" disabled={loading||busy} onClick={refresh}><RefreshCcw className="h-4 w-4"/> Actualizar</Button>
+        {data&&<span className="pb-2 text-xs text-slate-500">Al corte: {dateAR(data.corte)}</span>}
+      </div>
+      <p className="mt-3 text-xs text-slate-500">Se utiliza la sucursal completa, sin filtrar por área ni situación registral. Las metas son estimaciones, no liquidaciones de nómina ni saldos bancarios.</p>
+    </Card>
+    {error&&<Card className="p-4 text-sm text-rose-600 dark:text-rose-400">{error} <Button size="sm" variant="outline" onClick={refresh}>Reintentar</Button></Card>}
+    {loading&&<Card className="p-4 text-sm text-slate-500">Consultando metas y movimientos...</Card>}
+    {data&&selected&&<>
+      <Card className="p-5">
+        <h3 className="font-bold">Resumen consolidado por concepto</h3>
+        <p className="mt-1 text-xs text-slate-500">Los faltantes se suman por separado: el excedente de un local no cubre a otro. “—” significa que no hay una meta calculable o fijada.</p>
+        <div className="mt-3 overflow-x-auto"><table className="min-w-[780px] w-full text-sm text-left">
+          <thead><tr>{['Concepto','Metas fijadas / mes','Saldo registrado','Faltante acumulado','Por ahorrar al corte','Metas fijadas'].map(h=><th className={th} key={h}>{h}</th>)}</tr></thead>
+          <tbody>{keys.map(c=>{const rows=scoped.filter(r=>r.concepto===c);return <tr key={c}>
+            <td className={td+' font-semibold'}>{concepts[c]}</td>
+            {(['meta_mes','saldo_reserva','pendiente','sugerido_restante'] as const).map(k=><td className={td} key={k}><Money value={total(rows,k)}/></td>)}
+            <td className={td}><Badge variant={rows.length&&rows.every(r=>r.objetivo)?'success':'warning'}>{rows.filter(r=>r.objetivo).length}/{rows.length} locales</Badge></td>
+          </tr>;})}</tbody>
+        </table></div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {branches.filter(b=>scoped.some(r=>r.local===b)).map(b=>{const rows=scoped.filter(r=>r.local===b);return <div key={b} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="flex justify-between gap-2"><p className="font-semibold">{b}</p><Badge variant={rows.every(r=>r.objetivo)?'success':'warning'}>{rows.filter(r=>r.objetivo).length}/{rows.length} metas</Badge></div>
+            <p className="mt-2 text-xs text-slate-500">Por ahorrar al corte (metas fijadas)</p><p className="text-lg font-bold text-blue-600 dark:text-blue-400"><Money value={total(rows,'sugerido_restante')}/></p>
+            <p className="mt-1 text-xs text-slate-500">Saldo registrado: {cash(total(rows,'saldo_reserva'))}</p>
+            <p className="text-xs text-slate-500">Meta mensual: {cash(total(rows,'meta_mes'))}</p>
+          </div>;})}
+        </div>
+        <p className="mt-2 text-xs text-slate-500">Las tarjetas suman reservas distintas (incluida la liquidez vacacional); no son el costo laboral adicional.</p>
+        <div className="mt-4 overflow-x-auto"><table className="min-w-[890px] w-full text-left text-sm">
+          <thead><tr>{['Sucursal','Concepto','Meta del mes','Saldo reservado','Faltante al corte','Acción'].map(h=><th key={h} className={th}>{h}</th>)}</tr></thead>
+          <tbody>{scoped.map(r=><tr key={r.local+r.concepto} className={r.local===branch&&r.concepto===concept?'bg-blue-50/70 dark:bg-blue-500/10':''}>
+            <td className={td}>{r.local}</td><td className={td}>{concepts[r.concepto]}</td>
+            <td className={td}>{r.objetivo?<Money value={r.meta_mes}/>:<Badge variant="warning">Sin fijar</Badge>}</td>
+            <td className={td}><Money value={r.saldo_reserva}/></td><td className={td}><Money value={r.pendiente}/></td>
+            <td className={td}><Button variant="outline" size="sm" disabled={busy} onClick={()=>choose(r.local,r.concepto)}>Ver detalle</Button></td>
+          </tr>)}</tbody>
+        </table></div>
+      </Card>
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2 font-bold"><CalendarDays className="h-4 w-4 text-blue-500"/> Detalle de provisión</h3>
+          <div className="flex flex-wrap gap-2">
+            <Select aria-label="Sucursal del detalle" value={branch} disabled={busy} onChange={e=>choose(e.target.value,concept)}>{branches.map(b=><option key={b}>{b}</option>)}</Select>
+            <Select aria-label="Concepto del detalle" value={concept} disabled={busy} onChange={e=>choose(branch,e.target.value as TrackingConcept)}>{keys.map(c=><option key={c} value={c}>{concepts[c]}</option>)}</Select>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            ['Meta mensual fijada',selected.meta_mes,'Referencia actual: '+cash(selected.referencia.centavos)],
+            ['Meta acumulada al corte',selected.meta_acumulada,selected.inicio_seguimiento?'Desde '+selected.inicio_seguimiento+' · solo metas fijadas':'Sin metas fijadas'],
+            ['Saldo reservado registrado',selected.saldo_reserva,'Ahorros menos retiros y pagos'],
+            ['Ahorro pendiente al corte',selected.pendiente,'Excedente: '+cash(selected.excedente)],
+            ['Objetivo de hoy / día de corte',selected.dias.find(d=>d.fecha===data.corte)?.meta,'Importe del día según meta mensual'],
+            ['Sugerido al inicio del día',selected.sugerido_inicio,'Incluye faltantes anteriores'],
+            ['Por ahorrar todavía al corte',selected.sugerido_restante,'Descuenta los movimientos del día'],
+            ['Pagos realizados con reserva',selected.pagos_acumulados,'No se descuentan dos veces del objetivo'],
+          ].map(([title,value,detail])=><div key={String(title)} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+            <p className="text-xs text-slate-500">{title}</p><p className="mt-1 text-lg font-bold text-blue-600 dark:text-blue-400"><Money value={value as number|null|undefined}/></p><p className="mt-1 text-xs text-slate-500">{detail}</p>
+          </div>)}
+        </div>
+        <div className="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div><h4 className="font-semibold">Meta de {month}</h4><p className="text-xs text-slate-500">
+              {selected.objetivo?'Versión '+selected.objetivo.version+' · límite '+dateAR(selected.objetivo.fecha_limite)+' · '+selected.objetivo.base.con_base+'/'+selected.objetivo.base.trabajadores+' trabajadores con base':'Aún no fijada. La referencia en vivo no genera faltantes.'}
+            </p></div>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs text-slate-500">Fecha límite de ahorro
+                <Input className="mt-1 block" type="date" min={month+'-01'} max={month+'-'+String(selected.dias.length).padStart(2,'0')} value={deadline} disabled={busy} onChange={e=>setDeadline(e.target.value)}/>
+              </label>
+              <Button disabled={busy||selected.referencia.centavos==null||!deadline||!deadline.startsWith(month+'-')} onClick={capture}>{selected.objetivo?'Revisar / actualizar meta':'Fijar meta mensual'}</Button>
+            </div>
+          </div>
+          <p className="mt-2 text-xs text-slate-500">La meta mensual se reparte del día 1 hasta la fecha límite elegida, incluyendo fines de semana. Después siguen pendientes los importes no reservados. {concept==='sac'&&month.endsWith('-12')?'Se propone el 18 de diciembre según el ejemplo de Cecilia; es una fecha de planificación editable, no una fecha legal confirmada.':''}</p>
+          <p className="mt-2 text-xs text-slate-500">Referencia vigente: {selected.referencia.con_base}/{selected.referencia.trabajadores} empleados con base · {selected.referencia.sin_salario} sin salario · {selected.referencia.sin_empleador} sin empleador · {selected.referencia.sin_dias_vacaciones} sin días de vacaciones · {selected.referencia.sin_art} sin ART.</p>
+          {selected.objetivo&&<p className="mt-2 text-xs text-slate-500">Base fijada: {Object.entries(selected.objetivo.base.tasas).map(([entity,r])=>entity+' '+r.patronal_pct+'% (ART '+(r.art_pct??'sin informar')+(r.art_pct==null?'':'%')+')').join(' · ')}. SAC 1/12 (8,33%).</p>}
+          {selected.referencia.sin_base>0&&<p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Proyección parcial: no se inventan importes de trabajadores sin base.</p>}
+          {selected.versiones.length>0&&<details className="mt-3 text-xs">
+            <summary className="cursor-pointer font-semibold text-slate-600 dark:text-slate-300">Historial de versiones ({selected.versiones.length})</summary>
+            <div className="mt-2 space-y-1">{[...selected.versiones].reverse().map(v=><p key={v.version}>v{v.version} · {cash(v.centavos)} · límite {dateAR(v.fecha_limite)} · {v.creado_en.slice(0,10)} · {v.motivo||'Captura inicial'}</p>)}</div>
+          </details>}
+        </div>
+        <div className="mt-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+          <div className="flex flex-wrap justify-between gap-2"><h4 className="font-semibold">Ciclo de control: {dateAR(selected.ciclo.inicio)} – {dateAR(selected.ciclo.fin)}</h4>
+            <span className="text-xs text-slate-500">{concept==='sac'?'Semestral':concept==='vacaciones_liquidez'?'Año de ahorro octubre–septiembre':'Mensual'}</span></div>
+          <div className="mt-2 grid gap-2 text-sm sm:grid-cols-3"><p>Meta fijada al corte: <b>{cash(selected.ciclo.meta_al_corte)}</b></p><p>Aporte neto del ciclo: <b>{cash(selected.ciclo.aporte_neto)}</b></p><p>Pagos del ciclo: <b>{cash(selected.ciclo.pagos)}</b></p></div>
+          <p className="mt-2 text-xs text-slate-500">El ciclo es un agrupamiento presupuestario. Al cambiar de mes o ciclo, el saldo y los faltantes anteriores no se reinician.</p>
+          {!!selected.ciclo.meses_sin_objetivo.length&&<p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Meses del ciclo sin meta fijada: {selected.ciclo.meses_sin_objetivo.join(', ')}. No se presume ahorro ni deuda en esos meses.</p>}
+          {!!selected.meses_sin_objetivo.length&&<p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Huecos en el seguimiento: {selected.meses_sin_objetivo.join(', ')}.</p>}
+        </div>
+        {concept==='vacaciones_liquidez'&&<p className="mt-3 text-xs text-slate-500">La reserva usa el pago vacacional bruto completo / 12 como objetivo de liquidez; no se suma además el plus ni se interpreta como costo laboral adicional.</p>}
+        {concept==='cargas_sociales'&&<p className="mt-3 text-xs text-slate-500">Se usa la provisión patronal vigente sobre salario, SAC y plus disponible. ART se sigue por separado. Las tasas deben validarse con el contador.</p>}
+      </Card>
+      <Card className="p-5">
+        <h3 className="flex items-center gap-2 font-bold"><Plus className="h-4 w-4 text-blue-500"/> Registrar movimiento · {branch} · {concepts[concept]}</h3>
+        <p className="mt-1 text-xs text-slate-500">Registra solo importes efectivamente separados, pagados desde esa reserva o retirados de ella. Para un saldo inicial real, usa Ahorro registrado con una nota explicativa. No se ejecutan transferencias.</p>
+        <form onSubmit={saveMovement} className="mt-3 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <label className="text-xs text-slate-500">Tipo<Select className="mt-1 w-full" value={kind} disabled={busy} onChange={e=>{setKind(e.target.value as MovementKind);setRequestId('');}}>
+            {(['ahorro','pago','retiro'] as MovementKind[]).map(k=><option key={k} value={k}>{types[k]}</option>)}</Select></label>
+          <label className="text-xs text-slate-500">Fecha<Input type="date" className="mt-1 w-full" required min={month+'-01'} max={data.corte} value={movementDate} disabled={busy} onChange={e=>{setMovementDate(e.target.value);setRequestId('');}}/></label>
+          <label className="text-xs text-slate-500">Importe ARS<Input className="mt-1 w-full" inputMode="decimal" placeholder="0,00" required value={amount} disabled={busy} onChange={e=>{setAmount(e.target.value);setRequestId('');}}/></label>
+          <label className="text-xs text-slate-500">Nota / referencia<Input className="mt-1 w-full" required maxLength={500} value={note} disabled={busy} onChange={e=>{setNote(e.target.value);setRequestId('');}}/></label>
+          <Button type="submit" disabled={busy||!amount.trim()||!note.trim()}>Guardar movimiento</Button>
+        </form>
+        <p className="mt-2 text-xs text-slate-500">Ahorros brutos: {cash(selected.ahorro_acumulado)} · Retiros: {cash(selected.retiros_acumulados)} · Aportes netos: {cash(selected.financiado_acumulado)} · Pagos: {cash(selected.pagos_acumulados)}.</p>
+      </Card>
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="flex items-center gap-2 font-bold"><History className="h-4 w-4 text-blue-500"/> Historial de {month}</h3>
+          <div className="flex gap-1">{([['dia','Por día'],['semana','Por semana'],['movimientos','Movimientos']] as const).map(([key,label])=><Button key={key} size="sm" variant={tab===key?'primary':'outline'} onClick={()=>setTab(key)}>{label}</Button>)}</div>
+        </div>
+        <div className="mt-3 overflow-x-auto">
+          {tab==='dia'&&<table className="min-w-[920px] w-full text-sm text-left"><thead><tr>{['Día','Meta día','Sugerido inicio','Ahorro','Pago','Retiro','Meta acumulada','Saldo','Faltante'].map(h=><th key={h} className={th}>{h}</th>)}</tr></thead>
+            <tbody>{selected.dias.map(d=><tr key={d.fecha} className={d.fecha===data.corte?'bg-blue-50 dark:bg-blue-500/10':d.fecha>data.corte?'opacity-50':''}>
+              <td className={td}>{dateAR(d.fecha)} {d.fecha>data.corte&&<span className="text-xs text-slate-500">Plan</span>}</td>
+              {[d.meta,d.sugerido_inicio,d.ahorro,d.pago,d.retiro,d.meta_acumulada,d.saldo,d.pendiente].map((v,i)=><td className={td} key={i}><Money value={v}/></td>)}
+            </tr>)}</tbody></table>}
+          {tab==='semana'&&<table className="min-w-[730px] w-full text-sm text-left"><thead><tr>{['Semana (días del mes)','Meta programada','Ahorro','Pago','Retiro','Faltante acumulado al cierre/corte'].map(h=><th key={h} className={th}>{h}</th>)}</tr></thead>
+            <tbody>{selected.semanas.map(w=><tr key={w.inicio}><td className={td}>{dateAR(w.inicio)} – {dateAR(w.fin)}</td>{[w.meta,w.ahorro,w.pago,w.retiro,w.pendiente].map((v,i)=><td key={i} className={td}><Money value={v}/></td>)}</tr>)}</tbody></table>}
+          {tab==='movimientos'&&<table className="min-w-[700px] w-full text-sm text-left"><thead><tr>{['Fecha efectiva','Tipo','Importe','Nota','Acción'].map(h=><th key={h} className={th}>{h}</th>)}</tr></thead>
+            <tbody>{selected.movimientos.map(m=><tr key={m.id} className={m.revertido?'opacity-50':''}>
+              <td className={td}>{dateAR(m.fecha)}<p className="text-xs text-slate-500">Registro {m.creado_en.slice(0,10)} UTC</p></td><td className={td}>{types[m.tipo]} {m.revertido&&<Badge variant="warning">Revertido</Badge>}</td>
+              <td className={td}><Money value={m.centavos}/></td><td className={td+' max-w-[350px] break-words'}>{m.nota}{m.reversa_de&&<p className="text-xs text-slate-500">Revierte {m.reversa_de.slice(0,8)}</p>}</td>
+              <td className={td}>{!m.revertido&&m.tipo!=='reversion'&&<Button variant="outline" size="sm" disabled={busy} onClick={()=>reverse(m.id)}>Revertir</Button>}</td>
+            </tr>)}</tbody></table>}
+          {tab==='movimientos'&&!selected.movimientos.length&&<p className="p-4 text-sm text-slate-500">No hay movimientos registrados en este mes.</p>}
+        </div>
+      </Card>
+    </>}
+  </div>;
+}

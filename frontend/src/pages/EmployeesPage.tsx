@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Briefcase,
@@ -18,6 +18,7 @@ import {
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import { formatARS, formatDateAR } from '../lib/utils';
+import type { DocumentControl } from '../types/documentation';
 import type { Employee, GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
 
@@ -28,6 +29,8 @@ const DOC_CATEGORIES = [
   'Constancia CUIL',
   'Contrato',
   'Libreta Sanitaria',
+  'Licencia de conducir',
+  'Habilitación',
   'Póliza ART',
   'Certificado Médico',
   'Recibo Firmado',
@@ -108,8 +111,8 @@ export function EmployeesPage({
 
   // Per-employee Documents, Uniforms, History
   const [docs, setDocs] = useState<any[]>([]);
-  const [libretaInfo, setLibretaInfo] = useState<any>(null);
-  const [storageBackend, setStorageBackend] = useState('local_disk');
+  const legajoRequest = useRef(0);
+  const [documentControls, setDocumentControls] = useState<DocumentControl[]>([]);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadCat, setUploadCat] = useState('DNI');
   const [uploadVenc, setUploadVenc] = useState('');
@@ -147,17 +150,19 @@ export function EmployeesPage({
   }, [filters.razon_social, filters.local, filters.unidad, search]);
 
   const loadEmployeeExtras = (empId: string) => {
+    const requestId = ++legajoRequest.current;
     api.getEmployeeDocuments(empId).then((r) => {
+      if(requestId !== legajoRequest.current)return;
       setDocs(r.items || []);
-      setLibretaInfo(r.libreta_sanitaria || null);
-      setStorageBackend(r.storage_backend || 'local_disk');
+      setDocumentControls(r.controles_documentales || []);
     }).catch(() => {});
-    api.getEmployeeUniforms(empId).then((r) => setUniforms(r.items || [])).catch(() => {});
-    api.getEmployeeHistory(empId).then((r) => setHistory(r.items || [])).catch(() => {});
+    api.getEmployeeUniforms(empId).then((r) => {if(requestId===legajoRequest.current)setUniforms(r.items || [])}).catch(() => {});
+    api.getEmployeeHistory(empId).then((r) => {if(requestId===legajoRequest.current)setHistory(r.items || [])}).catch(() => {});
   };
 
   useEffect(() => {
     if (selected) {
+      setDocs([]);setDocumentControls([]);setUploadFile(null);setUploadVenc('');
       setActiveTab('personales');
       setForm({
         cuil: selected.cuil === 'Sin registrar' ? '' : selected.cuil,
@@ -204,6 +209,7 @@ export function EmployeesPage({
       });
       loadEmployeeExtras(selected.id);
     }
+    return()=>{legajoRequest.current++;};
   }, [selected?.id]);
 
   const handleSave = async (confirmarDomicilio = false) => {
@@ -233,7 +239,7 @@ export function EmployeesPage({
 
   const handleUploadDoc = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selected || !uploadFile) return;
+    if (!selected || !uploadFile || anonymize) return;
     setUploading(true);
     try {
       const fd = new FormData();
@@ -255,10 +261,11 @@ export function EmployeesPage({
   };
 
   const handleDeleteDoc = async (docId: string) => {
-    if (!selected) return;
+    if (!selected || anonymize) return;
     await api.deleteEmployeeDocument(selected.id, docId);
     toast.success('Documento eliminado');
     loadEmployeeExtras(selected.id);
+    onDataChanged?.();
   };
 
   const handleAddUniform = async (e: React.FormEvent) => {
@@ -1001,10 +1008,23 @@ export function EmployeesPage({
                   <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                     <div className="text-slate-500">Mensual Referencia:</div>
                     <div className="text-right font-mono font-semibold">{formatARS(selected.mensual_ars)}</div>
-                    <div className="text-slate-500">Costo Total Mensual (cargas + ART + SAC):</div>
+                    <div className="text-slate-500">Costo mensual estimado:</div>
                     <div className="text-right font-mono font-bold text-blue-600 dark:text-blue-400">
                       {formatARS(selected.costo_laboral.costo_total_mensual)}
                     </div>
+                    <div className="text-slate-500">Empleador de cálculo:</div>
+                    <div className="text-right">{selected.costo_laboral.empleador_calculo || 'Sin identificar'}</div>
+                    <div className="text-slate-500">Tasa patronal / ART:</div>
+                    <div className="text-right">{selected.costo_laboral.patronal_pct ?? '—'}% / {selected.costo_laboral.art_pct == null ? 'Sin informar' : selected.costo_laboral.art_pct + '%'}</div>
+                    <div className="text-slate-500">Factor base / con plus:</div>
+                    <div className="text-right font-mono">{selected.costo_laboral.factor_base?.toFixed(4) ?? '—'} / {selected.costo_laboral.factor_total?.toFixed(4) ?? '—'}</div>
+                    <div className="text-slate-500">Provisión SAC (8,33%):</div>
+                    <div className="text-right">{formatARS(selected.costo_laboral.provision_sac)}</div>
+                    <div className="text-slate-500">Provisión cargas patronales:</div>
+                    <div className="text-right">{formatARS(selected.costo_laboral.provision_cargas_sociales)}</div>
+                    <div className="text-slate-500">Provisión plus vacacional:</div>
+                    <div className="text-right">{formatARS(selected.costo_laboral.provision_plus_vacacional)}</div>
+                    <div className="col-span-2 text-amber-600 dark:text-amber-400">Estimación sobre referencia salarial, no liquidación fiscal. {selected.costo_laboral.advertencias?.join(' · ')}</div>
                   </div>
                 </div>
 
@@ -1077,20 +1097,17 @@ export function EmployeesPage({
             )}
 
             {/* TAB 4: DOCUMENTOS (AZURE BLOB STORAGE) */}
-            {activeTab === 'documentos' && (
+            {activeTab === 'documentos' && anonymize && <Card className="p-4 text-sm text-slate-500">Los archivos personales no se muestran en modo privacidad.</Card>}
+            {activeTab === 'documentos' && !anonymize && (
               <div className="space-y-4">
-                {libretaInfo && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs dark:border-slate-800 dark:bg-slate-900/60">
-                    <span>
-                      <b>Libreta Sanitaria registrada:</b> vence el{' '}
-                      <span className="font-mono font-bold">{formatDateAR(libretaInfo.fecha_vencimiento)}</span>
-                    </span>
-                    <Badge variant="outline">
-                      Almacenamiento: {storageBackend === 'azure_blob' ? 'Azure Blob Storage' : 'Local'}
-                    </Badge>
-                  </div>
-                )}
-
+                {documentControls.length>0&&<div className="grid gap-2 sm:grid-cols-2">
+                  {documentControls.map(c=><div key={c.categoria_key} className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1">
+                    <div className="flex flex-wrap justify-between items-center gap-1"><b>{c.categoria}</b><Badge variant={c.estado==='Vencida'?'danger':c.estado==='Vigente'?'success':c.estado==='No requerido'?'outline':'warning'}>{c.estado}</Badge></div>
+                    <p>Vencimiento: {c.fecha_vencimiento?formatDateAR(c.fecha_vencimiento):'Sin informar'}</p>
+                    {c.clases&&<p>Clases: {c.clases}</p>}
+                    <p className="text-slate-500">{c.archivos} archivos · Editar datos en Documentación y habilitaciones.</p>
+                  </div>)}
+                </div>}
                 <form onSubmit={handleUploadDoc} className="grid gap-3 rounded-xl border border-dashed border-blue-500/40 bg-blue-500/5 p-4 sm:grid-cols-12">
                   <div className="sm:col-span-3">
                     <label className="mb-1 block text-xs font-medium text-slate-500">Categoría</label>
@@ -1137,6 +1154,7 @@ export function EmployeesPage({
                           <div className="mt-1 text-[11px] text-slate-500">
                             Subido: {d.fecha_subida} · {Math.round((d.tamano_bytes || 0) / 1024)} KB
                             {d.fecha_vencimiento ? ` · Vence: ${formatDateAR(d.fecha_vencimiento)}` : ''}
+                            {d.almacenamiento === 'local' ? ' · Archivo local' : ''}
                           </div>
                         </div>
                         <div className="flex gap-1.5">

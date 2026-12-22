@@ -14,9 +14,13 @@ def is_azure_blob_enabled() -> bool:
     return bool(AZURE_STORAGE_CONNECTION_STRING)
 
 
+def is_local_document(blob_path: str) -> bool:
+    return blob_path.startswith("local-only/") or not is_azure_blob_enabled()
+
+
 def upload_document_bytes(blob_path: str, content: bytes, content_type: str = "application/octet-stream") -> str:
     """Sube bytes a Azure Blob Storage (contenedor legajos-digitales) o fallback local en dev."""
-    if AZURE_STORAGE_CONNECTION_STRING:
+    if not is_local_document(blob_path):
         from azure.storage.blob import BlobServiceClient, ContentSettings
 
         svc = BlobServiceClient.from_connection_string(AZURE_STORAGE_CONNECTION_STRING)
@@ -41,7 +45,7 @@ def upload_document_bytes(blob_path: str, content: bytes, content_type: str = "a
 
 def generate_download_url(blob_path: str, doc_id: str, employee_id: str) -> str:
     """Genera URL SAS temporal (15 min) en Azure Blob Storage o ruta de descarga directa."""
-    if AZURE_STORAGE_CONNECTION_STRING:
+    if not is_local_document(blob_path):
         try:
             from azure.storage.blob import BlobSasPermissions, BlobServiceClient, generate_blob_sas
 
@@ -63,7 +67,7 @@ def generate_download_url(blob_path: str, doc_id: str, employee_id: str) -> str:
 
 
 def read_document_bytes(blob_path: str) -> Optional[bytes]:
-    if AZURE_STORAGE_CONNECTION_STRING:
+    if not is_local_document(blob_path):
         from azure.storage.blob import BlobServiceClient
 
         svc = BlobServiceClient.from_connection_string(AZURE_STORAGE_CONNECTION_STRING)
@@ -76,7 +80,7 @@ def read_document_bytes(blob_path: str) -> Optional[bytes]:
 
 
 def delete_document_bytes(blob_path: str) -> None:
-    if AZURE_STORAGE_CONNECTION_STRING:
+    if not is_local_document(blob_path):
         try:
             from azure.storage.blob import BlobServiceClient
 

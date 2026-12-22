@@ -65,7 +65,6 @@ DEFAULT_BRANCH_RULES: dict[str, dict[str, Any]] = {
 DEFAULT_LABOR_PARAMS: dict[str, Any] = {
     "horas_mensuales_base": 200.0,
     "horas_semanales_ref": 48.0,
-    "cargas_sociales_pct": 35.0,
     "tope_anticipo_pct": 30.0,
     "alerta_vencimiento_dias": 30,
 }

@@ -1,4 +1,7 @@
-import type { PlannerWeek, TransferPreview, VacationCalendar } from '../types/planner';
+import type { TrackingResponse, CaptureTargetInput, RegisterMovementInput, TrackingConcept } from '../types/provisionTracking';
+import type { VacationPlanInput, VacationPlanResult } from '../types/vacationPlan';
+import type { DocumentationResponse, DocumentControlInput } from '../types/documentation';
+import type { PlannerWeek, TransferPreview, VacationCalendar, AutoPlannerConfig, AutoPlannerInput, AutoPlannerResult } from '../types/planner';
 import type {
   AdvanceItem,
   AlertItem,
@@ -6,6 +9,8 @@ import type {
   Employee,
   GlobalFilters,
   KpiResponse,
+  LaborProvisionsResponse,
+  LaborRates,
   ScheduleResponse,
   VacationBalance,
   VacationRequest,
@@ -37,7 +42,24 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getProvisionTracking: (mes:string) => request<TrackingResponse>(`/api/v1/provision-tracking${buildQuery({mes})}`),
+  captureProvisionTarget: (payload:CaptureTargetInput) =>
+    request<{ok:boolean;version:number}>('/api/v1/provision-tracking/objetivos',{method:'POST',body:JSON.stringify(payload)}),
+  registerProvisionMovement: (payload:RegisterMovementInput) =>
+    request<{ok:boolean;id:string}>('/api/v1/provision-tracking/movimientos',{method:'POST',body:JSON.stringify(payload)}),
+  reverseProvisionMovement: (movementId:string, payload:{id:string;local:string;concepto:TrackingConcept;nota:string}) =>
+    request<{ok:boolean;id:string}>(`/api/v1/provision-tracking/movimientos/${encodeURIComponent(movementId)}/revertir`,{method:'POST',body:JSON.stringify(payload)}),
   getPlannerWeek: (start?:string) => request<PlannerWeek>(`/api/v1/planner/week${buildQuery({start})}`),
+  getAutoPlannerConfig: (start:string,local:string) => request<AutoPlannerConfig>(`/api/v1/planner/auto/config${buildQuery({start,local})}`),
+  previewAutoPlanner: (payload:AutoPlannerInput) => request<AutoPlannerResult>('/api/v1/planner/auto/preview',{method:'POST',body:JSON.stringify(payload)}),
+  applyAutoPlanner: (payload:AutoPlannerInput & {token:string;confirmar:boolean;revisar_riesgos:boolean}) =>
+    request<{ok:boolean;cantidad:number}>('/api/v1/planner/auto/apply',{method:'POST',body:JSON.stringify(payload)}),
+  downloadAutoPlannerPdf: async (payload:AutoPlannerInput & {token:string}) => {
+    const res=await fetch(`${API_BASE}/api/v1/planner/auto/pdf`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!res.ok)throw new Error(await res.text());
+    const url=URL.createObjectURL(await res.blob());const a=document.createElement('a');
+    a.href=url;a.download=`Propuesta_${payload.local}_${payload.start}.pdf`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
   savePlannerAssignment: (payload:Record<string,unknown>) => request<any>('/api/v1/planner/assignment',{method:'PUT',body:JSON.stringify(payload)}),
   previewTransfer: (payload:Record<string,unknown>) => request<TransferPreview>('/api/v1/planner/transfer/preview',{method:'POST',body:JSON.stringify(payload)}),
   saveTransfer: (payload:Record<string,unknown>) => request<any>('/api/v1/planner/transfer',{method:'POST',body:JSON.stringify(payload)}),
@@ -103,9 +125,20 @@ export const api = {
     }),
   checkSchedule: (employee_id: string, fecha: string, target_branch?: string) =>
     request<any>(`/api/v1/schedule/check${buildQuery({ employee_id, fecha, target_branch })}`),
-  getVacations: (local?: string) =>
-    request<{ solicitudes: VacationRequest[]; saldos: VacationBalance[] }>(
-      `/api/v1/vacations${buildQuery({ local })}`
+  previewVacationPlan: (payload: VacationPlanInput) =>
+    request<VacationPlanResult>('/api/v1/planner/vacation-plan/preview', {method:'POST',body:JSON.stringify(payload)}),
+  applyVacationPlan: (payload: VacationPlanInput & {token:string;employee_ids:string[];revisar:boolean;rol:string}) =>
+    request<{ok:boolean;lote:string;cantidad:number;dias:number;estado:string}>('/api/v1/planner/vacation-plan/apply',{method:'POST',body:JSON.stringify(payload)}),
+  exportVacationPlanPdf: async (payload: VacationPlanInput & {token:string;anonymize:boolean}) => {
+    const res=await fetch(`${API_BASE}/api/v1/planner/vacation-plan/pdf`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    if(!res.ok)throw new Error(await res.text());
+    const url=URL.createObjectURL(await res.blob());
+    const a=document.createElement('a');a.href=url;a.download=`Vacaciones_propuesta_${payload.periodo_vacacional}.pdf`;a.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
+  getVacations: (local?: string, anio?: number, razon_social?: string, unidad?: string) =>
+    request<{ anio: number; hoy: string; solicitudes: VacationRequest[]; saldos: VacationBalance[] }>(
+      `/api/v1/vacations${buildQuery({ local, anio, razon_social, unidad })}`
     ),
   createVacation: (payload: Record<string, unknown>) =>
     request<VacationRequest>('/api/v1/vacations', {
@@ -117,6 +150,10 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  saveVacationEligibility: (id: string, year: number, payload: Record<string, unknown>) =>
+    request<any>(`/api/v1/vacation-eligibility/${id}/${year}`, {method: 'PUT', body: JSON.stringify(payload)}),
+  followUpVacation: (id: string, payload: Record<string, unknown>) =>
+    request<VacationRequest>(`/api/v1/vacations/${id}/seguimiento`, {method: 'PATCH', body: JSON.stringify(payload)}),
   getAdvances: (local?: string) =>
     request<{ items: AdvanceItem[] }>(`/api/v1/advances${buildQuery({ local })}`),
   createAdvance: (payload: Record<string, unknown>) =>
@@ -198,10 +235,21 @@ export const api = {
       `/api/v1/monitor/absenteeism${buildQuery({
         razon_social: f.razon_social,
         local: f.local,
+        unidad: f.unidad,
         anonymize: anonymize ? 'true' : 'false',
         mes,
       })}`
     ),
+  getDocumentation: (f: Partial<GlobalFilters>, anonymize = false) =>
+    request<DocumentationResponse>(`/api/v1/monitor/documentation${buildQuery({
+      razon_social: f.razon_social, local: f.local, unidad: f.unidad, anonymize: String(anonymize),
+    })}`),
+  saveDocumentControl: (id: string, payload: DocumentControlInput) =>
+    request<{ok: boolean}>(`/api/v1/monitor/documentation/${encodeURIComponent(id)}`, {
+      method: 'PUT', body: JSON.stringify(payload),
+    }),
+  documentDownloadUrl: (id: string, docId: string) =>
+    `${API_BASE}/api/v1/employees/${encodeURIComponent(id)}/documents/${encodeURIComponent(docId)}/download`,
   getSanitaryMonitor: (f: Partial<GlobalFilters>, anonymize = false) =>
     request<any>(
       `/api/v1/monitor/sanitary${buildQuery({
@@ -300,6 +348,12 @@ export const api = {
     request<any>('/api/v1/settings/branch-rules', {
       method: 'PUT',
       body: JSON.stringify({ rules, usuario }),
+    }),
+  getLaborProvisions: (f: Partial<GlobalFilters>, mes?: string, empleador_legal?: string) =>
+    request<LaborProvisionsResponse>(`/api/v1/labor-provisions${buildQuery({ razon_social:f.razon_social, local:f.local, unidad:f.unidad, mes, empleador_legal })}`),
+  updateLaborCostRates: (rates: LaborRates, usuario?: string) =>
+    request<{rates: LaborRates; sac_pct: number; provisional: boolean}>('/api/v1/settings/labor-costs', {
+      method: 'PUT', body: JSON.stringify({rates, usuario}),
     }),
   getLaborParams: () => request<any>('/api/v1/settings/labor-params'),
   updateLaborParams: (payload: Record<string, unknown>) =>

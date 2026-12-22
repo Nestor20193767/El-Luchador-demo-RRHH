@@ -1,8 +1,8 @@
-from datetime import date
 from typing import Any, Optional
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
-from app.database import AusentismoEventoSQL, LibretaSanitariaSQL, SessionLocal, init_sql_database
+from app.database import AusentismoEventoSQL, SessionLocal, init_sql_database
 from app.lct import hoy_ar
 from app.routers import rrhh
 
@@ -33,16 +33,17 @@ def get_absenteeism_monitor(
     anonymize: bool = False,
     mes: Optional[str] = None,
     include_simulated: bool = False,
+    unidad: Optional[str] = None,
 ):
     _ensure_tables()
     db = SessionLocal()
     try:
         q = db.query(AusentismoEventoSQL)
-        has_real = q.filter(AusentismoEventoSQL.es_simulacion == 0).count() > 0
-        if not include_simulated and has_real:
+        if not include_simulated:
             q = q.filter(AusentismoEventoSQL.es_simulacion == 0)
         if razon_social and razon_social!="Todas":q=q.filter(AusentismoEventoSQL.razon_social==razon_social)
         if local and local!="Todas":q=q.filter(AusentismoEventoSQL.local==local)
+        if unidad and unidad!="Todas":q=q.filter(AusentismoEventoSQL.unidad_negocio==unidad)
         if mes:q=q.filter(AusentismoEventoSQL.mes==mes)
         rows=q.all()
         kinds=["Inasistencia","Enfermedad","ART","Licencia"]
@@ -63,89 +64,73 @@ def get_absenteeism_monitor(
     finally:db.close()
 
 
-@router.get("/sanitary")
-def get_sanitary_certificates(
-    razon_social: Optional[str] = None,
-    local: Optional[str] = None,
-    anonymize: bool = False,
-):
-    """Control de Libretas Sanitarias (vencidas, próximas a vencer y vigentes), contrastado con documentos subidos."""
-    _ensure_tables()
-    from app.database import LegajoDocumentoSQL
-    from app.lct import norm
+class DocumentControlPayload(BaseModel):
+    categoria: str = Field(min_length=1, max_length=80)
+    requerida: bool = True
+    fecha_emision: Optional[str] = None
+    fecha_vencimiento: Optional[str] = None
+    clases: str = Field(default="", max_length=100)
+    usuario: str = "Administrador"
+    rol: str = "Gerente de Recursos Humanos"
 
+
+@router.get("/documentation")
+def get_documentation(razon_social: Optional[str] = None, local: Optional[str] = None,
+                      unidad: Optional[str] = None, anonymize: bool = False):
+    from app.document_registry import document_snapshot
+
+    _ensure_tables()
+    employees = [e for e in rrhh.filter_employees(rrhh.get_all_employees(), razon_social, local, unidad)
+                 if (e.get("estado_laboral") or "Activo") != "Desvinculado"]
+    warning = int(rrhh.get_labor_params_settings().get("alerta_vencimiento_dias") or 30)
+    items = document_snapshot(employees, hoy_ar(), warning, anonymize)
+    return {"items": items, "alerta_dias": warning, "hoy": hoy_ar().isoformat(),
+            "empleados": [{"id": e["id"], "nombre": _mask_name(e["id"], e.get("nombre_oficial") or e["nombre"], anonymize),
+                          "local": e["local"], "razon_social": e["razon_social"], "rol": e.get("rol", "")}
+                         for e in employees]}
+
+
+@router.put("/documentation/{emp_id}")
+def put_documentation(emp_id: str, payload: DocumentControlPayload):
+    from app.document_controls import category, validate_dates
+    from app.document_registry import write_control
+
+    parsed = category(payload.categoria)
+    if not parsed:
+        raise HTTPException(422, "Tipo de documento no válido.")
+    try:
+        validate_dates(payload.fecha_emision, payload.fecha_vencimiento, hoy_ar())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    emp = next((e for e in rrhh.get_all_employees() if e["id"] == emp_id and
+                (e.get("estado_laboral") or "Activo") != "Desvinculado"), None)
+    if not emp:
+        raise HTTPException(404, "Trabajador activo no encontrado.")
+    _ensure_tables()
     db = SessionLocal()
     try:
-        active_ids = {
-            e["id"]
-            for e in rrhh.get_all_employees()
-            if (e.get("estado_laboral") or "Activo") != "Desvinculado"
-        }
-        alerta_dias = int(rrhh.get_labor_params_settings().get("alerta_vencimiento_dias") or 30)
-        docs_libreta_venc: dict[str, str] = {}
-        for doc in db.query(LegajoDocumentoSQL).all():
-            if doc.employee_id in active_ids and "libreta" in norm(doc.categoria or "") and doc.fecha_vencimiento:
-                prev = docs_libreta_venc.get(doc.employee_id)
-                if not prev or doc.fecha_vencimiento > prev:
-                    docs_libreta_venc[doc.employee_id] = doc.fecha_vencimiento
-
-        q = db.query(LibretaSanitariaSQL)
-        has_real_lib = q.filter(LibretaSanitariaSQL.es_simulacion == 0).count() > 0
-        if has_real_lib:
-            q = q.filter(LibretaSanitariaSQL.es_simulacion == 0)
-        if razon_social and razon_social != "Todas":
-            q = q.filter(LibretaSanitariaSQL.razon_social == razon_social)
-        if local and local != "Todas":
-            q = q.filter(LibretaSanitariaSQL.local == local)
-        rows = [r for r in q.all() if r.employee_id in active_ids]
-
-        hoy = hoy_ar()
-        vencidas = 0
-        proximas = 0
-        vigentes = 0
-        items = []
-
-        for r in rows:
-            venc_iso = r.fecha_vencimiento
-            doc_venc = docs_libreta_venc.get(r.employee_id)
-            if doc_venc and (not venc_iso or doc_venc > venc_iso):
-                venc_iso = doc_venc
-            venc = date.fromisoformat(venc_iso)
-            dias_restantes = (venc - hoy).days
-            if dias_restantes < 0:
-                estado = "Vencida"
-                vencidas += 1
-            elif dias_restantes <= alerta_dias:
-                estado = f"Próxima (≤{alerta_dias}d)"
-                proximas += 1
-            else:
-                estado = "Vigente"
-                vigentes += 1
-
-            items.append(
-                {
-                    "employee_id": r.employee_id,
-                    "nombre": _mask_name(r.employee_id, r.nombre, anonymize),
-                    "razon_social": r.razon_social,
-                    "local": r.local,
-                    "unidad_negocio": r.unidad_negocio,
-                    "fecha_emision": r.fecha_emision,
-                    "fecha_vencimiento": venc_iso,
-                    "dias_restantes": dias_restantes,
-                    "estado": estado,
-                }
-            )
-
-        items.sort(key=lambda x: x["dias_restantes"])
-        return {
-            "es_simulacion": False,
-            "resumen": {
-                "vencidas": vencidas,
-                "proximas_30d": proximas,
-                "vigentes": vigentes,
-                "total": len(items),
-            },
-            "items": items,
-        }
+        write_control(db, emp, *parsed, payload.requerida, payload.fecha_emision or None,
+                      payload.fecha_vencimiento or None, payload.clases.strip())
+        db.commit()
     finally:
         db.close()
+    rrhh.store.add_audit(usuario=payload.usuario, rol=payload.rol, accion="ACTUALIZAR_CONTROL_DOCUMENTAL",
+                         entidad=emp_id, detalle=f"{parsed[1]} · requerido: {payload.requerida}")
+    return {"ok": True}
+
+
+@router.get("/sanitary")
+def get_sanitary_certificates(razon_social: Optional[str] = None, local: Optional[str] = None,
+                              anonymize: bool = False, unidad: Optional[str] = None):
+    """Compatibility endpoint, using the same real-data control as the new monitor."""
+    result = get_documentation(razon_social, local, unidad, anonymize)
+    items = [dict(r) for r in result["items"] if r["categoria_key"] == "sanitaria"]
+    for item in items:
+        if item["estado"] == "Próxima":
+            item["estado"] = f"Próxima (≤{result['alerta_dias']}d)"
+    return {"es_simulacion": False, "alerta_dias": result["alerta_dias"], "resumen": {
+        "vencidas": sum(r["estado"] == "Vencida" for r in items),
+        "proximas_30d": sum(r["estado"].startswith("Próxima") for r in items),
+        "vigentes": sum(r["estado"] == "Vigente" for r in items),
+        "total": len(items)
+    }, "items": items}

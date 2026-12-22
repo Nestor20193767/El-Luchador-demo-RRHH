@@ -18,7 +18,7 @@ const TOUR_STEPS: TourStep[] = [
     selectors: ['[data-tour="nav"]', '[data-tour="mobile-menu"]'],
     title: 'Menú de Módulos RRHH',
     description:
-      'Desde aquí accedes a todos los módulos: Resumen Ejecutivo, Monitor Gerencial, Legajos Digitales, Altas & Bajas, Turnos, Vacaciones LCT, Salarios, Alertas y Auditoría.',
+      'Desde aquí accedes a todos los módulos: Resumen Ejecutivo, Documentación y habilitaciones, Legajos Digitales, Altas & Bajas, Turnos, Vacaciones y ausentismo, Salarios, Alertas y Auditoría.',
   },
   {
     id: 'filters',

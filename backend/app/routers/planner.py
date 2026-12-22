@@ -3,11 +3,17 @@ from calendar import monthrange
 from collections import defaultdict
 from io import BytesIO
 from typing import Any
+import hashlib
+import json
+from threading import RLock
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.lct import hoy_ar
-from app.planner_engine import build_plan, monday, intervals, hhmm, transfer_impact
+from app.planner_engine import build_plan, monday, intervals, hhmm, transfer_impact, minimums_for_day
+from app.auto_planner import weekly_proposal, aggregate, pending_leaves
+from app.config import UNIDADES_NEGOCIO
+from app.schedule_templates import lookup_worker_template
 from app.routers import rrhh
 
 router = APIRouter(prefix="/api/v1/planner", tags=["Planificador operativo"])
@@ -34,6 +40,124 @@ def week_dates(start: str | None) -> list[date]:
 @router.get("/week")
 def get_week(start: str | None = None):
     return plan(week_dates(start))
+
+
+_AUTO_LOCK = RLock()
+_ROLE_AREAS = ["Carniceros","Cortadores","Ayudantes","Cajeros"]
+
+
+def _available_areas(branch, rules):
+    return sorted(set(UNIDADES_NEGOCIO) | set(rules[branch].get("minimos_area",{})) | set(_ROLE_AREAS))
+
+
+def _auto_config(start, local):
+    rules=rrhh.get_branch_rules_settings()
+    if local not in rules:
+        raise HTTPException(400,"Selecciona una sucursal válida.")
+    dates=week_dates(start)
+    allowed=_available_areas(local,rules)
+    existing=(rrhh.store.data.get("planner_week_requirements") or {}).get(f"{dates[0].isoformat()}|{local}",{})
+    # Preserve custom areas previously configured; zero means no requirement.
+    allowed=sorted(set(allowed)|set(existing))
+    return {"start":dates[0].isoformat(),"dates":[d.isoformat() for d in dates],"local":local,
+            "razon_social":rules[local].get("razon_social"),"areas":allowed,
+            "minimos":{a:[minimums_for_day(rules,rrhh.store.data,local,d).get(a,0) for d in dates] for a in allowed},
+            "habituales":{a:[rules[local].get("minimos_area",{}).get(a,0)]*7 for a in allowed},
+            "personal":sum(e.get("local")==local and e.get("estado_laboral")!="Desvinculado" for e in rrhh.get_all_employees()),
+            "semanal_guardado":bool(existing)}
+
+
+@router.get("/auto/config")
+def auto_config(start:str, local:str):
+    return _auto_config(start,local)
+
+
+class AutoRequest(BaseModel):
+    start: str
+    local: str
+    minimos: dict[str, list[int]]
+    incluir_pendientes: bool = True
+
+
+class AutoApply(AutoRequest):
+    token: str
+    confirmar: bool = False
+    revisar_riesgos: bool = False
+    usuario: str = "Administrador"
+
+
+def _validated_minima(payload, config):
+    if set(payload.minimos) - set(config["areas"]):
+        raise HTTPException(400,"Hay áreas no reconocidas en los mínimos.")
+    minima={a:list(payload.minimos.get(a,config["minimos"][a])) for a in config["areas"]}
+    if any(len(v)!=7 or any(type(n) is not int or n<0 or n>100 for n in v) for v in minima.values()):
+        raise HTTPException(400,"Cada área debe tener siete mínimos enteros entre 0 y 100.")
+    # Avoid aliases of the same unit creating an additional minimum by default.
+    return minima
+
+
+def _prepare_auto(payload):
+    config=_auto_config(payload.start,payload.local)
+    minima=_validated_minima(payload,config)
+    rules=rrhh.get_branch_rules_settings()
+    employees=rrhh.get_all_employees()
+    raw_hours=rrhh.get_labor_params_settings().get("horas_semanales_ref",48)
+    try: hours=float(raw_hours)
+    except (TypeError,ValueError): hours=48
+    if not 0<hours<=48: hours=48
+    proposal=weekly_proposal(employees,week_dates(payload.start),rules,rrhh.store.data,payload.local,minima,
+                             rrhh._turno_base,rrhh._match_area_rule,
+                             template_lookup=lambda e:lookup_worker_template(e.get("nombre","")),
+                             include_pending=payload.incluir_pendientes,weekly_hours=hours,not_before=hoy_ar())
+    # Only selected local is shown, including already existing inbound transfers.
+    p=proposal["plan"]
+    view={**p,"shifts":[s for s in p["shifts"] if s["local"]==payload.local or s["origen"]==payload.local],
+          "coverage":[c for c in p["coverage"] if c["local"]==payload.local],
+          "pending":[s for s in p["pending"] if s["local"]==payload.local],
+          "transfers":[s for s in p["transfers"] if s["local"]==payload.local or s["origen"]==payload.local]}
+    # Recompute before save/PDF, reject stale previews if roster or availability changes.
+    evidence={"local":payload.local,"start":config["start"],"minimos":minima,"pendientes":payload.incluir_pendientes,
+              "assignments":proposal["assignments"],"shifts":view["shifts"],"antes":proposal["antes"],
+              "despues":proposal["despues"],"advertencias":proposal["advertencias"],"limites":proposal["limites"]}
+    token=hashlib.sha256(json.dumps(evidence,ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
+    return {"local":payload.local,"start":config["start"],"minimos":minima,"plan":view,
+            "antes":proposal["antes"],"despues":proposal["despues"],"advertencias":proposal["advertencias"],
+            "limites":proposal["limites"],"assignments":proposal["assignments"],"token":token}
+
+
+@router.post("/auto/preview")
+def preview_auto(payload:AutoRequest):
+    result=_prepare_auto(payload)
+    return {**{k:v for k,v in result.items() if k!="assignments"},"cantidad_propuestas":len(result["assignments"])}
+
+
+@router.post("/auto/apply")
+def apply_auto(payload:AutoApply):
+    with _AUTO_LOCK:
+        result=_prepare_auto(payload)
+        if result["token"]!=payload.token:
+            raise HTTPException(409,"La disponibilidad, los mínimos o los horarios cambiaron. Genera otra propuesta.")
+        risks=bool(result["advertencias"] or any(r["deficit_minutos"] for r in result["despues"]))
+        if risks and not payload.revisar_riesgos:
+            raise HTTPException(400,"Hay déficits o advertencias. Confirma que revisaste los riesgos.")
+        assignments=dict(rrhh.store.data.get("planner_assignments",{}))
+        for key,record in result["assignments"].items():
+            assignments[key]={**record,"turno":record["turno"].replace(" (propuesto)","") if payload.confirmar else record["turno"],"confirmado":bool(payload.confirmar and record["turno"]!="Sin asignar"),
+                              "usuario":payload.usuario}
+        requirements={**rrhh.store.data.get("planner_week_requirements",{}),
+                      f"{result['start']}|{payload.local}":result["minimos"]}
+        candidate={**rrhh.store.data,"planner_assignments":assignments,"planner_week_requirements":requirements}
+        from app.database import save_sql_state
+        try:
+            save_sql_state(candidate,strict=True)
+        except Exception as exc:
+            raise HTTPException(503,"No se pudo guardar la planificación en SQL. No se aplicaron cambios en memoria.") from exc
+        rrhh.store.data.update(candidate)
+        rrhh.store.log_audit(usuario=payload.usuario,modulo="Turnos & Feriados",
+                             accion="Guardó planificación semanal automática",
+                             detalle=f"{payload.local} · {result['start']} · {len(result['assignments'])} propuestas · {'Confirmadas' if payload.confirmar else 'Pendientes de validar'}.")
+        rrhh.store.save()
+        return {"ok":True,"cantidad":len(result["assignments"]),"confirmado":payload.confirmar,"start":result["start"]}
 
 
 class Assignment(BaseModel):
@@ -122,6 +246,158 @@ def remove_transfer(employee_id:str,fecha:str):
     return {"ok":True}
 
 
+# Automatic vacations are separate from weekly shift proposals, but use the same
+# operational rules, SQL state, lock and availability calculations.
+class VacationPlanInput(BaseModel):
+    periodo_vacacional: int = Field(ge=1900, le=2099)
+    inicio: str
+    fin: str
+    local: str = "Todas"
+    razon_social: str = "Todas"
+    unidad: str = "Todas"
+    cobertura: str = "proyectada"
+    completa: bool = True
+    acuerdo_fraccionamiento: bool = False
+    acuerdo_fuera_periodo: bool = False
+
+
+class VacationPlanApply(VacationPlanInput):
+    token: str
+    employee_ids: list[str] = Field(min_length=1, max_length=500)
+    revisar: bool = False
+    usuario: str = "Administrador"
+    rol: str = "Gerente de Recursos Humanos"
+
+
+class VacationPlanPDF(VacationPlanInput):
+    token: str
+    anonymize: bool = False
+
+
+def _vacation_holidays(a, b):
+    from app.lct import feriados_argentina
+    result = {}
+    for year in range((a-timedelta(days=7)).year,(b+timedelta(days=7)).year+1):
+        result.update(feriados_argentina(year))
+    return result
+
+
+def _prepare_vacation_plan(payload, state=None):
+    from app.vacation_planner import plan_vacations
+    a,b=parse_date(payload.inicio),parse_date(payload.fin)
+    today=hoy_ar()
+    year=payload.periodo_vacacional
+    if a>b or (b-a).days>365:
+        raise HTTPException(422,"El intervalo debe tener entre 1 y 366 días.")
+    if a<today+timedelta(days=30):
+        raise HTTPException(422,"El inicio debe permitir al menos 30 días de preaviso desde hoy.")
+    if a<date(year,1,1) or b>date(year+1,12,31):
+        raise HTTPException(422,"El intervalo debe corresponder al año de derecho o al siguiente.")
+    if (a<date(year,10,1) or b>date(year+1,4,30)) and not payload.acuerdo_fuera_periodo:
+        raise HTTPException(422,"Fuera de octubre–abril: requiere acuerdo mutuo o autorización verificada.")
+    if payload.cobertura not in ("confirmada","proyectada"):
+        raise HTTPException(422,"Selecciona cobertura confirmada o proyectada.")
+    rules=rrhh.get_branch_rules_settings()
+    if payload.local!="Todas" and payload.local not in rules:
+        raise HTTPException(422,"Sucursal inválida.")
+    if payload.razon_social!="Todas" and payload.razon_social not in {r.get("razon_social") for r in rules.values()}:
+        raise HTTPException(422,"Razón social inválida.")
+    return plan_vacations(rrhh.get_all_employees(),rules,rrhh.store.data if state is None else state,
+        year=year,start=a,end=b,today=today,local=payload.local,razon_social=payload.razon_social,unidad=payload.unidad,
+        coverage=payload.cobertura,complete=payload.completa,allow_split=payload.acuerdo_fraccionamiento,
+        holidays=_vacation_holidays(a,b),base_shift=rrhh._turno_base,area_matches=rrhh._match_area_rule,
+        template_lookup=lambda e:lookup_worker_template(e.get("nombre","")))
+
+
+@router.post("/vacation-plan/preview")
+def preview_vacation_plan(payload:VacationPlanInput):
+    from copy import deepcopy
+    return _prepare_vacation_plan(payload,deepcopy(rrhh.store.data))
+
+
+@router.post("/vacation-plan/apply")
+def apply_vacation_plan(payload:VacationPlanApply):
+    from app.database import DATABASE_URL, save_sql_state
+    from app.lct import ahora_ar_str
+    from copy import deepcopy
+    from uuid import uuid4
+    if not DATABASE_URL.startswith("sqlite"):
+        raise HTTPException(403,"La distribución automática está habilitada únicamente en SQLite local.")
+    if not payload.revisar:
+        raise HTTPException(422,"Confirma la revisión de los saldos, cobertura y acuerdos antes de guardar.")
+    with _AUTO_LOCK:
+        original=deepcopy(rrhh.store.data)
+        result=_prepare_vacation_plan(payload,original)
+        if result["token"]!=payload.token:
+            raise HTTPException(409,"Cambió la disponibilidad, el saldo o los mínimos. Genera otra propuesta.")
+        from app.vacation_planner import build_pending_batch
+        batch=f"VP-{uuid4().hex[:12].upper()}"
+        try:
+            new=build_pending_batch(result,payload.employee_ids,batch,ahora_ar_str(),
+                                    lambda:f"VAC-{uuid4().hex[:14].upper()}",
+                                    split=payload.acuerdo_fraccionamiento,outside=payload.acuerdo_fuera_periodo,
+                                    complete=payload.completa,coverage=payload.cobertura)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+        # A subset can only free additional capacity. Save all chosen tramos together,
+        # with one SQL transaction; never approve automatically or alter older requests.
+        candidate={**original,"vacations":new+original.get("vacations",[])}
+        if rrhh.store.data!=original:
+            raise HTTPException(409,"Otro cambio modificó el estado; vuelve a generar.")
+        try:save_sql_state(candidate,strict=True)
+        except Exception as exc:
+            raise HTTPException(503,"No se pudo persistir el lote en SQL; no se aplicó en memoria.") from exc
+        rrhh.store.data.update(candidate)
+        rrhh.store.add_audit(usuario=payload.usuario,rol=payload.rol,accion="PROPUESTA_AUTOMATICA_VACACIONES",
+                             entidad=batch,detalle=f"{len(new)} tramos pendientes · {sum(r['dias'] for r in new)} días · derecho {payload.periodo_vacacional}.")
+        return {"ok":True,"lote":batch,"cantidad":len(new),"dias":sum(r["dias"] for r in new),"estado":"Pendiente"}
+
+
+def recheck_auto_vacation(item):
+    from app.vacation_planner import validate_saved_vacation
+    a,b=parse_date(item["inicio"]),parse_date(item["fin"])
+    try:
+        validate_saved_vacation(rrhh.get_all_employees(),rrhh.get_branch_rules_settings(),rrhh.store.data,item,hoy_ar(),
+            _vacation_holidays(a,b),rrhh._turno_base,rrhh._match_area_rule,
+            lambda e:lookup_worker_template(e.get("nombre","")))
+    except ValueError as exc:
+        raise HTTPException(409,str(exc)) from exc
+
+
+@router.post("/vacation-plan/pdf")
+def export_vacation_plan(payload:VacationPlanPDF):
+    from fpdf import FPDF
+    from copy import deepcopy
+    result=_prepare_vacation_plan(payload,deepcopy(rrhh.store.data))
+    if result["token"]!=payload.token:
+        raise HTTPException(409,"La propuesta cambió. Vuelve a generar antes de exportar.")
+    pdf=FPDF(orientation="L",unit="mm",format="A4")
+    pdf.set_auto_page_break(True,margin=10)
+    pdf.add_page()
+    def clean(v):return str(v or "").encode("latin-1","replace").decode("latin-1")
+    def line(txt,size=10,bold=False):
+        pdf.set_font("Helvetica","B" if bold else "",size)
+        pdf.multi_cell(0,5,clean(txt),new_x="LMARGIN",new_y="NEXT")
+    line("EL LUCHADOR | Propuesta de vacaciones (NO APROBADA)",15,True)
+    line(f"Derecho {result['periodo_vacacional']} · {result['inicio']} al {result['fin']} · cobertura {result['cobertura']}")
+    line("Mínimos completos" if payload.completa else "No agrava déficits existentes; revisar brechas antes de otorgar.")
+    line(f"{len(result['propuestas'])} tramos · {result['dias_propuestos']} días · {len(result['sin_programar'])} trabajadores pendientes de revisión")
+    for branch in sorted({r["local"] for r in result["propuestas"]}):
+        pdf.ln(2);line(branch,12,True)
+        for r in result["propuestas"]:
+            name=r["employee_id"] if payload.anonymize else r["nombre"]
+            line(f"{name} | {r['area']} | {r['inicio']} a {r['fin']} | {r['dias']} días"+(" | fraccionado" if r["fraccionado"] else ""))
+    pdf.ln(3);line("Sin programar / requiere revisión",12,True)
+    for r in result["sin_programar"]:
+        name=r["employee_id"] if payload.anonymize else r["nombre"]
+        line(f"{name} | {r['local']} | {r['motivo']}",9)
+    pdf.ln(2);line("Brechas proyectadas (horas-persona faltantes, antes / después)",12,True)
+    for r in result["cobertura_areas"]:
+        line(f"{r['local']} | {r['area']} | {r['deficit_proyectado_antes']/60:.1f} / {r['deficit_proyectado_despues']/60:.1f} h",9)
+    line("No notifica al trabajador, no certifica cumplimiento legal ni autoriza vacaciones.",9)
+    return Response(bytes(pdf.output()),media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="Vacaciones_propuesta_{payload.periodo_vacacional}.pdf"'})
+
+
 @router.get("/vacations")
 def vacation_calendar(month: str):
     try:
@@ -132,44 +408,51 @@ def vacation_calendar(month: str):
     data=plan(dates)
     # Include pending requests from BOTH vacations and public /solicitar employee_requests as a hypothetical scenario.
     state = dict(rrhh.store.data)
-    pending_vac = [dict(v) for v in state.get("vacations", []) if v.get("estado") == "Pendiente" and "vacacion" in str(v.get("tipo", "")).lower()]
-    pending_req = [
-        {
-            "employee_id": r.get("employee_id"),
-            "inicio": r.get("fecha_inicio", ""),
-            "fin": r.get("fecha_fin") or r.get("fecha_inicio", ""),
-            "estado": "Aprobada",
-            "tipo": r.get("tipo", "Vacaciones LCT"),
-        }
-        for r in state.get("employee_requests", [])
-        if r.get("estado") == "Pendiente" and "vacacion" in str(r.get("tipo", "")).lower() and r.get("fecha_inicio")
-    ]
-    state["vacations"] = [
-        {**v, "estado": "Aprobada"} if v in pending_vac else dict(v)
-        for v in state.get("vacations", [])
-    ] + pending_req
-    projected = plan(dates, state=state) if (pending_vac or pending_req) else data
+    pending = pending_leaves(state)
+    state["vacations"] = [*state.get("vacations", []), *pending]
+    projected = plan(dates,state=state) if pending else data
     approved=[s for s in data["shifts"] if s["tipo"]=="vacaciones"]
-    proposed=[s for s in projected["shifts"] if s["tipo"]=="vacaciones" and not any(a["employee_id"]==s["employee_id"] and a["fecha"]==s["fecha"] for a in approved)]
+    proposed = [s for s in projected["shifts"] if s["tipo"] in ("vacaciones", "licencia")
+                and not any(a["employee_id"] == s["employee_id"] and a["fecha"] == s["fecha"]
+                            and a["tipo"] in ("vacaciones", "licencia") for a in data["shifts"])]
     baseline_state=dict(rrhh.store.data)
-    baseline_state["vacations"]=[v for v in baseline_state.get("vacations",[]) if "vacacion" not in str(v.get("tipo","")).lower()]
+    baseline_state["vacations"] = []
+    baseline_state["planner_absences"] = {}
     baseline=plan(dates,state=baseline_state)
     k=lambda x:(x["fecha"],x["local"],x["area"],x["inicio"],x["fin"])
     by_key={k(x):x for x in baseline["coverage"]}
+    # Dated absence/leave records already participate in build_plan; never synthesize dates
+    # from monthly historical aggregates. Vacation wins if an old duplicate exists.
+    absences = [s for s in data["shifts"] if s["tipo"] in ("ausencia", "licencia") or
+                (s.get("ausencia") and s["tipo"] != "vacaciones")]
     conflicts=[]
     for c in projected["coverage"]:
         prior=by_key.get(k(c))
         if prior and (c["deficit_proyectado"]>prior["deficit_proyectado"] or c["deficit_confirmado"]>prior["deficit_confirmado"]):
-            if any(v["fecha"]==c["fecha"] and v["local"]==c["local"] and rrhh._match_area_rule(v["area"],v["rol"],c["area"]) for v in approved+proposed):
+            if any(v["fecha"]==c["fecha"] and v["local"]==c["local"] and v.get("area_cobertura")==c["area"] for v in approved+proposed+absences):
                 conflicts.append({**c,"antes_confirmados":prior["confirmados"],"antes_proyectados":prior["proyectados"]})
 
-    return {"dates":[d.isoformat() for d in dates],"aprobadas":approved,"pendientes":proposed,"conflictos":conflicts}
+    return {"dates":[d.isoformat() for d in dates],"aprobadas":approved,"pendientes":proposed,"ausencias":absences,"conflictos":conflicts}
 
 
 @router.get("/pdf")
 def export_pdf(start: str, razon_social: str|None=None, local:str|None=None, areas:str|None=None, employee_id:str|None=None, incluir_vacaciones:bool=False):
-    from fpdf import FPDF
     p=plan(week_dates(start))
+    return render_week_pdf(p,razon_social,local,areas,employee_id,incluir_vacaciones)
+
+
+@router.post("/auto/pdf")
+def export_auto_pdf(payload:AutoApply):
+    result=_prepare_auto(payload)
+    if result["token"]!=payload.token:
+        raise HTTPException(409,"La propuesta cambió. Genera nuevamente antes de exportar.")
+    return render_week_pdf(result["plan"],local=payload.local,incluir_vacaciones=True,
+                           preview=True,summary=result["despues"],warnings=result["advertencias"])
+
+
+def render_week_pdf(p,razon_social=None,local=None,areas=None,employee_id=None,incluir_vacaciones=False,
+                    preview=False,summary=None,warnings=None):
+    from fpdf import FPDF
     selected=set(areas.split("|")) if areas else set()
     rows=defaultdict(dict)
     for s in p["shifts"]:
@@ -178,7 +461,7 @@ def export_pdf(start: str, razon_social: str|None=None, local:str|None=None, are
         if employee_id and s["employee_id"]!=employee_id:continue
         if not employee_id and selected and s["area"] not in selected:continue
         rows[(s["employee_id"],s["nombre"],s["origen"],s["area"])][s["fecha"]]=s
-    if not rows:
+    if not rows and not preview:
         raise HTTPException(404,"No hay horarios para los filtros seleccionados.")
     pdf=FPDF(orientation="L",format="A4")
     pdf.set_auto_page_break(True,margin=12)
@@ -188,10 +471,10 @@ def export_pdf(start: str, razon_social: str|None=None, local:str|None=None, are
         pdf.add_page()
         pdf.set_font("Helvetica","B",17)
         pdf.set_text_color(23,49,74)
-        pdf.cell(0,10,"EL LUCHADOR | Horario semanal",new_x="LMARGIN",new_y="NEXT")
+        pdf.cell(0,10,"EL LUCHADOR | "+("Propuesta semanal (NO CONFIRMADA)" if preview else "Horario semanal"),new_x="LMARGIN",new_y="NEXT")
         pdf.set_font("Helvetica","",10)
         pdf.cell(0,7,clean(f"{p['dates'][0]} al {p['dates'][-1]} | {razon_social or 'Todas'} / {local or 'Todas'}"),new_x="LMARGIN",new_y="NEXT")
-        pdf.multi_cell(0,5,"Simulado = turno pendiente de validar; no representa cobertura confirmada.",new_x="LMARGIN",new_y="NEXT")
+        pdf.multi_cell(0,5,"Simulado = turno pendiente de validar; no representa cobertura confirmada. Vacaciones pendientes: escenario de disponibilidad.",new_x="LMARGIN",new_y="NEXT")
         pdf.set_fill_color(23,49,74);pdf.set_text_color(255);pdf.set_font("Helvetica","B",9)
         pdf.cell(53,9,"Trabajador / Area",border=1,fill=True)
         for d in p["dates"]:
@@ -213,12 +496,26 @@ def export_pdf(start: str, razon_social: str|None=None, local:str|None=None, are
                 if s["tipo"]=="laboral":
                     label="\n".join([*(f"{hhmm(a)}-{hhmm(b)}" for a,b in s["intervalos"]),s["clase"],"Simulado" if not s["confirmado"] else "",s["local"] if s["traslado"] else ""]).strip()
                 elif s["tipo"] in ("vacaciones","licencia"):
-                    label="Vacaciones" if incluir_vacaciones else "No asignado"
-                else:label=s["tipo"].capitalize()
+                    label=(("Solicitud pendiente" if s.get("solicitud_pendiente") else (s.get("vacacion") or "Licencia")) if incluir_vacaciones else "No asignado")
+                else:label=s["turno"] if s["tipo"] in ("descanso","pendiente") else (s.get("ausencia") or s["tipo"].capitalize())
             pdf.set_font("Helvetica","",8)
             pdf.set_xy(x+1,y+2);pdf.multi_cell(30,4,clean(label))
             x+=32
         pdf.set_xy(10,y+29)
+    if preview and summary is not None:
+        pdf.add_page()
+        pdf.set_font("Helvetica","B",14)
+        pdf.cell(0,10,"Cobertura proyectada por area y dia",new_x="LMARGIN",new_y="NEXT")
+        pdf.set_font("Helvetica","",9)
+        pdf.multi_cell(0,6,"Horas-persona faltantes; el pico indica cuantas personas adicionales se necesitan simultaneamente.",new_x="LMARGIN",new_y="NEXT")
+        for row in summary:
+            if not row["deficit_minutos"]:continue
+            spans=", ".join(f"{hhmm(x['inicio'])}-{hhmm(x['fin'])}: {x['faltan']}" for x in row["franjas_criticas"])
+            pdf.multi_cell(0,5,clean(f"{row['fecha']} | {row['area']} | {row['deficit_minutos']/60:.1f} h-persona | Pico {row['pico_deficit']} | {spans}"),new_x="LMARGIN",new_y="NEXT")
+        if not any(r["deficit_minutos"] for r in summary):
+            pdf.cell(0,6,"Sin deficit proyectado frente a los minimos indicados.",new_x="LMARGIN",new_y="NEXT")
+        for warning in warnings or []:
+            pdf.multi_cell(0,5,clean(warning),new_x="LMARGIN",new_y="NEXT")
     return Response(bytes(pdf.output()),media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="Horario_{p["dates"][0]}.pdf"'})
 
 
@@ -289,7 +586,7 @@ def confirm_branch_week(payload: ConfirmBranchPayload):
     assignments = rrhh.store.data.setdefault("planner_assignments", {})
     confirmed_count = 0
     for s in p["shifts"]:
-        if s["local"] != payload.local or not s["identificado"] or s["tipo"] != "laboral" or s["confirmado"]:
+        if s["local"] != payload.local or not s["identificado"] or s["tipo"] != "laboral" or s["confirmado"] or s.get("auto_generado") or s.get("ausencia"):
             continue
         key = f"{s['fecha']}|{s['employee_id']}"
         assignments[key] = {

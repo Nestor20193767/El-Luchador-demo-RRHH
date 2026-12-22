@@ -6,6 +6,7 @@ import type {GlobalFilters,Employee} from '../types/rrhh';
 import type {PlanShift,PlannerWeek,TransferPreview} from '../types/planner';
 import {Badge,Button,Card,Input,Select} from '../components/ui/primitives';
 import {CleaningPlanner} from '../components/CleaningPlanner';
+import {AutomaticPlanner} from '../components/AutomaticPlanner';
 import {AbsencesPanel,OvertimePanel} from '../components/ScheduleProductivityPanels';
 import {PlannerCoverage,coverageStatus,hour,matches,mondayISO} from '../components/PlannerCoverage';
 
@@ -14,7 +15,7 @@ const colors=['bg-blue-500/10 border-blue-500/30','bg-emerald-500/10 border-emer
 const areaLabel=(area:string)=>!area?.trim()||/pendiente|sin registrar|sin asignar|sin definir|sin especificar/i.test(area)?'Área por confirmar':area;
 export function SchedulePage({filters,employees}:{filters:GlobalFilters;employees:Employee[]}){
   const [start,setStart]=useState(mondayISO());
-  const [tab,setTab]=useState<'turnos'|'ausentismo'|'horas_extra'|'limpieza'>('turnos');
+  const [tab,setTab]=useState<'turnos'|'automatico'|'ausentismo'|'horas_extra'|'limpieza'>('turnos');
   const [data,setData]=useState<PlannerWeek|null>(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
@@ -67,8 +68,8 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
   const pdf=async()=>{try{await api.downloadPlannerPdf({start,razon_social:filters.razon_social,local:filters.local,areas:activeAreas.join('|'),employee_id:pdfEmp||undefined,incluir_vacaciones:String(showVac)})}catch(e:any){toast.error(e.message)}};
 
   return <div className="space-y-5">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">Planificador semanal</h1><p className="text-sm text-slate-500">Horarios reales por área, cobertura simultánea y simulación de traslados.</p></div><div className="flex gap-1 flex-wrap">{([['turnos','Calendario'],['ausentismo','Ausentismo'],['horas_extra','Horas extra'],['limpieza','Limpieza']] as const).map(([id,label])=><Button key={id} size="sm" variant={tab===id?'primary':'outline'} onClick={()=>setTab(id)}>{label}</Button>)}</div></div>
-    {tab==='ausentismo'?<AbsencesPanel filters={filters} employees={employees}/>:tab==='horas_extra'?<OvertimePanel filters={filters} employees={employees}/>:tab==='limpieza'?<><Card className='p-3 flex items-center gap-2'><Button size='sm' variant='outline' onClick={()=>navigate(-7)}><ChevronLeft size={16}/></Button><Input type='date' className='w-36' value={start} onChange={e=>e.target.value&&setStart(mondayISO(e.target.value))}/><Button size='sm' variant='outline' onClick={()=>navigate(7)}><ChevronRight size={16}/></Button></Card><CleaningPlanner start={start} filters={filters}/></>:<>
+    <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">Planificador semanal</h1><p className="text-sm text-slate-500">Horarios reales por área, cobertura simultánea y simulación de traslados.</p></div><div className="flex gap-1 flex-wrap">{([['turnos','Calendario'],['automatico','Planificación automática'],['ausentismo','Ausentismo'],['horas_extra','Horas extra'],['limpieza','Limpieza']] as const).map(([id,label])=><Button key={id} size="sm" variant={tab===id?'primary':'outline'} onClick={()=>setTab(id)}>{label}</Button>)}</div></div>
+    {tab==='automatico'?<AutomaticPlanner start={start} onStart={setStart} filters={filters} branches={data?.rules||{}} onApplied={load}/>:tab==='ausentismo'?<AbsencesPanel filters={filters} employees={employees}/>:tab==='horas_extra'?<OvertimePanel filters={filters} employees={employees}/>:tab==='limpieza'?<><Card className='p-3 flex items-center gap-2'><Button size='sm' variant='outline' onClick={()=>navigate(-7)}><ChevronLeft size={16}/></Button><Input type='date' className='w-36' value={start} onChange={e=>e.target.value&&setStart(mondayISO(e.target.value))}/><Button size='sm' variant='outline' onClick={()=>navigate(7)}><ChevronRight size={16}/></Button></Card><CleaningPlanner start={start} filters={filters}/></>:<>
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={()=>navigate(-7)} aria-label="Semana anterior"><ChevronLeft size={16}/></Button>
@@ -87,7 +88,7 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
         {loading?<p className="p-8 text-center text-slate-500">Cargando calendario...</p>:error?<p className="p-6 text-rose-600">{error}</p>:areas!==null&&activeAreas.length===0?<p className="p-8 text-center text-slate-500">Selecciona un área para visualizar sus horarios.</p>:<div className="overflow-auto max-h-[75vh]">
           <table className="w-full min-w-[1000px] border-collapse text-xs">
             <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#151b2b]">
-              <tr><th className="sticky left-0 z-30 bg-slate-100 dark:bg-[#151b2b] p-3 w-24 text-left">Hora</th>{dates.map((d,i)=><th key={d} className="min-w-[145px] py-3 px-2 border-l border-slate-200 dark:border-slate-700 text-left align-top"><div className="text-sm font-bold">{DAYS[i]} <span className="text-slate-500 font-normal">{d.slice(5)}</span></div>{showVac&&visible.filter(s=>s.fecha===d&&(s.tipo==='vacaciones'||s.tipo==='licencia')).map(s=><div key={s.employee_id} className="text-[11px] font-normal rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 my-1 p-1">{s.nombre} · {s.vacacion||'Licencia'}</div>)}</th>)}</tr>
+              <tr><th className="sticky left-0 z-30 bg-slate-100 dark:bg-[#151b2b] p-3 w-24 text-left">Hora</th>{dates.map((d,i)=><th key={d} className="min-w-[145px] py-3 px-2 border-l border-slate-200 dark:border-slate-700 text-left align-top"><div className="text-sm font-bold">{DAYS[i]} <span className="text-slate-500 font-normal">{d.slice(5)}</span></div>{showVac&&visible.filter(s=>s.fecha===d&&(s.tipo==='vacaciones'||s.tipo==='licencia'||s.tipo==='ausencia')).map(s=><div key={s.employee_id} className="text-[11px] font-normal rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 my-1 p-1">{s.nombre} · {s.vacacion||s.ausencia||'Licencia'}</div>)}</th>)}</tr>
             </thead><tbody>
               {slots.map(([a,b])=><tr key={a} className="border-t border-slate-200 dark:border-slate-800">
                 <td className="sticky left-0 z-10 bg-white dark:bg-[#111623] align-top p-2 font-mono font-semibold">{hour(a)}<div className="text-[10px] text-slate-400">{hour(b)}</div></td>
