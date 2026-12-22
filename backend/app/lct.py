@@ -101,30 +101,9 @@ def calcular_plus_vacacional(sueldo_mensual: Optional[float], dias_vacaciones: i
 
 
 def costo_laboral_total(sueldo_bruto: Optional[float]) -> dict:
-    if sueldo_bruto is None:
-        return {
-            "bruto": None,
-            "cargas_patronales": None,
-            "art": None,
-            "provision_sac": None,
-            "cargas_sac": None,
-            "costo_total_mensual": None,
-            "costo_total_anual": None,
-        }
-    cargas_patronales = sueldo_bruto * 0.240
-    art = sueldo_bruto * 0.030
-    provision_sac = sueldo_bruto * (1.0 / 12.0)
-    cargas_sac = provision_sac * 0.240
-    costo_mensual = sueldo_bruto + cargas_patronales + art + provision_sac + cargas_sac
-    return {
-        "bruto": round(sueldo_bruto, 2),
-        "cargas_patronales": round(cargas_patronales, 2),
-        "art": round(art, 2),
-        "provision_sac": round(provision_sac, 2),
-        "cargas_sac": round(cargas_sac, 2),
-        "costo_total_mensual": round(costo_mensual, 2),
-        "costo_total_anual": round(costo_mensual * 12.0, 2),
-    }
+    # Compatibility for repository/importers. RRHH recalculates with the effective employer rates.
+    from .labor_costs import calculate
+    return calculate(sueldo_bruto)
 
 
 def feriados_argentina(anio: int) -> dict[str, str]:

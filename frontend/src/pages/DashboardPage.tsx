@@ -31,9 +31,11 @@ const COLORS = ['#2563EB', '#EA580C', '#10B981', '#8B5CF6', '#06B6D4', '#F59E0B'
 export function DashboardPage({
   filters,
   onNavigate,
+  anonymize = false,
 }: {
   filters: GlobalFilters;
   onNavigate: (m: ModuleId) => void;
+  anonymize?: boolean;
 }) {
   const [data, setData] = useState<KpiResponse | null>(null);
   const [prod, setProd] = useState<any>(null);
@@ -98,9 +100,9 @@ export function DashboardPage({
       accent: 'text-orange-600 bg-orange-500/10 dark:text-orange-400',
     },
     {
-      label: 'Costo Laboral Total / Mes',
-      value: formatMillions(data.costo_laboral_mensual),
-      sub: `Incluye cargas 24%, ART 3% y prov. SAC`,
+      label: 'Costo laboral estimado / mes',
+      value: formatMillions(data.costos_y_provisiones ? data.costos_y_provisiones.costos.costo_total_mensual : data.costo_laboral_mensual),
+      sub: `SAC + patronal + plus; ART sin tasa: ${data.costos_y_provisiones?.sin_art ?? "—"} pers.`,
       icon: TrendingUp,
       accent: 'text-emerald-600 bg-emerald-500/10 dark:text-emerald-400',
     },
@@ -137,6 +139,7 @@ export function DashboardPage({
           </p>
         </div>
         <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => onNavigate('payroll')}>Ver provisiones</Button>
           <Button variant="outline" size="sm" onClick={() => onNavigate('employees')}>
             Ver Legajos
           </Button>
@@ -238,7 +241,7 @@ export function DashboardPage({
             )}
           </div>
 
-          {/* 2. Libretas Vencidas / ≤30d */}
+          {/* 2. Documentos vencidos / ≤30d */}
           <div
             className="relative"
             onMouseEnter={() => setHoveredSemaforo('libretas')}
@@ -251,12 +254,12 @@ export function DashboardPage({
             >
               <div>
                 <div className="text-xs font-medium text-rose-700 dark:text-rose-300">
-                  Libretas Vencidas / ≤{(data.semaforo as any).alerta_vencimiento_dias ?? 30}d
+                  Documentos vencidos / ≤{(data.semaforo as any).alerta_vencimiento_dias ?? 30}d
                 </div>
                 <div className="mt-1 font-mono text-xl font-bold text-rose-600 dark:text-rose-400">
-                  {(data.semaforo as any).libretas_vencidas ?? 0} / {(data.semaforo as any).libretas_proximas ?? 0}
+                  {(data.semaforo as any).documentos_error ? "Sin datos" : `${(data.semaforo as any).documentos_vencidos ?? 0} / ${(data.semaforo as any).documentos_proximos ?? 0}`}
                 </div>
-                <div className="mt-0.5 text-[10px] text-rose-500/80">Ver en Monitor Gerencial →</div>
+                <div className="mt-0.5 text-[10px] text-rose-500/80">{(data.semaforo as any).documentos_pendientes ?? 0} pendientes de datos · Ver documentación</div>
               </div>
               <AlertTriangle className="h-5 w-5 text-rose-500" />
             </button>
@@ -266,23 +269,23 @@ export function DashboardPage({
                 <div className="rounded-2xl border border-rose-500/30 bg-white p-3.5 shadow-2xl dark:bg-[#0F172A]">
                   <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
                     <span className="text-xs font-bold text-rose-600 dark:text-rose-400">
-                      Libretas Sanitarias (Contrastado SQL)
+                      Documentación y habilitaciones
                     </span>
                   </div>
                   <div className="max-h-56 space-y-2 overflow-y-auto pr-1 text-xs">
                     <div>
                       <div className="mb-1 text-[10px] font-bold uppercase text-rose-500">
-                        Vencidas ({(data.semaforo as any).libretas_vencidas ?? 0})
+                        Vencidas ({(data.semaforo as any).documentos_vencidos ?? 0})
                       </div>
-                      {(((data.semaforo as any).libretas_vencidas_detalle || []) as any[]).length === 0 ? (
-                        <div className="text-[11px] text-slate-500">Sin libretas vencidas.</div>
+                      {(((data.semaforo as any).documentos_vencidos_detalle || []) as any[]).length === 0 ? (
+                        <div className="text-[11px] text-slate-500">Sin documentos vencidos registrados.</div>
                       ) : (
                         <div className="space-y-1">
-                          {(((data.semaforo as any).libretas_vencidas_detalle || []) as any[]).map((l) => (
-                            <div key={l.employee_id} className="flex items-center justify-between gap-2 rounded-lg bg-rose-500/10 px-2 py-1">
+                          {(((data.semaforo as any).documentos_vencidos_detalle || []) as any[]).map((l) => (
+                            <div key={l.employee_id + l.categoria_key} className="flex items-center justify-between gap-2 rounded-lg bg-rose-500/10 px-2 py-1">
                               <div className="min-w-0">
-                                <div className="truncate font-semibold text-slate-800 dark:text-slate-100">{l.nombre}</div>
-                                <div className="truncate text-[10px] text-slate-500">{l.local} · Venció {l.fecha_vencimiento}</div>
+                                <div className="truncate font-semibold text-slate-800 dark:text-slate-100">{anonymize ? `Trabajador ${l.employee_id}` : l.nombre}</div>
+                                <div className="truncate text-[10px] text-slate-500">{l.local} · {l.categoria} · Venció {l.fecha_vencimiento}</div>
                               </div>
                               <span className="shrink-0 font-mono text-[10px] font-bold text-rose-600 dark:text-rose-400">
                                 {l.dias_restantes}d
@@ -294,17 +297,17 @@ export function DashboardPage({
                     </div>
                     <div>
                       <div className="mb-1 text-[10px] font-bold uppercase text-amber-500">
-                        Por vencer ≤{(data.semaforo as any).alerta_vencimiento_dias ?? 30}d ({(data.semaforo as any).libretas_proximas ?? 0})
+                        Por vencer ≤{(data.semaforo as any).alerta_vencimiento_dias ?? 30}d ({(data.semaforo as any).documentos_proximos ?? 0})
                       </div>
-                      {(((data.semaforo as any).libretas_proximas_detalle || []) as any[]).length === 0 ? (
+                      {(((data.semaforo as any).documentos_proximos_detalle || []) as any[]).length === 0 ? (
                         <div className="text-[11px] text-slate-500">Sin vencimientos próximos.</div>
                       ) : (
                         <div className="space-y-1">
-                          {(((data.semaforo as any).libretas_proximas_detalle || []) as any[]).map((l) => (
-                            <div key={l.employee_id} className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 px-2 py-1">
+                          {(((data.semaforo as any).documentos_proximos_detalle || []) as any[]).map((l) => (
+                            <div key={l.employee_id + l.categoria_key} className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 px-2 py-1">
                               <div className="min-w-0">
-                                <div className="truncate font-semibold text-slate-800 dark:text-slate-100">{l.nombre}</div>
-                                <div className="truncate text-[10px] text-slate-500">{l.local} · Vence {l.fecha_vencimiento}</div>
+                                <div className="truncate font-semibold text-slate-800 dark:text-slate-100">{anonymize ? `Trabajador ${l.employee_id}` : l.nombre}</div>
+                                <div className="truncate text-[10px] text-slate-500">{l.local} · {l.categoria} · Vence {l.fecha_vencimiento}</div>
                               </div>
                               <span className="shrink-0 font-mono text-[10px] font-bold text-amber-600 dark:text-amber-400">
                                 +{l.dias_restantes}d
@@ -320,7 +323,7 @@ export function DashboardPage({
                     onClick={() => onNavigate('monitor')}
                     className="mt-2.5 w-full rounded-xl bg-rose-600 py-1.5 text-center text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
                   >
-                    Ver todas en Monitor Gerencial →
+                    Ver controles documentales →
                   </button>
                 </div>
               </div>
@@ -418,7 +421,7 @@ export function DashboardPage({
                 <div className="rounded-2xl border border-blue-500/30 bg-white p-3.5 shadow-2xl dark:bg-[#0F172A]">
                   <div className="mb-2 border-b border-slate-200 pb-2 dark:border-slate-800">
                     <div className="text-xs font-bold text-blue-600 dark:text-blue-400">
-                      Desglose Provisión SAC Semestral (50% Masa)
+                      Meta estimada SAC (6 meses a salario de referencia)
                     </div>
                     <div className="text-[10px] text-slate-500">
                       Total estimado: {formatARS(data.provision_sac_semestral)}
@@ -432,7 +435,7 @@ export function DashboardPage({
                           <span className="ml-1.5 text-[10px] text-slate-500">({s.headcount} pers.)</span>
                         </div>
                         <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
-                          {formatARS((s.masa_mensual || 0) * 0.5)}
+                          {formatARS(s.provision_sac_mensual == null ? null : s.provision_sac_mensual * 6)}
                         </span>
                       </div>
                     ))}
@@ -638,8 +641,10 @@ export function DashboardPage({
             <div className="flex flex-wrap gap-1.5">
               {[
                 { id: 'Todas', label: 'Todos' },
-                { id: 'Formal (En blanco)', label: 'En blanco' },
-                { id: 'Informal (En negro)', label: 'En negro' },
+                { id: 'Formal (En blanco)', label: 'En blanco registrado' },
+                { id: 'Blanco (provisional Excel)', label: 'Blanco (Excel)' },
+                { id: 'Informal (En negro)', label: 'En negro registrado' },
+                { id: 'Negro (provisional Excel)', label: 'Negro (Excel)' },
                 { id: 'Mixto (Recibo + Adicional)', label: 'Mixto' },
                 { id: 'Pendiente de confirmar', label: 'Pendiente' },
               ].map((opt) => (
@@ -667,8 +672,7 @@ export function DashboardPage({
                     Situación Registral (En Blanco / En Negro / Mixto)
                   </h3>
                   <p className="text-xs text-slate-500">
-                    En blanco: {formatARS((data as any).masa_en_blanco || 0)} · Cargas s/blanco:{' '}
-                    {formatARS((data as any).cargas_sociales_blanco || 0)}
+                    Provisión patronal estimada sobre remuneración total: {formatARS(data.costos_y_provisiones?.costos.provision_cargas_sociales)}
                   </p>
                 </div>
                 <Badge variant="outline">Ley Argentina</Badge>

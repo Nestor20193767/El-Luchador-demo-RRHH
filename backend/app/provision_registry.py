@@ -1,0 +1,221 @@
+"""Local SQLite-only, append-only provision goals and effective funding movements."""
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+import json
+from pathlib import Path
+import sqlite3
+import uuid
+
+from app.provision_tracking import CONCEPTS, cents, default_deadline, ensure_nonnegative_balance, month_start, tracking_summary
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS rrhh_provision_objetivos (
+    local TEXT NOT NULL,
+    concepto TEXT NOT NULL,
+    mes TEXT NOT NULL,
+    version INTEGER NOT NULL CHECK(version > 0),
+    centavos INTEGER NOT NULL CHECK(centavos >= 0),
+    fecha_limite TEXT NOT NULL,
+    base_json TEXT NOT NULL,
+    motivo TEXT NOT NULL,
+    creado_en TEXT NOT NULL,
+    PRIMARY KEY(local, concepto, mes, version)
+);
+CREATE TABLE IF NOT EXISTS rrhh_provision_movimientos (
+    id TEXT PRIMARY KEY,
+    local TEXT NOT NULL,
+    concepto TEXT NOT NULL,
+    fecha TEXT NOT NULL,
+    tipo TEXT NOT NULL CHECK(tipo IN ('ahorro','pago','retiro','reversion')),
+    centavos INTEGER NOT NULL CHECK(centavos > 0),
+    nota TEXT NOT NULL,
+    creado_en TEXT NOT NULL,
+    reversa_de TEXT UNIQUE REFERENCES rrhh_provision_movimientos(id)
+);
+CREATE INDEX IF NOT EXISTS ix_rrhh_provision_movimientos_fecha
+    ON rrhh_provision_movimientos(local, concepto, fecha);
+"""
+
+
+class Conflict(ValueError):
+    pass
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def valid_scope(local, concept, branches):
+    if not isinstance(local, str) or local not in branches:
+        raise ValueError("Selecciona una sucursal válida.")
+    if not isinstance(concept, str) or concept not in CONCEPTS:
+        raise ValueError("Concepto de provisión inválido.")
+
+
+def valid_date(raw, today):
+    if not isinstance(raw, str) or len(raw) != 10:
+        raise ValueError("Fecha inválida. Usa AAAA-MM-DD.")
+    try:
+        day = date.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError("Fecha inválida.") from exc
+    if day > today or day.year < 2000:
+        raise ValueError("Solo registra movimientos efectivos con fecha no futura.")
+    return day.isoformat()
+
+
+def valid_id(raw):
+    try:
+        return str(uuid.UUID(str(raw)))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise ValueError("Identificador de movimiento inválido.") from exc
+
+
+def note(raw, *, optional=False):
+    if raw is None and optional:
+        return ""
+    if not isinstance(raw, str) or len(raw.strip()) > 500 or (not optional and not raw.strip()):
+        raise ValueError("Indica una nota de hasta 500 caracteres.")
+    return raw.strip()
+
+
+@contextmanager
+def connect(db_path, *, write=False):
+    # Open ONLY the same pre-existing configured SQLite file; never create a second DB.
+    path = Path(db_path).resolve()
+    if not path.is_file():
+        raise ValueError("No se encontró el SQLite local configurado. Inicia el backend primero.")
+    db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    try:
+        db.execute("PRAGMA foreign_keys=ON")
+        db.executescript(SCHEMA)  # idempotent, only affects the two new tables
+        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def decode_target(row):
+    if row is None:
+        return None
+    item = dict(row)
+    item["base"] = json.loads(item.pop("base_json"))
+    return item
+
+
+def load_movements(db, local, concept):
+    return [dict(r) for r in db.execute(
+        "SELECT * FROM rrhh_provision_movimientos WHERE local=? AND concepto=? ORDER BY fecha, creado_en, id",
+        (local, concept))]
+
+
+def capture(db_path, local, concept, month, reference, expected_version, expected_cents, reason, today, deadline=None):
+    """Optimistic version check; changed engine preview must be explicitly reviewed."""
+    start = month_start(month)
+    if start > today.replace(day=1):
+        raise ValueError("Solo se fijan metas del mes actual o anteriores.")
+    if type(expected_version) is not int or expected_version < 0:
+        raise ValueError("Versión de objetivo inválida.")
+    amount = reference["centavos"]
+    if amount is None:
+        raise ValueError("No hay una base calculable para este concepto.")
+    if type(expected_cents) is not int or expected_cents != amount:
+        raise Conflict("Cambió la proyección del motor. Actualiza la vista antes de fijar la meta.")
+    if deadline is None:
+        deadline = default_deadline(concept, start).isoformat()
+    try:
+        limit = date.fromisoformat(deadline)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Fecha límite inválida.") from exc
+    if limit.replace(day=1) != start or limit.isoformat() != deadline:
+        raise ValueError("La fecha límite de ahorro debe estar dentro del mes seleccionado.")
+    reason = note(reason, optional=expected_version == 0)
+    with connect(db_path, write=True) as db:
+        row = db.execute(
+            "SELECT * FROM rrhh_provision_objetivos WHERE local=? AND concepto=? AND mes=? ORDER BY version DESC LIMIT 1",
+            (local, concept, month)).fetchone()
+        version = row["version"] if row is not None else 0
+        if version != expected_version:
+            raise Conflict("La meta ya cambió. Actualiza el seguimiento.")
+        if row is not None and row["centavos"] == amount and row["fecha_limite"] == deadline and json.loads(row["base_json"]) == reference:
+            raise Conflict("La meta y su base ya están fijadas sin cambios.")
+        db.execute(
+            "INSERT INTO rrhh_provision_objetivos VALUES (?,?,?,?,?,?,?,?,?)",
+            (local, concept, month, version + 1, amount, deadline, json.dumps(reference, ensure_ascii=False), reason, now()))
+        return {"ok": True, "version": version + 1}
+
+
+def _insert_movement(db, item):
+    db.execute(
+        """INSERT INTO rrhh_provision_movimientos
+           (id, local, concepto, fecha, tipo, centavos, nota, creado_en, reversa_de) VALUES
+           (:id,:local,:concepto,:fecha,:tipo,:centavos,:nota,:creado_en,:reversa_de)""", item)
+
+
+def register(db_path, local, concept, payload, today):
+    identifier = valid_id(payload.get("id"))
+    kind = payload.get("tipo")
+    if kind not in ("ahorro", "pago", "retiro"):
+        raise ValueError("Tipo de movimiento inválido.")
+    item = {"id": identifier, "local": local, "concepto": concept,
+            "fecha": valid_date(payload.get("fecha"), today), "tipo": kind,
+            "centavos": cents(payload.get("importe"), positive=True),
+            "nota": note(payload.get("nota")), "creado_en": now(), "reversa_de": None}
+    with connect(db_path, write=True) as db:
+        existing = db.execute("SELECT * FROM rrhh_provision_movimientos WHERE id=?", (identifier,)).fetchone()
+        if existing is not None:
+            if all(existing[k] == v for k, v in item.items() if k != "creado_en"):
+                return {"ok": True, "id": identifier, "duplicado": True}
+            raise Conflict("El identificador ya está asociado a otro movimiento.")
+        ensure_nonnegative_balance(load_movements(db, local, concept) + [item])
+        _insert_movement(db, item)
+    return {"ok": True, "id": identifier}
+
+
+def reverse(db_path, local, concept, identifier, payload):
+    identifier = valid_id(identifier)
+    reason = note(payload.get("nota"))
+    reversal_id = valid_id(payload.get("id"))
+    with connect(db_path, write=True) as db:
+        row = db.execute("SELECT * FROM rrhh_provision_movimientos WHERE id=?", (identifier,)).fetchone()
+        if row is None or row["local"] != local or row["concepto"] != concept or row["tipo"] == "reversion":
+            raise ValueError("Movimiento original no encontrado para esta sucursal y concepto.")
+        previous = db.execute("SELECT * FROM rrhh_provision_movimientos WHERE reversa_de=?", (identifier,)).fetchone()
+        if previous is not None:
+            if previous["id"] == reversal_id and previous["nota"] == reason:
+                return {"ok": True, "id": reversal_id, "duplicado": True}
+            raise Conflict("El movimiento ya fue revertido.")
+        if db.execute("SELECT 1 FROM rrhh_provision_movimientos WHERE id=?", (reversal_id,)).fetchone():
+            raise Conflict("El identificador ya existe.")
+        item = {"id": reversal_id, "local": local, "concepto": concept, "fecha": row["fecha"],
+                "tipo": "reversion", "centavos": row["centavos"], "nota": reason,
+                "creado_en": now(), "reversa_de": identifier}
+        ensure_nonnegative_balance(load_movements(db, local, concept) + [item])
+        _insert_movement(db, item)
+    return {"ok": True, "id": reversal_id}
+
+
+def read_tracking(db_path, month, cutoff, branches, references):
+    key = month.strftime("%Y-%m")
+    with connect(db_path) as db:
+        all_targets = [decode_target(r) for r in db.execute(
+            "SELECT * FROM rrhh_provision_objetivos WHERE mes<=? ORDER BY mes, version", (key,))]
+        all_moves = [dict(r) for r in db.execute(
+            "SELECT * FROM rrhh_provision_movimientos WHERE fecha<=? ORDER BY fecha, creado_en, id", (cutoff.isoformat(),))]
+    items = []
+    for local in branches:
+        for concept in CONCEPTS:
+            versions = [r for r in all_targets if r["local"] == local and r["concepto"] == concept]
+            latest = {r["mes"]: r for r in versions}
+            movements = [r for r in all_moves if r["local"] == local and r["concepto"] == concept]
+            item = tracking_summary(concept, month, cutoff, latest, movements)
+            item.update(local=local, concepto=concept, referencia=references[local][concept],
+                        fecha_limite_sugerida=default_deadline(concept, month).isoformat(),
+                        versiones=[r for r in versions if r["mes"] == key])
+            items.append(item)
+    return {"mes": key, "corte": cutoff.isoformat(), "items": items, "modo": "sqlite_local_manual"}

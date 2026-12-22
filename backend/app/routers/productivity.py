@@ -183,6 +183,13 @@ def create_absence(payload: AbsenceCreate):
     key=f"{payload.fecha}|{payload.employee_id}"
     if key in store.data.get("planner_absences",{}):
         raise HTTPException(409,"Ya existe una ausencia del trabajador para ese día.")
+    if any(v.get("employee_id") == payload.employee_id and v.get("estado") == "Aprobada"
+           and v.get("inicio", "") <= payload.fecha <= v.get("fin", "") for v in store.data.get("vacations", [])):
+        raise HTTPException(409, "El trabajador ya tiene vacaciones o licencia aprobadas ese día. Revisar antes de registrar ausentismo.")
+    if payload.horas is not None and not 0 < payload.horas <= 24:
+        raise HTTPException(400, "Las horas deben estar entre 0 y 24.")
+    if payload.tipo not in ("Inasistencia", "Enfermedad", "ART", "Licencia"):
+        raise HTTPException(400, "Tipo de ausencia inválido.")
     horas = (
         payload.horas
         if payload.horas is not None and payload.horas > 0
@@ -209,7 +216,7 @@ def create_absence(payload: AbsenceCreate):
         db.add(row)
         db.commit()
         db.refresh(row)
-        store.data.setdefault("planner_absences",{})[key]={"employee_id":payload.employee_id,"fecha":payload.fecha,"tipo":payload.tipo,"horas":horas,"jornada_completa":payload.jornada_completa}
+        store.data.setdefault("planner_absences",{})[key]={"employee_id":payload.employee_id,"fecha":payload.fecha,"tipo":payload.tipo,"horas":horas,"jornada_completa":payload.jornada_completa,"motivo":payload.motivo,"evento_sql_id":row.id}
         store.save()
         return {
             "ok": True,

@@ -203,10 +203,10 @@ export default function App() {
       >
         <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Cargando módulo...</div>}>
         {activeModule === 'dashboard' && (
-          <DashboardPage filters={filters} onNavigate={setActiveModule} />
+          <DashboardPage filters={filters} onNavigate={setActiveModule} anonymize={anonymize} />
         )}
         {activeModule === 'monitor' && (
-          <MonitorPage filters={filters} anonymize={anonymize} />
+          <MonitorPage filters={filters} anonymize={anonymize} onDataChanged={refreshAlerts} />
         )}
         {activeModule === 'employees' && (
           <EmployeesPage
@@ -232,7 +232,7 @@ export default function App() {
           <RequestsInboxPage filters={filters} onCountChanged={refreshAlerts} />
         )}
         {activeModule === 'vacations' && (
-          <VacationsPage filters={filters} onNavigate={setActiveModule} />
+          <VacationsPage filters={filters} anonymize={anonymize} onNavigate={setActiveModule} />
         )}
         {activeModule === 'payroll' && (
           <PayrollPage filters={filters} onNavigate={setActiveModule} />

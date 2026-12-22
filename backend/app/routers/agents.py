@@ -458,12 +458,12 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
 
         db = SessionLocal()
         try:
-            for lib in db.query(LibretaSanitariaSQL).all():
+            for lib in db.query(LibretaSanitariaSQL).filter(LibretaSanitariaSQL.es_simulacion == 0).all():
                 d_rest = (_date.fromisoformat(lib.fecha_vencimiento) - hoy).days if lib.fecha_vencimiento else None
                 est_vig = (
                     "Vencida" if (d_rest is not None and d_rest < 0)
                     else "Por vencer" if (d_rest is not None and d_rest <= 30)
-                    else "Vigente"
+                    else "Sin vencimiento informado" if d_rest is None else "Vigente"
                 )
                 cur.execute(
                     "INSERT INTO libretas_sanitarias VALUES (?,?,?,?,?,?,?,?,?)",
@@ -495,6 +495,8 @@ def _run_in_memory_readonly_sql(sql_query: str, user_role: str) -> dict[str, Any
                     ),
                 )
             for doc in db.query(LegajoDocumentoSQL).all():
+                if doc.blob_path.startswith("local-only/"):
+                    continue
                 cur.execute(
                     "INSERT INTO legajo_documentos VALUES (?,?,?,?,?,?,?)",
                     (
@@ -1021,7 +1023,7 @@ def query_agent_gateway(payload: AgentQueryRequest):
         answer = (
             f"Dotación actual: {kpis['headcount']} empleados. "
             f"Masa salarial mensual estimada: ARS {kpis['masa_salarial_mensual']:,.2f} "
-            f"(costo laboral total con cargas, ART y provisión SAC: ARS {kpis['costo_laboral_mensual']:,.2f}/mes)."
+            f"(costo laboral presupuestado con tasas disponibles, SAC y plus vacacional (puede excluir ART no informada): ARS {kpis['costo_laboral_mensual']:,.2f}/mes)."
         )
     else:
         tools_used.append("search_employees")

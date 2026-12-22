@@ -28,12 +28,14 @@ from app.models import (
     VacationCreate,
 )
 from app.repository import ExcelEmployeeRepository
+from app.labor_costs import configured_rates, validate_rates, employee_cost, eligible, provision_row, summarize, calculate
 from app.schedule_templates import (
     DEFAULT_BRANCH_RULES,
     DEFAULT_LABOR_PARAMS,
     lookup_worker_template,
 )
 from app.state import RuntimeStateStore
+from app.vacation_entitlement import entitlement, calendar_balance, legal_balance, interval_days, is_vacation
 from app.worker_profiles_seed import enrich_employee_with_pdf
 
 router = APIRouter(prefix="/api/v1", tags=["RRHH"])
@@ -49,6 +51,7 @@ def get_all_employees() -> list[dict[str, Any]]:
         raw.extend(hired)
     with_overrides = store.apply_employee_overrides(raw)
     enriched: list[dict[str, Any]] = []
+    rates = configured_rates(store.data.get("labor_cost_rates"))
     for e in with_overrides:
         item = enrich_employee_with_pdf(e)
         item.setdefault("situacion_registral", "Pendiente de confirmar")
@@ -65,6 +68,11 @@ def get_all_employees() -> list[dict[str, Any]]:
             else "Pendiente"
         )
         item.setdefault("estado_validacion", default_val)
+        vacation = entitlement(item, hoy_ar().year)
+        item["dias_vacaciones_lct"] = vacation["dias_lct"]
+        item["criterio_vacaciones_lct"] = vacation["criterio"]
+        item["costo_laboral"] = employee_cost(item, rates)
+        item["costo_laboral_mensual_ars"] = item["costo_laboral"]["costo_total_mensual"]
         enriched.append(item)
     return enriched
 
@@ -85,7 +93,11 @@ def filter_employees(
     if unidad and unidad != "Todas":
         res = [e for e in res if e["unidad_negocio"] == unidad]
     if situacion_registral and situacion_registral not in ("Todas", "Todos"):
-        res = [e for e in res if e.get("situacion_registral") == situacion_registral]
+        if situacion_registral in ("Blanco (provisional Excel)", "Negro (provisional Excel)"):
+            label = situacion_registral.split(" ")[0]
+            res = [e for e in res if (e.get("situacion_registral") or "Pendiente de confirmar") == "Pendiente de confirmar" and e.get("clasificacion_registral_excel") == label]
+        else:
+            res = [e for e in res if e.get("situacion_registral") == situacion_registral]
     if search:
         q = norm(search)
         res = [
@@ -103,17 +115,18 @@ def filter_employees(
 
 def _turno_base(emp: dict[str, Any], dia: date) -> str:
     # 1. Respetar franco fijo configurado explícitamente en el legajo
-    franco_fijo = norm(emp.get("franco_fijo", ""))
-    if franco_fijo and franco_fijo == norm(DIAS_SEMANA[dia.weekday()]):
+    from app.auto_planner import workdays
+    franco_fijo = workdays(emp.get("franco_fijo", "")) or set()
+    if dia.weekday() in franco_fijo:
         return "Descanso"
     # 2. Plantilla real por trabajador (El_Luchador_Horarios_Semanales_Por_Sucursal.xlsx)
     tpl = lookup_worker_template(emp.get("nombre", ""))
     if tpl and len(tpl) == 7:
         return tpl[dia.weekday()]
     # 3. Fallback: días laborables del Excel o rotación estándar
-    dias_txt = norm(emp.get("dias_laborables", ""))
-    if dias_txt:
-        if norm(DIAS_SEMANA[dia.weekday()]) not in dias_txt:
+    dias_txt = workdays(emp.get("dias_laborables", ""))
+    if dias_txt is not None:
+        if dia.weekday() not in dias_txt:
             return "Descanso"
         return emp.get("jornada_horaria") or "Laborable"
     descanso = semilla("descanso-" + emp["id"]) % 7
@@ -154,6 +167,8 @@ def _turno_efectivo(emp: dict[str, Any], dia: date) -> dict[str, Any]:
     p_assign = store.data.get("planner_assignments", {}).get(key)
     if p_assign and p_assign.get("turno"):
         t_val = str(p_assign["turno"])
+        if t_val.strip().lower()=="sin asignar":
+            return {"turno": t_val, "tipo": "pendiente", "reemplazo_por": ""}
         if "descanso" in t_val.lower() or "franco" in t_val.lower():
             return {"turno": t_val, "tipo": "descanso", "reemplazo_por": ""}
         return {"turno": f"{t_val}{tr_suffix}", "tipo": "reemplazo" if tr_suffix else "laboral", "reemplazo_por": ""}
@@ -183,7 +198,7 @@ def _match_area_rule(emp_unidad: str, emp_rol: str, rule_area: str) -> bool:
     u = norm(emp_unidad)
     r = norm(emp_rol)
     a = norm(rule_area)
-    if not a:
+    if not a or not u:
         return False
     if a == u or a in u or u in a:
         return True
@@ -368,43 +383,27 @@ def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
 
-    # 0c. Libretas Sanitarias vencidas o próximas a vencer (<= 30 días) desde SQL
+    # Actual documentary deadlines, shared with monitor and KPI. New personnel controls
+    # stay in the alert center locally; they are excluded from external digest delivery.
     try:
-        from app.database import LibretaSanitariaSQL, SessionLocal
-
-        hoy = hoy_ar()
-        db = SessionLocal()
-        try:
-            q_lib = db.query(LibretaSanitariaSQL)
-            real_lib_count = q_lib.filter(LibretaSanitariaSQL.es_simulacion == 0).count()
-            lib_rows = q_lib.filter(LibretaSanitariaSQL.es_simulacion == 0).all() if real_lib_count > 0 else q_lib.all()
-            for lib in lib_rows:
-                venc = date.fromisoformat(lib.fecha_vencimiento)
-                dias_rest = (venc - hoy).days
-                if dias_rest <= 30:
-                    aid = f"ALR-LIB-{lib.employee_id}"
-                    st = states.get(aid, {})
-                    es_venc = dias_rest < 0
-                    alerts.append(
-                        {
-                            "id": aid,
-                            "tipo": "Libreta Sanitaria",
-                            "prioridad": "Alta" if es_venc else "Media",
-                            "local": lib.local,
-                            "empleado": lib.nombre,
-                            "employee_id": lib.employee_id,
-                            "mensaje": (
-                                f"Libreta sanitaria VENCIDA hace {abs(dias_rest)} días ({lib.fecha_vencimiento}) — {lib.nombre} ({lib.unidad_negocio})."
-                                if es_venc
-                                else f"Libreta sanitaria vence en {dias_rest} días ({lib.fecha_vencimiento}) — {lib.nombre} ({lib.unidad_negocio})."
-                            ),
-                            "estado": st.get("estado", "Pendiente"),
-                            "enviada_whatsapp": st.get("enviada_whatsapp", False),
-                            "enviada_correo": st.get("enviada_correo", False),
-                        }
-                    )
-        finally:
-            db.close()
+        from hashlib import sha256
+        from app.document_registry import document_snapshot
+        warning = int(get_labor_params_settings().get("alerta_vencimiento_dias") or 30)
+        for item in document_snapshot(employees, hoy_ar(), warning):
+            if item["estado"] not in ("Vencida", "Próxima", "Sin registrar", "Sin vencimiento informado"):
+                continue
+            key = item["categoria_key"]
+            suffix = sha256(f"{key}|{item['fecha_vencimiento']}|{item['estado']}".encode()).hexdigest()[:12]
+            aid = f"ALR-DOC-{item['employee_id']}-{suffix}"
+            st = states.get(aid, {})
+            dates = f" ({item['fecha_vencimiento']})" if item["fecha_vencimiento"] else ""
+            alerts.append({
+                "id": aid, "tipo": item["categoria"], "prioridad": "Alta" if item["estado"] == "Vencida" else "Media",
+                "local": item["local"], "empleado": item["nombre"], "employee_id": item["employee_id"],
+                "mensaje": f"{item['categoria']}: {item['estado']}{dates} — {item['nombre']}.",
+                "estado": st.get("estado", "Pendiente"), "enviada_whatsapp": False, "enviada_correo": False,
+                "solo_local": True,
+            })
     except Exception:
         pass
 
@@ -470,6 +469,7 @@ def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "employee_id": vac["employee_id"],
                     "mensaje": f"Solicitud {vac['id']} ({vac['tipo']}) pendiente de aprobación: {vac['inicio']} a {vac['fin']} ({vac['dias']} días).",
                     "estado": st.get("estado", "Pendiente"),
+                    "solo_local": bool(vac.get("solo_local")),
                     "enviada_whatsapp": st.get("enviada_whatsapp", False),
                     "whatsapp_enviado_en": st.get("whatsapp_enviado_en"),
                 }
@@ -591,11 +591,11 @@ def get_kpis(
     unidad: Optional[str] = None,
     situacion_registral: Optional[str] = None,
 ):
-    emps = [e for e in filter_employees(get_all_employees(), razon_social, local, unidad, None, situacion_registral) if not e.get("planner_provisional")]
+    emps = [e for e in filter_employees(get_all_employees(), razon_social, local, unidad, None, situacion_registral) if eligible(e)]
     headcount = len(emps)
     edades = [e["edad"] for e in emps if e["edad"] is not None]
     antiguedades = [e["antiguedad_anios"] for e in emps if e["antiguedad_anios"] is not None]
-    mensuales = [e["mensual_ars"] for e in emps if e["mensual_ars"] is not None]
+    mensuales = [e["costo_laboral"]["bruto"] for e in emps if e["costo_laboral"]["bruto"] is not None]
     costos_totales = [
         e["costo_laboral"]["costo_total_mensual"]
         for e in emps
@@ -608,11 +608,12 @@ def get_kpis(
         loc = e["local"]
         entry = by_local.setdefault(
             loc,
-            {"local": loc, "razon_social": e["razon_social"], "headcount": 0, "masa_mensual": 0.0, "costo_total_mensual": 0.0},
+            {"local": loc, "razon_social": e["razon_social"], "headcount": 0, "masa_mensual": 0.0, "costo_total_mensual": 0.0, "provision_sac_mensual": 0.0},
         )
         entry["headcount"] += 1
-        entry["masa_mensual"] += e["mensual_ars"] or 0.0
+        entry["masa_mensual"] += e["costo_laboral"]["bruto"] or 0.0
         entry["costo_total_mensual"] += e["costo_laboral"]["costo_total_mensual"] or 0.0
+        entry["provision_sac_mensual"] += e["costo_laboral"]["provision_sac"] or 0.0
 
     # Por unidad
     by_unit: dict[str, dict[str, Any]] = {}
@@ -620,7 +621,7 @@ def get_kpis(
         u = e["unidad_negocio"]
         entry = by_unit.setdefault(u, {"unidad": u, "headcount": 0, "masa_mensual": 0.0})
         entry["headcount"] += 1
-        entry["masa_mensual"] += e["mensual_ars"] or 0.0
+        entry["masa_mensual"] += e["costo_laboral"]["bruto"] or 0.0
 
     emp_ids = {e["id"] for e in emps}
     vacaciones_pendientes = sum(
@@ -642,7 +643,6 @@ def get_kpis(
 
     # Cargar documentos de legajo (ART y Libreta Sanitaria) para contrastar cumplimiento real
     docs_art_ids: set[str] = set()
-    docs_libreta_venc: dict[str, str] = {}
     try:
         from app.database import LegajoDocumentoSQL, SessionLocal
 
@@ -654,10 +654,6 @@ def get_kpis(
                 cat_low = norm(doc.categoria or "")
                 if "art" in cat_low or "obra social" in cat_low:
                     docs_art_ids.add(doc.employee_id)
-                if "libreta" in cat_low and doc.fecha_vencimiento:
-                    prev = docs_libreta_venc.get(doc.employee_id)
-                    if not prev or doc.fecha_vencimiento > prev:
-                        docs_libreta_venc[doc.employee_id] = doc.fecha_vencimiento
         finally:
             db_docs.close()
     except Exception:
@@ -706,75 +702,62 @@ def get_kpis(
     cobertura_proyectada_pct = round(projected_minutes / required_minutes * 100, 1) if required_minutes else 0.0
     cobertura_real_pct = cobertura_confirmada_pct if cobertura_confirmada_pct > 0 else cobertura_proyectada_pct
 
-    # Libretas sanitarias vencidas / próximas (contrastadas con documentos renovados en legajo)
+    # Use the same documentary calculation as the monitor (no simulated dates).
     labor_params_top = get_labor_params_settings()
     alerta_dias = int(labor_params_top.get("alerta_vencimiento_dias") or 30)
-    libretas_vencidas_detalle: list[dict[str, Any]] = []
-    libretas_proximas_detalle: list[dict[str, Any]] = []
+    document_items = []
+    document_error = False
     try:
-        from app.database import LibretaSanitariaSQL, SessionLocal
-
-        db = SessionLocal()
-        try:
-            q_lib = db.query(LibretaSanitariaSQL)
-            real_lib_count = q_lib.filter(LibretaSanitariaSQL.es_simulacion == 0).count()
-            lib_rows = q_lib.filter(LibretaSanitariaSQL.es_simulacion == 0).all() if real_lib_count > 0 else q_lib.all()
-            for lib in lib_rows:
-                if lib.employee_id not in active_emp_ids:
-                    continue
-                venc_iso = lib.fecha_vencimiento
-                doc_venc = docs_libreta_venc.get(lib.employee_id)
-                if doc_venc and (not venc_iso or doc_venc > venc_iso):
-                    venc_iso = doc_venc
-                if not venc_iso:
-                    continue
-                d_rest = (date.fromisoformat(venc_iso) - hoy).days
-                entry = {
-                    "employee_id": lib.employee_id,
-                    "nombre": lib.nombre,
-                    "local": lib.local,
-                    "unidad_negocio": lib.unidad_negocio,
-                    "fecha_vencimiento": venc_iso,
-                    "dias_restantes": d_rest,
-                }
-                if d_rest < 0:
-                    libretas_vencidas_detalle.append(entry)
-                elif d_rest <= alerta_dias:
-                    libretas_proximas_detalle.append(entry)
-        finally:
-            db.close()
+        from app.document_registry import document_snapshot
+        document_items = document_snapshot(active_emps, hoy, alerta_dias)
     except Exception:
-        pass
-    libretas_vencidas_detalle.sort(key=lambda x: x["dias_restantes"])
-    libretas_proximas_detalle.sort(key=lambda x: x["dias_restantes"])
+        document_error = True
+    libretas_vencidas_detalle = [r for r in document_items if r["categoria_key"] == "sanitaria" and r["estado"] == "Vencida"]
+    libretas_proximas_detalle = [r for r in document_items if r["categoria_key"] == "sanitaria" and r["estado"] == "Próxima"]
     libretas_vencidas = len(libretas_vencidas_detalle)
     libretas_proximas = len(libretas_proximas_detalle)
+    doc_vencidas = [r for r in document_items if r["estado"] == "Vencida"]
+    doc_proximas = [r for r in document_items if r["estado"] == "Próxima"]
+    doc_pendientes = [r for r in document_items if r["estado"] in ("Sin registrar", "Sin vencimiento informado")]
 
     masa_mensual = round(sum(mensuales), 2)
     costo_mensual_total = round(sum(costos_totales), 2)
 
-    # Distribución por Situación Registral (En blanco / En negro / Mixto / Pendiente)
-    labor_params = get_labor_params_settings()
-    cargas_pct = float(labor_params.get("cargas_sociales_pct", 35.0)) / 100.0
+    # Provisión económica sobre toda la remuneración de referencia, sin inferir recibos.
+    cost_summary = summarize([provision_row(e, hoy.year, hoy.month) for e in emps])
     reg_buckets: dict[str, dict[str, Any]] = {}
     masa_blanco = 0.0
     masa_no_reg = 0.0
+    cargas_blanco = 0.0
+    base_registral_desconocida = 0
     for e in emps:
         sr = e.get("situacion_registral") or "Pendiente de confirmar"
-        m = float(e.get("mensual_ars") or 0.0)
-        b = reg_buckets.setdefault(sr, {"situacion": sr, "headcount": 0, "masa_mensual": 0.0})
+        declarado_excel = e.get("clasificacion_registral_excel")
+        etiqueta = f"{declarado_excel} (provisional Excel)" if sr == "Pendiente de confirmar" and declarado_excel in ("Blanco", "Negro") else sr
+        m = e["costo_laboral"]["bruto"] or 0.0
+        b = reg_buckets.setdefault(etiqueta, {"situacion": etiqueta, "headcount": 0, "masa_mensual": 0.0})
         b["headcount"] += 1
         b["masa_mensual"] = round(b["masa_mensual"] + m, 2)
-        if sr == "Formal (En blanco)":
-            masa_blanco += m
-        elif sr == "Mixto (Recibo + Adicional)":
-            rec = float(e.get("salario_recibo_ars") or (m * 0.5))
-            masa_blanco += rec
-            masa_no_reg += max(0.0, m - rec)
+        rec = e.get("salario_recibo_ars")
+        if sr == "Formal (En blanco)" and m > 0:
+            base = m
+        elif sr == "Mixto (Recibo + Adicional)" and isinstance(rec, (int, float)) and not isinstance(rec, bool) and 0 < rec <= m:
+            base = rec
+        else:
+            base = None
+        if base is not None:
+            masa_blanco += base
+            rate = e["costo_laboral"]["patronal_pct"]
+            cargas_blanco += calculate(base, rate)["cargas_patronales"] or 0.0
+            if sr == "Mixto (Recibo + Adicional)":
+                masa_no_reg += max(0.0, m - base)
         elif sr == "Informal (En negro)":
             masa_no_reg += m
+        else:
+            base_registral_desconocida += 1
 
-    # Brechas de cobertura por Sucursal × Área (regla Excel: 'Sin identificar' no cuenta como cobertura real)
+    # Brechas de cobertura por Sucursal × Área (referencia de plantilla, no cobertura simultánea).
+    from app.planner_engine import minimums_for_day
     branch_rules = get_branch_rules_settings()
     brechas_cobertura = []
     for loc_name, rule in branch_rules.items():
@@ -785,7 +768,7 @@ def get_kpis(
         sub_loc = [e for e in emps if e["local"] == loc_name and (e.get("estado_laboral") or "Activo") != "Desvinculado"]
         validos = [e for e in sub_loc if e.get("estado_validacion") not in ("Sin identificar", "Posible duplicado")]
         sin_id = len(sub_loc) - len(validos)
-        requerido_total = sum(int(v) for v in (rule.get("minimos_area") or {}).values())
+        requerido_total = sum(int(v) for v in minimums_for_day(branch_rules,store.data,loc_name,hoy).values())
         brechas_cobertura.append(
             {
                 "local": loc_name,
@@ -805,10 +788,13 @@ def get_kpis(
         "masa_salarial_semanal": round(masa_mensual * 12.0 / 52.0, 2),
         "masa_en_blanco": round(masa_blanco, 2),
         "masa_no_registrada": round(masa_no_reg, 2),
-        "cargas_sociales_blanco": round(masa_blanco * cargas_pct, 2),
+        "cargas_sociales_blanco": round(cargas_blanco, 2),
+        "base_registral_desconocida": base_registral_desconocida,
+        "costos_y_provisiones": cost_summary,
         "costo_laboral_mensual": costo_mensual_total,
-        "costo_laboral_anual": round(costo_mensual_total * 12.0, 2),
-        "provision_sac_semestral": round(masa_mensual * 0.5, 2),
+        "costo_laboral_anual": cost_summary["costos"]["costo_total_anual"] or 0.0,
+        "provision_sac_mensual": cost_summary["costos"]["provision_sac"],
+        "provision_sac_semestral": round((cost_summary["costos"]["provision_sac"] or 0) * 6, 2),
         "anticipos_en_circulacion": round(anticipos_activos, 2),
         "vacaciones_pendientes": vacaciones_pendientes,
         "vacaciones_aprobadas": vacaciones_aprobadas,
@@ -826,6 +812,13 @@ def get_kpis(
             "sin_domicilio_detalle": sin_dom_list,
             "libretas_vencidas_detalle": libretas_vencidas_detalle,
             "libretas_proximas_detalle": libretas_proximas_detalle,
+            "documentos_vencidos": len(doc_vencidas),
+            "documentos_proximos": len(doc_proximas),
+            "documentos_pendientes": len(doc_pendientes),
+            "documentos_vencidos_detalle": [{k: v for k, v in r.items() if k != "adjuntos"} for r in doc_vencidas],
+            "documentos_proximos_detalle": [{k: v for k, v in r.items() if k != "adjuntos"} for r in doc_proximas],
+            "documentos_error": document_error,
+
         },
         "por_sucursal": sorted(by_local.values(), key=lambda x: x["headcount"], reverse=True),
         "por_unidad": sorted(by_unit.values(), key=lambda x: x["headcount"], reverse=True),
@@ -874,30 +867,21 @@ def get_schedule(
             }
         )
 
-    # Cobertura mínima para el primer día usando reglas configurables por Sucursal × Área
-    branch_rules_map = get_branch_rules_settings()
-    cobertura = []
-    locales_presentes = sorted({e["local"] for e in emps})
-    for loc in locales_presentes:
-        sub_loc = [
-            e for e in emps
-            if e["local"] == loc
-            and (e.get("estado_laboral") or "Activo") != "Desvinculado"
-            and _is_valid_for_coverage(e)
-        ]
-        minimos = (branch_rules_map.get(loc) or {}).get("minimos_area") or DOTACION_MINIMA_DEFECTO
-        for u, minimo in minimos.items():
-            sub_u = [e for e in sub_loc if _match_area_rule(e["unidad_negocio"], e["rol"], u)]
-            activos = sum(1 for e in sub_u if _turno_efectivo(e, start)["tipo"] in ("laboral", "reemplazo"))
-            cobertura.append(
-                {
-                    "local": loc,
-                    "unidad": u,
-                    "activos": activos,
-                    "minimo": int(minimo),
-                    "cumple": activos >= int(minimo),
-                }
-            )
+    # Use the same planner and weekly minima for the legacy endpoint.
+    from app.planner_engine import build_plan
+    coverage_plan=build_plan(get_all_employees(),[start],get_branch_rules_settings(),store.data,_turno_base,_match_area_rule)
+    groups={}
+    for c in coverage_plan["coverage"]:
+        if razon_social and razon_social!="Todas" and c["razon_social"]!=razon_social:continue
+        if local and local!="Todas" and c["local"]!=local:continue
+        if unidad and unidad!="Todas" and not _match_area_rule(unidad,"",c["area"]):continue
+        key=(c["local"],c["area"])
+        if key not in groups:
+            groups[key]={"local":c["local"],"unidad":c["area"],"activos":c["confirmados"],"minimo":c["minimo"],"cumple":c["deficit_confirmado"]==0}
+        else:
+            groups[key]["activos"]=min(groups[key]["activos"],c["confirmados"])
+            groups[key]["cumple"]=groups[key]["cumple"] and c["deficit_confirmado"]==0
+    cobertura=list(groups.values())
 
     return {
         "start_date": start.isoformat(),
@@ -1004,48 +988,89 @@ def check_schedule_assignment(employee_id: str, fecha: str, target_branch: Optio
 
 
 @router.get("/vacations")
-def list_vacations(local: Optional[str] = None):
-    emps = get_all_employees()
+def list_vacations(local: Optional[str] = None, anio: Optional[int] = Query(None, ge=1900, le=2100),
+                   razon_social: Optional[str] = None, unidad: Optional[str] = None):
+    year = anio or hoy_ar().year
+    emps = filter_employees(get_all_employees(), razon_social, local, unidad)
     emp_map = {e["id"]: e for e in emps}
-    solicitudes = store.data.get("vacations", [])
-    if local and local != "Todas":
-        solicitudes = [s for s in solicitudes if s["local"] == local]
-
-    # Saldos por empleado
+    records = store.data.get("vacations", [])
+    solicitudes = [
+        {**s, "nombre": emp_map[s["employee_id"]].get("nombre_oficial") or emp_map[s["employee_id"]]["nombre"],
+         "local": emp_map[s["employee_id"]]["local"]}
+        for s in records if s.get("employee_id") in emp_map and
+        (anio is None or interval_days(s, year) or s.get("periodo_vacacional") == year)
+    ]
     saldos = []
     for e in emps:
-        if local and local != "Todas" and e["local"] != local:
+        if e.get("estado_laboral") == "Desvinculado":
             continue
-        dias_lct = e["dias_vacaciones_lct"] or 14
-        tomados = sum(
-            s["dias"]
-            for s in store.data.get("vacations", [])
-            if s["employee_id"] == e["id"] and s["estado"] == "Aprobada" and s["tipo"] == "Vacaciones LCT"
-        )
-        pendientes = sum(
-            s["dias"]
-            for s in store.data.get("vacations", [])
-            if s["employee_id"] == e["id"] and s["estado"] == "Pendiente" and s["tipo"] == "Vacaciones LCT"
-        )
-        jornal_vac, monto_vac, plus_neto = calcular_plus_vacacional(e["mensual_ars"], dias_lct)
-        saldos.append(
-            {
-                "employee_id": e["id"],
-                "nombre": e["nombre"],
-                "local": e["local"],
-                "unidad_negocio": e["unidad_negocio"],
-                "antiguedad_texto": e["antiguedad_texto"],
-                "dias_lct": dias_lct,
-                "dias_tomados": tomados,
-                "dias_pendientes_solicitud": pendientes,
-                "saldo_disponible": max(0, dias_lct - tomados),
-                "jornal_vacacional": jornal_vac,
-                "monto_vacaciones_est": monto_vac,
-                "plus_vacacional_est": plus_neto,
-            }
-        )
+        own = [r for r in records if r.get("employee_id") == e["id"]]
+        right = entitlement(e, year)
+        cal = calendar_balance(own, year, hoy_ar())
+        assigned, pending_assigned = legal_balance(own, year)
+        days = right["dias_lct"]
+        # Calendar projection is not a confirmed legal balance for unassigned records.
+        projected = max(0, days-cal["dias_aprobados"]) if days is not None else None
+        legal = max(0, days-assigned) if days is not None else None
+        jornal, total, plus = calcular_plus_vacacional(e.get("mensual_ars"), days) if days is not None else (None, None, None)
+        saldos.append({
+            "employee_id": e["id"], "nombre": e.get("nombre_oficial") or e["nombre"],
+            "local": e["local"], "unidad_negocio": e["unidad_negocio"],
+            **right, **cal, "saldo_disponible": projected,
+            "dias_imputados": assigned, "dias_pendientes_imputados": pending_assigned,
+            "saldo_periodo": legal, "exceso_calendario": max(0, cal["dias_aprobados"]-days) if days is not None else None,
+            "exceso_periodo": max(0, assigned-days) if days is not None else None,
+            "jornal_vacacional": jornal, "monto_vacaciones_est": total, "plus_vacacional_est": plus,
+        })
+    return {"anio": year, "hoy": hoy_ar().isoformat(), "solicitudes": solicitudes, "saldos": saldos}
 
-    return {"solicitudes": solicitudes, "saldos": saldos}
+
+@router.put("/vacation-eligibility/{employee_id}/{year}")
+def update_vacation_eligibility(employee_id: str, year: int, payload: dict):
+    employee = next((e for e in get_all_employees() if e["id"] == employee_id), None)
+    if not employee:
+        raise HTTPException(404, "Trabajador no encontrado.")
+    if not 1900 <= year <= 2100:
+        raise HTTPException(400, "Año inválido.")
+    evidence = dict(employee.get("vacation_eligibility") or {})
+    if payload.get("quitar") is True:
+        evidence.pop(str(year), None)
+    else:
+        worked, working = payload.get("dias_computables"), payload.get("dias_habiles")
+        if type(worked) is not int or type(working) is not int or not 0 <= worked <= working <= 366 or working == 0:
+            raise HTTPException(400, "Registra días enteros: 0 <= computables <= hábiles <= 366; hábiles mayor a cero.")
+        evidence[str(year)] = {"dias_computables": worked, "dias_habiles": working}
+    store.update_employee_override(employee_id, {"vacation_eligibility": evidence},
+        usuario=str(payload.get("usuario") or "Administrador"), rol=str(payload.get("rol") or "Gerente de Recursos Humanos"))
+    return entitlement({**employee, "vacation_eligibility": evidence}, year)
+
+
+@router.patch("/vacations/{vac_id}/seguimiento")
+def vacation_followup(vac_id: str, payload: dict):
+    item = next((r for r in store.data.get("vacations", []) if r.get("id") == vac_id), None)
+    if not item:
+        raise HTTPException(404, "Solicitud no encontrada.")
+    if not is_vacation(item.get("tipo")) or item.get("estado") == "Rechazada":
+        raise HTTPException(400, "Seguimiento solo para vacaciones no rechazadas.")
+    changes = {}
+    if "periodo_vacacional" in payload:
+        period = payload["periodo_vacacional"]
+        if period is not None and (type(period) is not int or not 1900 <= period <= 2100):
+            raise HTTPException(400, "Año de derecho inválido.")
+        changes["periodo_vacacional"] = period
+    for key in ("disfrute_confirmado", "pago_confirmado"):
+        if key in payload:
+            if type(payload[key]) is not bool or item.get("estado") != "Aprobada":
+                raise HTTPException(400, "Seguimiento de disfrute/pago solo para vacaciones aprobadas.")
+            if key == "disfrute_confirmado" and payload[key] and item["fin"] >= hoy_ar().isoformat():
+                raise HTTPException(400, "El período debe haber finalizado antes de confirmar el disfrute.")
+            changes[key] = payload[key]
+    if changes:
+        item.update(changes)
+        store.add_audit(usuario=str(payload.get("usuario") or "Administrador"),
+                        rol=str(payload.get("rol") or "Gerente de Recursos Humanos"), accion="SEGUIMIENTO_VACACIONES",
+                        entidad=item["employee_id"], detalle=f"{vac_id}: {changes}")
+    return item
 
 
 @router.post("/vacations")
@@ -1074,6 +1099,22 @@ def create_vacation(payload: VacationCreate):
 
 @router.patch("/vacations/{vac_id}")
 def resolve_vacation(vac_id: str, payload: VacationAction):
+    if payload.estado not in ("Aprobada", "Rechazada"):
+        raise HTTPException(400, "Estado inválido.")
+    item = next((v for v in store.data.get("vacations", []) if v.get("id") == vac_id), None)
+    if payload.estado == "Rechazada" and item and (item.get("disfrute_confirmado") or item.get("pago_confirmado")):
+        raise HTTPException(409, "Retira primero las confirmaciones de disfrute y pago.")
+    if payload.estado == "Aprobada" and item:
+        if item.get("auto_vacaciones") and item["estado"] != "Aprobada":
+            from app.routers.planner import recheck_auto_vacation
+            recheck_auto_vacation(item)
+        if any(v.get("id") != vac_id and v.get("employee_id") == item["employee_id"]
+               and v.get("estado") == "Aprobada" and v.get("inicio", "") <= item["fin"]
+               and item["inicio"] <= v.get("fin", "") for v in store.data.get("vacations", [])):
+            raise HTTPException(409, "Ya existe una licencia aprobada para esas fechas.")
+        if any(a.get("employee_id") == item["employee_id"] and item["inicio"] <= a.get("fecha", "") <= item["fin"]
+               for a in store.data.get("planner_absences", {}).values()):
+            raise HTTPException(409, "Existe ausentismo registrado para esas fechas. Revisa el cruce antes de aprobar.")
     updated = store.update_vacation_status(
         vac_id=vac_id,
         estado=payload.estado,
@@ -1136,7 +1177,7 @@ def resolve_alert(alert_id: str, payload: AlertAction):
     return store.update_alert_state(
         alert_id=alert_id,
         estado=payload.estado,
-        enviar_whatsapp=payload.enviar_whatsapp,
+        enviar_whatsapp=payload.enviar_whatsapp and not alert_id.startswith("ALR-DOC-") and not any(v.get("solo_local") and alert_id==f"ALR-VAC-{v.get('id')}" for v in store.data.get("vacations",[])),
         usuario=payload.usuario,
         rol=payload.rol,
     )
@@ -1148,7 +1189,7 @@ def dispatch_alerts_digest():
     from app.notifier import send_email_acs
     from app.routers.requests import load_notifications_config
 
-    alerts = [a for a in build_alerts(get_all_employees()) if a["estado"] != "Resuelto"]
+    alerts = [a for a in build_alerts(get_all_employees()) if a["estado"] != "Resuelto" and not a.get("solo_local")]
     criticas = [a for a in alerts if a["prioridad"] in ("Alta", "Media")]
     if not criticas:
         return {"sent": False, "reason": "No hay alertas críticas o medias pendientes."}
@@ -1768,7 +1809,7 @@ def hire_employee(payload: dict[str, Any]):
         "dias_vacaciones_lct": 0,
         "semanal_ars": round(semanal, 2),
         "mensual_ars": round(mensual, 2),
-        "costo_laboral_mensual_ars": round(mensual * 1.35, 2),
+        "costo_laboral_mensual_ars": None,
         "estado_laboral": "Activo",
         "art_aseguradora": str(payload.get("art_aseguradora") or "Sin registrar").strip(),
         "art_poliza": str(payload.get("art_poliza") or "").strip(),
@@ -1791,7 +1832,7 @@ def hire_employee(payload: dict[str, Any]):
         detalle=f"Contratación de {nombre} ({new_id}) en {local} ({razon_social}) — {new_emp['rol']}.",
     )
     store.save()
-    return {"ok": True, "employee": new_emp}
+    return {"ok": True, "employee": get_employee(new_id)}
 
 
 @router.post("/employees/{employee_id}/terminate")
@@ -2017,13 +2058,14 @@ def get_labor_params_settings() -> dict[str, Any]:
     saved = store.data.get("labor_params")
     if isinstance(saved, dict):
         cfg.update(saved)
+    cfg.pop("cargas_sociales_pct", None)
     return cfg
 
 
 @router.put("/settings/labor-params")
 def update_labor_params_settings(payload: dict[str, Any]):
     cfg = get_labor_params_settings()
-    for k in ("horas_mensuales_base", "horas_semanales_ref", "cargas_sociales_pct", "tope_anticipo_pct"):
+    for k in ("horas_mensuales_base", "horas_semanales_ref", "tope_anticipo_pct"):
         if k in payload and payload[k] not in ("", None):
             cfg[k] = float(payload[k])
     if "alerta_vencimiento_dias" in payload and payload["alerta_vencimiento_dias"] not in ("", None):
@@ -2034,10 +2076,162 @@ def update_labor_params_settings(payload: dict[str, Any]):
         rol=str(payload.get("rol") or "Gerente de Recursos Humanos"),
         modulo="Configuración",
         accion="Actualizó parámetros laborales (Argentina)",
-        detalle=f"Base {cfg['horas_mensuales_base']}h/mes · Cargas {cfg['cargas_sociales_pct']}% · Tope anticipos {cfg['tope_anticipo_pct']}%.",
+        detalle=f"Base {cfg['horas_mensuales_base']}h/mes · Tope anticipos {cfg['tope_anticipo_pct']}%.",
     )
     store.save()
     return {"ok": True, **cfg}
+
+
+@router.get("/settings/labor-costs")
+def labor_cost_rates():
+    return {"rates": configured_rates(store.data.get("labor_cost_rates")), "sac_pct": 100 / 12, "provisional": True}
+
+
+@router.put("/settings/labor-costs")
+def save_labor_cost_rates(payload: dict[str, Any]):
+    try:
+        rates = validate_rates(payload.get("rates"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    store.data["labor_cost_rates"] = rates
+    store.log_audit(usuario=str(payload.get("usuario") or "Administrador"),
+                    modulo="Costos laborales", accion="Actualizó tasas de referencia",
+                    detalle="Tasas patronales y ART por empleador para proyección económica (no liquidación fiscal).")
+    store.save()
+    return labor_cost_rates()
+
+
+@router.get("/labor-provisions")
+def labor_provisions(
+    mes: Optional[str] = None, razon_social: Optional[str] = None,
+    local: Optional[str] = None, unidad: Optional[str] = None,
+    situacion_registral: Optional[str] = None, empleador_legal: Optional[str] = None,
+):
+    try:
+        month = date.fromisoformat(mes + "-01") if mes else hoy_ar().replace(day=1)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Mes inválido. Usa AAAA-MM.")
+    emps = [e for e in filter_employees(get_all_employees(), razon_social, local, unidad, None, situacion_registral) if eligible(e)]
+    rates = configured_rates(store.data.get("labor_cost_rates"))
+    rows = [provision_row({**e, "costo_laboral": employee_cost(
+        {**e, "dias_vacaciones_lct": entitlement(e, month.year)["dias_lct"]}, rates)}, month.year, month.month)
+        for e in emps]
+    if empleador_legal and empleador_legal != "Todas":
+        if empleador_legal not in (*configured_rates(), "Sin identificar"):
+            raise HTTPException(400, "Empleador legal inválido.")
+        rows = [r for r in rows if (r["empleador_calculo"] or "Sin identificar") == empleador_legal]
+    from calendar import monthrange
+    return {
+        "mes": month.strftime("%Y-%m"), "dias_mes": monthrange(month.year, month.month)[1],
+        "rates": configured_rates(store.data.get("labor_cost_rates")),
+        "sac_pct": 100 / 12, "items": rows, "resumen": summarize(rows),
+        "por_sucursal": [{"local": loc, **summarize([r for r in rows if r["local"] == loc])}
+                         for loc in sorted({r["local"] for r in rows if r["local"]})],
+        "por_empleador": [{"empleador": key or "Sin identificar",
+                           **summarize([r for r in rows if r["empleador_calculo"] == key])}
+                          for key in list(configured_rates(store.data.get("labor_cost_rates"))) + [None]
+                          if any(r["empleador_calculo"] == key for r in rows)],
+        "metodologia": "Proyección con salario mensual de referencia vigente supuesto bruto; mes seleccionado solo distribuye importes por días corridos. No representa liquidación legal ni ahorros efectivamente realizados.",
+    }
+
+
+# Local manual reserve tracking. Uses the same provision engine and configured SQLite.
+def _provision_database_path():
+    from app.database import engine
+    from pathlib import Path
+    if engine.url.get_backend_name() != "sqlite":
+        raise HTTPException(403, "Seguimiento de ahorro disponible únicamente en SQLite local.")
+    database = engine.url.database
+    if not database or database == ":memory:" or str(database).startswith("file:"):
+        raise HTTPException(403, "Se requiere el archivo SQLite local de RRHH.")
+    path = Path(database).resolve()
+    if not path.is_file():
+        raise HTTPException(503, "No existe el archivo SQLite local configurado.")
+    return path
+
+
+def _provision_references(month):
+    from app.provision_tracking import CONCEPTS, reference_for
+    data = labor_provisions(mes=month)
+    return {
+        local: {concept: reference_for(
+            [r for r in data["items"] if r["local"] == local], concept, data["rates"]
+        ) for concept in CONCEPTS}
+        for local in SUCURSALES_INFO
+    }
+
+
+def _provision_operation(operation):
+    from app.provision_registry import Conflict
+    import sqlite3
+    try:
+        return operation()
+    except Conflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "No se pudo completar la operación en SQLite. Revisa la conexión local y reintenta.") from exc
+
+
+@router.get("/provision-tracking")
+def provision_tracking(mes: Optional[str] = None):
+    from app.provision_tracking import month_start, next_month
+    from app.provision_registry import read_tracking
+    path = _provision_database_path()
+    today = hoy_ar()
+
+    def run():
+        month = month_start(mes or today.strftime("%Y-%m"))
+        if month > today.replace(day=1):
+            raise ValueError("Selecciona el mes actual o uno anterior.")
+        cutoff = min(today, next_month(month) - timedelta(days=1))
+        return {**read_tracking(path, month, cutoff, SUCURSALES_INFO,
+                                _provision_references(month.strftime("%Y-%m"))),
+                "hoy": today.isoformat()}
+    return _provision_operation(run)
+
+
+@router.post("/provision-tracking/objetivos")
+def capture_provision_target(payload: dict[str, Any]):
+    from app.provision_tracking import month_start
+    from app.provision_registry import capture, valid_scope
+    path = _provision_database_path()
+
+    def run():
+        local, concept = payload.get("local"), payload.get("concepto")
+        valid_scope(local, concept, SUCURSALES_INFO)
+        month = month_start(payload.get("mes")).strftime("%Y-%m")
+        if payload.get("confirmar") is not True:
+            raise ValueError("Confirma que quieres fijar la proyección calculada para ese mes.")
+        return capture(path, local, concept, month, _provision_references(month)[local][concept],
+                       payload.get("version"), payload.get("centavos"), payload.get("motivo"), hoy_ar(),
+                       payload.get("fecha_limite"))
+    return _provision_operation(run)
+
+
+@router.post("/provision-tracking/movimientos")
+def register_provision_movement(payload: dict[str, Any]):
+    from app.provision_registry import register, valid_scope
+    path = _provision_database_path()
+
+    def run():
+        local, concept = payload.get("local"), payload.get("concepto")
+        valid_scope(local, concept, SUCURSALES_INFO)
+        return register(path, local, concept, payload, hoy_ar())
+    return _provision_operation(run)
+
+
+@router.post("/provision-tracking/movimientos/{movement_id}/revertir")
+def reverse_provision_movement(movement_id: str, payload: dict[str, Any]):
+    from app.provision_registry import reverse, valid_scope
+    path = _provision_database_path()
+
+    def run():
+        local, concept = payload.get("local"), payload.get("concepto")
+        valid_scope(local, concept, SUCURSALES_INFO)
+        return reverse(path, local, concept, movement_id, payload)
+    return _provision_operation(run)
 
 
 @router.get("/settings/data-quality")

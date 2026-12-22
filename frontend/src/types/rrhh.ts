@@ -6,6 +6,19 @@ export interface CostoLaboral {
   cargas_sac: number | null;
   costo_total_mensual: number | null;
   costo_total_anual: number | null;
+  empleador_calculo?: string | null;
+  patronal_pct?: number | null;
+  art_pct?: number | null;
+  sac_pct?: number;
+  factor_base?: number | null;
+  factor_total?: number | null;
+  provision_cargas_sociales?: number | null;
+  provision_art?: number | null;
+  provision_plus_vacacional?: number | null;
+  provision_vacaciones_liquidez?: number | null;
+  dias_vacaciones_referencia?: number | null;
+  reserva_adicional_mensual?: number | null;
+  advertencias?: string[];
 }
 
 export interface Employee {
@@ -67,6 +80,9 @@ export interface KpiResponse {
   costo_laboral_mensual: number;
   costo_laboral_anual: number;
   provision_sac_semestral: number;
+  provision_sac_mensual?: number | null;
+  costos_y_provisiones?: LaborSummary;
+  base_registral_desconocida?: number;
   anticipos_en_circulacion: number;
   vacaciones_pendientes: number;
   vacaciones_aprobadas: number;
@@ -82,6 +98,7 @@ export interface KpiResponse {
     headcount: number;
     masa_mensual: number;
     costo_total_mensual: number;
+    provision_sac_mensual?: number;
   }[];
   por_unidad: {
     unidad: string;
@@ -125,6 +142,8 @@ export interface ScheduleResponse {
 
 export interface VacationRequest {
   id: string;
+  auto_vacaciones?: boolean;
+  lote_planificacion?: string;
   employee_id: string;
   nombre: string;
   local: string;
@@ -137,6 +156,9 @@ export interface VacationRequest {
   observacion: string;
   creado_en: string;
   resuelto_por: string | null;
+  periodo_vacacional?: number | null;
+  disfrute_confirmado?: boolean;
+  pago_confirmado?: boolean;
 }
 
 export interface VacationBalance {
@@ -145,10 +167,27 @@ export interface VacationBalance {
   local: string;
   unidad_negocio: string;
   antiguedad_texto: string;
-  dias_lct: number;
+  anio: number;
+  fecha_corte: string;
+  fecha_ingreso: string | null;
+  criterio: string;
+  dias_escala: number | null;
+  dias_computables?: number | null;
+  dias_habiles?: number | null;
+  dias_lct: number | null;
+  dias_aprobados: number;
+  dias_programados: number;
+  dias_transcurridos_sin_confirmar: number;
   dias_tomados: number;
+  dias_pagados: number;
   dias_pendientes_solicitud: number;
-  saldo_disponible: number;
+  dias_sin_periodo_asignado: number;
+  dias_imputados: number;
+  dias_pendientes_imputados: number;
+  saldo_periodo: number | null;
+  exceso_periodo: number | null;
+  exceso_calendario: number | null;
+  saldo_disponible: number | null;
   jornal_vacacional: number | null;
   monto_vacaciones_est: number | null;
   plus_vacacional_est: number | null;
@@ -180,6 +219,7 @@ export interface AlertItem {
   mensaje: string;
   estado: 'Pendiente' | 'En_Proceso' | 'Resuelto';
   enviada_whatsapp: boolean;
+  solo_local?: boolean;
   whatsapp_enviado_en?: string | null;
 }
 
@@ -213,3 +253,41 @@ export type ModuleId =
   | 'alerts'
   | 'audit'
   | 'agents';
+
+
+export type LaborRates = Record<string, { patronal_pct: number; art_pct: number | null }>;
+export type ProvisionPeriod = 'diario' | 'semanal' | 'mensual';
+export type ProvisionKey = 'sac' | 'cargas_sociales' | 'art' | 'plus_vacacional' | 'vacaciones_liquidez' | 'reserva_adicional';
+export type Provisions = Record<ProvisionKey, Record<ProvisionPeriod, number | null>>;
+export interface LaborSummary {
+  trabajadores: number;
+  sin_salario: number;
+  sin_art: number;
+  sin_dias_vacaciones: number;
+  sin_empleador: number;
+  costos: Record<string, number | null>;
+  provisiones: Provisions;
+}
+export interface LaborProvisionRow {
+  employee_id: string;
+  nombre: string;
+  local: string;
+  razon_social_operativa: string;
+  empleador_calculo: string | null;
+  unidad_negocio: string;
+  situacion_registral: string | null;
+  clasificacion_registral_excel: string | null;
+  costo: CostoLaboral;
+  provisiones: Provisions;
+}
+export interface LaborProvisionsResponse {
+  mes: string;
+  dias_mes: number;
+  rates: LaborRates;
+  sac_pct: number;
+  items: LaborProvisionRow[];
+  resumen: LaborSummary;
+  por_sucursal: (LaborSummary & {local: string})[];
+  por_empleador: (LaborSummary & {empleador: string})[];
+  metodologia: string;
+}

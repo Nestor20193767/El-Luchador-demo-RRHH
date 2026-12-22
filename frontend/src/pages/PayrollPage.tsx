@@ -6,6 +6,8 @@ import { api } from '../lib/api';
 import { formatARS, formatDateAR } from '../lib/utils';
 import type { AdvanceItem, GlobalFilters, ModuleId } from '../types/rrhh';
 import { Badge, Button, Card } from '../components/ui/primitives';
+import { LaborProvisionsPanel } from '../components/LaborProvisionsPanel';
+import { ProvisionTrackingPanel } from '../components/ProvisionTrackingPanel';
 
 export function PayrollPage({
   filters,
@@ -14,6 +16,7 @@ export function PayrollPage({
   filters: GlobalFilters;
   onNavigate: (m: ModuleId) => void;
 }) {
+  const [view,setView]=useState<'costos'|'seguimiento'>('costos');
   const [advances, setAdvances] = useState<AdvanceItem[]>([]);
 
   const load = () => {
@@ -40,16 +43,23 @@ export function PayrollPage({
         <div>
           <Badge variant="primary">Gestión Salarial & Tesorería</Badge>
           <h1 className="mt-2 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            Control de Anticipos & Costo Laboral
+            Costos laborales, provisiones y anticipos
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Seguimiento de pagos y descuentos de anticipos aprobados. Los pedidos nuevos ingresan por <strong>Solicitudes</strong> (o <code>/solicitar</code>).
+            Proyección del costo por trabajador y sucursal. También puedes gestionar los anticipos aprobados.
           </p>
         </div>
         <Button size="sm" onClick={() => onNavigate('requests')}>
           Ir a Solicitudes <ArrowRight className="h-3.5 w-3.5" />
         </Button>
       </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button variant={view==='costos'?'primary':'outline'} onClick={()=>setView('costos')}>Costos y provisiones</Button>
+        <Button variant={view==='seguimiento'?'primary':'outline'} onClick={()=>setView('seguimiento')}>Seguimiento de ahorro</Button>
+      </div>
+      {view==='seguimiento'?<ProvisionTrackingPanel filters={filters}/>:<>
+      <LaborProvisionsPanel filters={filters} />
 
       <Card className="p-5">
         <h3 className="mb-3 text-sm font-bold text-slate-900 dark:text-white">
@@ -115,6 +125,7 @@ export function PayrollPage({
           </div>
         )}
       </Card>
+      </>}
     </motion.div>
   );
 }

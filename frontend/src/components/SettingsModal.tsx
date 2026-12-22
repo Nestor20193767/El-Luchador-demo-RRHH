@@ -87,7 +87,6 @@ export function SettingsModal({
   const [laborParams, setLaborParams] = useState({
     horas_mensuales_base: 200,
     horas_semanales_ref: 48,
-    cargas_sociales_pct: 35,
     tope_anticipo_pct: 30,
     alerta_vencimiento_dias: 30,
   });
@@ -620,13 +619,8 @@ export function SettingsModal({
                   onChange={(e) => setLaborParams({ ...laborParams, horas_semanales_ref: Number(e.target.value) || 48 })}
                 />
               </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Cargas Sociales sobre Blanco (%)</label>
-                <Input
-                  type="number"
-                  value={laborParams.cargas_sociales_pct}
-                  onChange={(e) => setLaborParams({ ...laborParams, cargas_sociales_pct: Number(e.target.value) || 35 })}
-                />
+              <div className="rounded-xl border border-slate-200 p-3 text-xs text-slate-500 dark:border-slate-800">
+                Las tasas patronales y ART se configuran por razón social en Salarios y Anticipos, sección Provisiones.
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Tope de Anticipos de Sueldo (%)</label>

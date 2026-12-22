@@ -295,7 +295,7 @@ export function AlertsPage({
             Centro de Alertas Operativas
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Centraliza notificaciones de vencimientos (Libretas Sanitarias, ART, domicilios), solicitudes y envíos por Correo o WhatsApp.
+            Centraliza notificaciones de vencimientos (Documentación, habilitaciones, ART, domicilios), solicitudes y envíos por Correo o WhatsApp.
           </p>
         </div>
         <Button
@@ -446,6 +446,7 @@ export function AlertsPage({
                       </Badge>
                     )}
                     {a.enviada_whatsapp && <Badge variant="success">WhatsApp enviado</Badge>}
+                    {a.solo_local && <Badge variant="outline">Solo local</Badge>}
                   </div>
                   <p className="text-sm text-slate-800 dark:text-slate-100">{a.mensaje}</p>
                 </div>
@@ -453,6 +454,7 @@ export function AlertsPage({
                   <Button
                     size="sm"
                     variant="outline"
+                    disabled={a.solo_local}
                     onClick={() => handleAction(a.id, 'En_Proceso', true)}
                   >
                     <MessageSquare className="h-3.5 w-3.5 text-emerald-500" />

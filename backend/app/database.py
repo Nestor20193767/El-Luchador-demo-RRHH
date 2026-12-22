@@ -88,6 +88,20 @@ class LegajoDocumentoSQL(Base):
     fecha_subida = Column(DateTime, default=datetime.utcnow)
 
 
+class ControlDocumentoSQL(Base):
+    """Requirements and dates of employee habilitations; attachments remain in legajo_documentos."""
+    __tablename__ = "controles_documentales"
+
+    employee_id = Column(String(40), primary_key=True)
+    categoria_key = Column(String(100), primary_key=True)
+    categoria = Column(String(80), nullable=False)
+    requerida = Column(Integer, nullable=False, default=1)
+    fecha_emision = Column(String(20), nullable=True)
+    fecha_vencimiento = Column(String(20), nullable=True)
+    clases = Column(String(100), nullable=True)
+    actualizado_en = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class LegajoUniformeSQL(Base):
     __tablename__ = "legajo_uniformes"
 
@@ -300,7 +314,7 @@ def load_sql_state(clave: str = "rrhh_runtime") -> dict[str, Any] | None:
         return None
 
 
-def save_sql_state(data: dict[str, Any], clave: str = "rrhh_runtime") -> None:
+def save_sql_state(data: dict[str, Any], clave: str = "rrhh_runtime", *, strict: bool = False) -> None:
     try:
         db = SessionLocal()
         try:
@@ -315,4 +329,5 @@ def save_sql_state(data: dict[str, Any], clave: str = "rrhh_runtime") -> None:
         finally:
             db.close()
     except Exception:
-        pass
+        if strict:
+            raise
