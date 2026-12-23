@@ -206,7 +206,15 @@ def db_backend_name() -> str:
 def init_sql_database(employees: list[dict[str, Any]]) -> dict[str, Any]:
     """Crea las tablas en Azure SQL (o SQLite local) y siembra empleados, ausentismo y libretas si están vacías."""
     try:
+        from sqlalchemy import text
+
         Base.metadata.create_all(bind=engine)
+        # Migración idempotente: agregar columna numero_documento si la tabla ya existía sin ella
+        try:
+            with engine.begin() as conn:
+                conn.execute(text("ALTER TABLE controles_documentales ADD numero_documento VARCHAR(80)"))
+        except Exception:
+            pass
         db = SessionLocal()
         try:
             # 1. Seed empleados
