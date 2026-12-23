@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { X } from 'lucide-react';
+import { Info, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
 export function Card({
@@ -188,5 +188,65 @@ export function Drawer({
         </div>
       )}
     </AnimatePresence>
+  );
+}
+
+export function InfoTip({
+  title,
+  text,
+  align = 'center',
+  position = 'top',
+  className,
+}: {
+  title?: string;
+  text: React.ReactNode;
+  align?: 'left' | 'right' | 'center';
+  position?: 'top' | 'bottom';
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const alignClass =
+    align === 'left'
+      ? 'left-0'
+      : align === 'right'
+      ? 'right-0'
+      : 'left-1/2 -translate-x-1/2';
+  const posClass = position === 'bottom' ? 'top-full mt-2' : 'bottom-full mb-2';
+
+  return (
+    <span
+      className={cn('relative inline-flex items-center align-middle', className)}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        aria-label={title || 'Más información'}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        className="inline-flex h-4 w-4 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-blue-500/15 hover:text-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:text-slate-400 dark:hover:text-blue-400 cursor-help"
+      >
+        <Info className="h-3.5 w-3.5" />
+      </button>
+      {open && (
+        <span
+          role="tooltip"
+          className={cn(
+            'absolute z-[90] w-72 max-w-[85vw] rounded-xl border border-slate-700/80 bg-slate-900 p-3 text-left text-xs font-normal normal-case tracking-normal leading-relaxed text-slate-100 shadow-2xl',
+            alignClass,
+            posClass
+          )}
+        >
+          {title && (
+            <span className="mb-1 block font-bold text-blue-300">{title}</span>
+          )}
+          <span className="block text-slate-200">{text}</span>
+        </span>
+      )}
+    </span>
   );
 }

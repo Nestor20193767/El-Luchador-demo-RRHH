@@ -26,7 +26,7 @@ import {
 import { api } from '../lib/api';
 import { formatARS, formatMillions } from '../lib/utils';
 import type { GlobalFilters, KpiResponse, ModuleId } from '../types/rrhh';
-import { Badge, Button, Card, Skeleton } from '../components/ui/primitives';
+import { Badge, Button, Card, InfoTip, Skeleton } from '../components/ui/primitives';
 import { PlannerCoverage } from '../components/PlannerCoverage';
 
 const COLORS = ['#2563EB', '#EA580C', '#10B981', '#8B5CF6', '#06B6D4', '#F59E0B', '#EC4899'];
@@ -588,8 +588,11 @@ export function DashboardPage({
           return /sac|aguinaldo|mercado pago|reserva|salario/.test(txt);
         });
         const formatShortDate = (iso?: string) => (iso ? iso.split('-').reverse().join('/') : 'Sin definir');
+        const now = new Date();
+        const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
         const sacMensualTotal = data.provision_sac_mensual ?? (data.provision_sac_semestral / 6);
-        const sacDiarioTotal = sacMensualTotal / 26;
+        const sacDiarioCorrido = sacMensualTotal / daysInMonth;
+        const sacDiario26 = sacMensualTotal / 26;
         const cargasMensualTotal = data.costos_y_provisiones?.costos.provision_cargas_sociales ?? null;
         return (
           <Card className="p-5 border-blue-500/25 bg-gradient-to-br from-blue-500/[0.04] via-transparent to-emerald-500/[0.04]">
@@ -604,11 +607,17 @@ export function DashboardPage({
                   )}
                 </div>
                 <h3 className="mt-1.5 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
-                  <PiggyBank className="h-5 w-5 text-blue-500" />
+                  <PiggyBank className="h-5 w-5 text-emerald-500" />
                   Provisión SAC, Fechas Oficiales y Guía Diaria Mercado Pago (4 Sucursales)
+                  <InfoTip
+                    title="Guía de Ahorro Diario para Aguinaldo (SAC)"
+                    text={`Cada tarjeta te muestra cuánto apartar POR DÍA solo para el Aguinaldo (1/12 mensual ÷ ${daysInMonth} días corridos del mes actual) separado de las Contribuciones Patronales. Coincide exactamente con Salarios & Anticipos.`}
+                    align="left"
+                    position="bottom"
+                  />
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Cálculo macro de aguinaldo (SAC) y ahorro diario sugerido por cuenta de Mercado Pago (26 días operativos/mes).
+                  Cálculo macro de aguinaldo (SAC) y ahorro diario sugerido por cuenta de Mercado Pago ({daysInMonth} días corridos este mes · Azul: Misión / Naranja: Il Comendatori).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -624,8 +633,11 @@ export function DashboardPage({
             {/* Fechas oficiales de pago SAC + Resumen consolidado */}
             <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-xl border border-slate-200 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-slate-500">
-                  <CalendarDays className="h-3.5 w-3.5 text-blue-500" /> 1ª Cuota SAC (Junio)
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold uppercase text-slate-500">
+                  <span className="flex items-center gap-1.5">
+                    <CalendarDays className="h-3.5 w-3.5 text-blue-500" /> 1ª Cuota SAC (Junio)
+                  </span>
+                  <InfoTip title="Primera cuota del Aguinaldo" text="Fecha oficial de pago de la 1ª cuota de SAC. Podés editarla en Salarios & Anticipos → Seguimiento de ahorro." align="left" position="bottom" />
                 </div>
                 <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white">
                   {formatShortDate(sacDates?.current?.junio)}
@@ -633,34 +645,49 @@ export function DashboardPage({
                 <div className="text-[11px] text-slate-500">Configurable en Salarios → Seguimiento</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-slate-500">
-                  <CalendarDays className="h-3.5 w-3.5 text-orange-500" /> 2ª Cuota SAC (Diciembre)
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold uppercase text-slate-500">
+                  <span className="flex items-center gap-1.5">
+                    <CalendarDays className="h-3.5 w-3.5 text-orange-500" /> 2ª Cuota SAC (Diciembre)
+                  </span>
+                  <InfoTip title="Segunda cuota del Aguinaldo" text="Fecha oficial de pago de la 2ª cuota de SAC. Al iniciar enero el sistema alerta automáticamente para confirmar las fechas del año nuevo." align="center" position="bottom" />
                 </div>
                 <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white">
                   {formatShortDate(sacDates?.current?.diciembre)}
                 </div>
                 <div className="text-[11px] text-slate-500">Dispara recordatorio anual en Enero</div>
               </div>
-              <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 dark:border-blue-500/20 dark:bg-blue-500/10">
-                <div className="text-[11px] font-semibold uppercase text-blue-700 dark:text-blue-300">
-                  Provisión SAC Semestral Total
-                </div>
-                <div className="mt-1 font-mono text-lg font-bold text-blue-700 dark:text-blue-300">
-                  {formatARS(data.provision_sac_semestral)}
-                </div>
-                <div className="text-[11px] text-blue-600/80 dark:text-blue-400">
-                  Mensual: {formatARS(sacMensualTotal)} · Diario: {formatARS(sacDiarioTotal)}
-                </div>
-              </div>
-              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
-                <div className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">
-                  Cargas Sociales Mensuales Est.
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 dark:border-emerald-500/25 dark:bg-emerald-500/10">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">
+                  <span>Solo Aguinaldo (SAC) Total</span>
+                  <InfoTip
+                    title="Provisión SAC Semestral y Diaria"
+                    text={`Suma del aguinaldo de todas las sucursales filtradas. Mensual: ${formatARS(sacMensualTotal)} · Diario (${daysInMonth}d corridos): ${formatARS(sacDiarioCorrido)} · Si ahorrás 26 días operativos/mes: ${formatARS(sacDiario26)}/día.`}
+                    align="center"
+                    position="bottom"
+                  />
                 </div>
                 <div className="mt-1 font-mono text-lg font-bold text-emerald-700 dark:text-emerald-300">
+                  {formatARS(sacDiarioCorrido)} <span className="text-xs font-semibold">/ día</span>
+                </div>
+                <div className="text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
+                  Mes: {formatARS(sacMensualTotal)} · 6 meses: {formatARS(data.provision_sac_semestral)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 dark:border-blue-500/20 dark:bg-blue-500/10">
+                <div className="flex items-center justify-between gap-1 text-[11px] font-semibold uppercase text-blue-700 dark:text-blue-300">
+                  <span>Cargas Patronales (Aparte)</span>
+                  <InfoTip
+                    title="Contribuciones Patronales (NO es Aguinaldo)"
+                    text="Provisión estimada de cargas sociales (24% provisional sobre salario + SAC). Va separada del Aguinaldo para no mezclar cuentas de Mercado Pago."
+                    align="right"
+                    position="bottom"
+                  />
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-blue-700 dark:text-blue-300">
                   {formatARS(cargasMensualTotal)}
                 </div>
-                <div className="text-[11px] text-emerald-600/80 dark:text-emerald-400">
-                  Diario est.: {cargasMensualTotal != null ? formatARS(cargasMensualTotal / 26) : '—'}
+                <div className="text-[11px] text-blue-600/80 dark:text-blue-400">
+                  Diario ({daysInMonth}d): {cargasMensualTotal != null ? formatARS(cargasMensualTotal / daysInMonth) : '—'}
                 </div>
               </div>
             </div>
@@ -702,30 +729,49 @@ export function DashboardPage({
               {(data.por_sucursal || []).map((s) => {
                 const sacMes = s.provision_sac_mensual ?? (s.masa_mensual / 12);
                 const sacSem = sacMes * 6;
-                const sacDia = sacMes / 26;
+                const sacDiaCorrido = sacMes / daysInMonth;
+                const sacDia26 = sacMes / 26;
                 const mpAccount = sacDates?.mp_accounts?.[s.local] || `Mercado Pago · ${s.local}`;
                 const isMision = (s.razon_social || '').toLowerCase().includes('misi');
                 return (
                   <div
                     key={s.local}
-                    className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-[#0F172A]"
+                    className={`rounded-2xl border bg-white p-3.5 shadow-sm dark:bg-[#0F172A] border-t-4 ${
+                      isMision
+                        ? 'border-slate-200 border-t-blue-500 dark:border-slate-800 dark:border-t-blue-500'
+                        : 'border-slate-200 border-t-orange-500 dark:border-slate-800 dark:border-t-orange-500'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-slate-900 dark:text-white">{s.local}</span>
+                      <span className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white">{s.local}</span>
                       <Badge variant={isMision ? 'primary' : 'warning'}>{s.razon_social}</Badge>
                     </div>
                     <div className="mt-1 truncate text-[11px] font-medium text-blue-600 dark:text-blue-400">
                       {mpAccount}
                     </div>
-                    <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5 text-xs dark:border-slate-800">
-                      <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Reserva diaria SAC:</span>
-                        <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                          {formatARS(sacDia)} / día
+
+                    <div className="mt-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.07] p-2.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                          Ahorro diario SAC (MP)
                         </span>
+                        <InfoTip
+                          title={`Cálculo diario · ${s.local}`}
+                          text={`SAC mensual de ${s.local} (${formatARS(sacMes)}) ÷ ${daysInMonth} días corridos = ${formatARS(sacDiaCorrido)}/día. Si solo apartás 26 días operativos/mes = ${formatARS(sacDia26)}/día. No incluye cargas patronales.`}
+                          align="right"
+                        />
                       </div>
+                      <div className="mt-0.5 font-mono text-lg font-extrabold text-emerald-700 dark:text-emerald-300">
+                        {formatARS(sacDiaCorrido)} <span className="text-xs font-semibold">/ día</span>
+                      </div>
+                      <div className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80">
+                        26 días oper.: {formatARS(sacDia26)}/día
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 space-y-1.5 border-t border-slate-100 pt-2 text-xs dark:border-slate-800">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-500">Provisión mensual:</span>
+                        <span className="text-slate-500">SAC mensual (1/12):</span>
                         <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
                           {formatARS(sacMes)}
                         </span>

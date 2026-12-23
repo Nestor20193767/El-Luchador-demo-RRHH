@@ -4,7 +4,7 @@ import { toast } from 'sonner';
 import { api } from '../lib/api';
 import type { GlobalFilters } from '../types/rrhh';
 import type { MovementKind, TrackingConcept, TrackingItem, TrackingResponse } from '../types/provisionTracking';
-import { Badge, Button, Card, Input, Select } from './ui/primitives';
+import { Badge, Button, Card, InfoTip, Input, Select } from './ui/primitives';
 
 const concepts: Record<TrackingConcept, string> = {
   sac:'Aguinaldo (SAC)', cargas_sociales:'Contribuciones patronales',
@@ -180,7 +180,15 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
     {loading&&<Card className="p-4 text-sm text-slate-500">Consultando metas y movimientos...</Card>}
     {data&&selected&&<>
       <Card className="p-5">
-        <h3 className="font-bold">Resumen consolidado por concepto</h3>
+        <h3 className="flex items-center gap-2 font-bold">
+          Resumen consolidado por concepto
+          <InfoTip
+            title="Cómo funciona el Seguimiento de Ahorro"
+            text="Cada concepto se sigue por separado (Aguinaldo SAC, Contribuciones patronales, Vacaciones y ART). Si fijás una meta mensual de SAC en una sucursal y cargás lo que apartás en Mercado Pago, el sistema calcula automáticamente cuánto te falta hasta la fecha límite."
+            align="left"
+            position="bottom"
+          />
+        </h3>
         <p className="mt-1 text-xs text-slate-500">Los faltantes se suman por separado: el excedente de un local no cubre a otro. “—” significa que no hay una meta calculable o fijada.</p>
         <div className="mt-3 overflow-x-auto"><table className="min-w-[780px] w-full text-sm text-left">
           <thead><tr>{['Concepto','Metas fijadas / mes','Saldo registrado','Faltante acumulado','Por ahorrar al corte','Metas fijadas'].map(h=><th className={th} key={h}>{h}</th>)}</tr></thead>
@@ -191,9 +199,19 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
           </tr>;})}</tbody>
         </table></div>
         <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {branches.filter(b=>scoped.some(r=>r.local===b)).map(b=>{const rows=scoped.filter(r=>r.local===b);return <div key={b} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-            <div className="flex justify-between gap-2"><p className="font-semibold">{b}</p><Badge variant={rows.every(r=>r.objetivo)?'success':'warning'}>{rows.filter(r=>r.objetivo).length}/{rows.length} metas</Badge></div>
-            <p className="mt-2 text-xs text-slate-500">Por ahorrar al corte (metas fijadas)</p><p className="text-lg font-bold text-blue-600 dark:text-blue-400"><Money value={total(rows,'sugerido_restante')}/></p>
+          {branches.filter(b=>scoped.some(r=>r.local===b)).map(b=>{const rows=scoped.filter(r=>r.local===b);const isMision=owner[b]==='Misión';return <div key={b} className={'rounded-2xl border border-t-4 p-3.5 dark:bg-[#0F172A] '+(isMision?'border-slate-200 border-t-blue-500 dark:border-slate-800 dark:border-t-blue-500':'border-slate-200 border-t-orange-500 dark:border-slate-800 dark:border-t-orange-500')}>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <p className="text-base font-extrabold">{b}</p>
+                <span className={'text-[10px] font-bold '+(isMision?'text-blue-600 dark:text-blue-400':'text-orange-600 dark:text-orange-400')}>{owner[b]}</span>
+              </div>
+              <Badge variant={rows.every(r=>r.objetivo)?'success':'warning'}>{rows.filter(r=>r.objetivo).length}/{rows.length} metas</Badge>
+            </div>
+            <p className="mt-2 flex items-center gap-1 text-xs text-slate-500">
+              Por ahorrar al corte (metas fijadas)
+              <InfoTip title={`Por ahorrar · ${b}`} text="Monto restante a depositar según las metas que ya fijaste para esta sucursal. Si no fijaste meta todavía, hacé clic en 'Ver detalle' en la tabla de abajo." align="right"/>
+            </p>
+            <p className="text-lg font-bold text-blue-600 dark:text-blue-400"><Money value={total(rows,'sugerido_restante')}/></p>
             <p className="mt-1 text-xs text-slate-500">Saldo registrado: {cash(total(rows,'saldo_reserva'))}</p>
             <p className="text-xs text-slate-500">Meta mensual: {cash(total(rows,'meta_mes'))}</p>
           </div>;})}
