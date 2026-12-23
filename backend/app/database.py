@@ -99,6 +99,7 @@ class ControlDocumentoSQL(Base):
     fecha_emision = Column(String(20), nullable=True)
     fecha_vencimiento = Column(String(20), nullable=True)
     clases = Column(String(100), nullable=True)
+    numero_documento = Column(String(80), nullable=True)
     actualizado_en = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 

@@ -43,6 +43,20 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
   const [reverseRequest,setReverseRequest]=useState<{original:string;id:string;nota:string}|null>(null);
   const [deadline,setDeadline]=useState('');
   const [tab,setTab]=useState<'dia'|'semana'|'movimientos'>('dia');
+  const [sacDates,setSacDates]=useState<{year:number;junio:string;diciembre:string;pendiente_enero:boolean;mp_accounts:Record<string,string>}|null>(null);
+  const [savingSac,setSavingSac]=useState(false);
+
+  useEffect(()=>{
+    api.getSacDates().then(r=>{
+      setSacDates({
+        year:r.year,
+        junio:r.current?.junio||`${r.year}-06-18`,
+        diciembre:r.current?.diciembre||`${r.year}-12-18`,
+        pendiente_enero:Boolean(r.pendiente_enero),
+        mp_accounts:r.mp_accounts||{},
+      });
+    }).catch(()=>{});
+  },[]);
   useEffect(()=>{
     if(branches.includes(filters.local)){
       setScope(filters.local);setBranch(filters.local);setCompany(owner[filters.local]);
@@ -85,7 +99,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
     if(!selected||!amount.trim()||!note.trim())return;
     const id=requestId||uuid();setRequestId(id);
     const ok=await run(()=>api.registerProvisionMovement({id,local:branch,concepto:concept,fecha:movementDate,
-      tipo:kind,importe:amount.trim().replace(',','.'),nota:note.trim()}),'Movimiento registrado en SQLite');
+      tipo:kind,importe:amount.trim().replace(',','.'),nota:note.trim()}),'Movimiento registrado en Azure SQL');
     if(ok)resetMovement();
   };
   const reverse=async(id:string)=>{
@@ -107,10 +121,50 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
   return <div className="space-y-4">
     <Card className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h2 className="flex items-center gap-2 text-lg font-bold"><Wallet className="h-5 w-5 text-blue-500"/> Seguimiento del ahorro</h2>
-          <p className="text-sm text-slate-500">Metas de provisión y movimientos de reserva registrados manualmente en ARS.</p></div>
-        <Badge variant="outline">SQLite local · sin Mercado Pago</Badge>
+        <div><h2 className="flex items-center gap-2 text-lg font-bold"><Wallet className="h-5 w-5 text-blue-500"/> Seguimiento del ahorro & Reservas Mercado Pago</h2>
+          <p className="text-sm text-slate-500">Metas de provisión por sucursal, fechas oficiales del SAC y movimientos registrados en ARS.</p></div>
+        <Badge variant="primary">Azure SQL · Guía Reservas Mercado Pago</Badge>
       </div>
+      {sacDates&&(
+        <div className="mt-4 rounded-xl border border-blue-500/25 bg-blue-500/[0.04] p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-slate-900 dark:text-white">
+                Fechas Oficiales de Pago SAC {sacDates.year} (Junio y Diciembre)
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Definidas por el Estado cada año. Al cambiar cualquier salario en Legajos, el sistema alerta el nuevo monto diario para Mercado Pago.
+              </div>
+            </div>
+            {sacDates.pendiente_enero&&<Badge variant="warning">Pendiente de enero: cargar fechas SAC</Badge>}
+          </div>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-xs text-slate-500">
+              1ª Cuota SAC (Junio)
+              <Input type="date" className="mt-1 block" value={sacDates.junio} onChange={e=>setSacDates({...sacDates,junio:e.target.value})}/>
+            </label>
+            <label className="text-xs text-slate-500">
+              2ª Cuota SAC (Diciembre)
+              <Input type="date" className="mt-1 block" value={sacDates.diciembre} onChange={e=>setSacDates({...sacDates,diciembre:e.target.value})}/>
+            </label>
+            <Button
+              size="sm"
+              disabled={savingSac}
+              onClick={async()=>{
+                setSavingSac(true);
+                try{
+                  const r=await api.saveSacDates({year:sacDates.year,junio:sacDates.junio,diciembre:sacDates.diciembre});
+                  setSacDates({...sacDates,pendiente_enero:Boolean(r.pendiente_enero)});
+                  toast.success(`Fechas oficiales del SAC ${sacDates.year} guardadas en Azure SQL`);
+                }catch(e:any){toast.error(e.message||'Error al guardar fechas SAC');}
+                finally{setSavingSac(false);}
+              }}
+            >
+              {savingSac?'Guardando...':'Guardar fechas SAC'}
+            </Button>
+          </div>
+        </div>
+      )}
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <label className="text-xs text-slate-500">Mes<Input className="mt-1 block" type="month" min="2000-01" max={(data?.hoy||todayAR()).slice(0,7)} value={month} disabled={busy} onChange={e=>{if(e.target.value){setMonth(e.target.value);resetMovement();}}}/></label>
         <label className="text-xs text-slate-500">Razón social operativa<Select className="mt-1 block" value={company} disabled={busy} onChange={e=>{setCompany(e.target.value);setScope('Todas');}}>

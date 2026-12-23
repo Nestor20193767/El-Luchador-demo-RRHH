@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  BarChart3,
   Briefcase,
   CheckCircle2,
   Download,
@@ -21,8 +22,9 @@ import { formatARS, formatDateAR } from '../lib/utils';
 import type { DocumentControl } from '../types/documentation';
 import type { Employee, GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
+import { EmployeeInsightsTab } from '../components/EmployeeInsightsTab';
 
-type ModalTab = 'personales' | 'perfil' | 'laborales' | 'salud' | 'documentos' | 'uniformes' | 'historial';
+type ModalTab = 'personales' | 'insights' | 'perfil' | 'laborales' | 'salud' | 'documentos' | 'uniformes' | 'historial';
 
 const DOC_CATEGORIES = [
   'DNI',
@@ -103,6 +105,15 @@ export function EmployeesPage({
     salario_informal_ars: '',
     franco_fijo: '',
     estado_validacion: 'Pendiente',
+    calle: '',
+    numero: '',
+    departamento: '',
+    localidad: '',
+    codigo_postal: '',
+    contacto_emergencia_nombre: '',
+    contacto_emergencia_celular: '',
+    turno_preferido: 'Rotativo / Flexible',
+    disponible_horas_extra: 'Sí',
   });
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -206,6 +217,15 @@ export function EmployeesPage({
         salario_informal_ars: sAny.salario_informal_ars != null ? String(sAny.salario_informal_ars) : '',
         franco_fijo: sAny.franco_fijo || '',
         estado_validacion: sAny.estado_validacion || 'Pendiente',
+        calle: sAny.calle || '',
+        numero: sAny.numero || '',
+        departamento: sAny.departamento || '',
+        localidad: sAny.localidad || selected.localidad || '',
+        codigo_postal: sAny.codigo_postal || '',
+        contacto_emergencia_nombre: sAny.contacto_emergencia_nombre || '',
+        contacto_emergencia_celular: sAny.contacto_emergencia_celular || '',
+        turno_preferido: sAny.turno_preferido || 'Rotativo / Flexible',
+        disponible_horas_extra: sAny.disponible_horas_extra || 'Sí',
       });
       loadEmployeeExtras(selected.id);
     }
@@ -323,6 +343,7 @@ export function EmployeesPage({
     { id: 'documentos', label: `Documentos (${docs.length})`, icon: Paperclip },
     { id: 'uniformes', label: 'Uniformes', icon: Shirt },
     { id: 'historial', label: 'Historial', icon: History },
+    { id: 'insights', label: 'Insights & Costos', icon: BarChart3 },
   ];
 
   return (
@@ -493,6 +514,27 @@ export function EmployeesPage({
       >
         {selected && (
           <div className="space-y-5">
+            {/* Identificación prominente de Razón Social y Sucursal */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-3.5 py-2 dark:border-slate-800 dark:bg-slate-900/60">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span
+                  className={`rounded-lg px-2.5 py-1 text-xs font-extrabold tracking-wide ${
+                    selected.razon_social === 'Misión'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-orange-600 text-white'
+                  }`}
+                >
+                  {selected.razon_social || 'Razón Social'}
+                </span>
+                <span className="font-semibold text-slate-700 dark:text-slate-200">{selected.local}</span>
+                <span className="text-slate-400">·</span>
+                <span className="text-slate-500">{selected.unidad_negocio}</span>
+              </div>
+              <Badge variant={selected.estado_laboral === 'Activo' ? 'success' : 'warning'}>
+                {selected.estado_laboral || 'Activo'}
+              </Badge>
+            </div>
+
             {/* Tabs horizontales */}
             <div className="flex flex-nowrap gap-1.5 overflow-x-auto border-b border-slate-200 pb-3 dark:border-slate-800">
               {TABS.map((t) => {
@@ -515,6 +557,11 @@ export function EmployeesPage({
                 );
               })}
             </div>
+
+            {/* TAB INSIGHTS & COSTOS MICRO */}
+            {activeTab === 'insights' && (
+              <EmployeeInsightsTab employeeId={selected.id} role={filters.role} />
+            )}
 
             {/* TAB 1: PERSONALES (EDICIÓN COMPLETA) */}
             {activeTab === 'personales' && (
@@ -566,7 +613,7 @@ export function EmployeesPage({
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">Teléfono Fijo (opcional)</label>
                     <Input
@@ -576,20 +623,80 @@ export function EmployeesPage({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Contacto de Emergencia</label>
-                    <Input value={form.contacto_emergencia} onChange={(e) => setForm({ ...form, contacto_emergencia: e.target.value })} placeholder="Nombre y teléfono" />
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Contacto Emergencia — Nombre</label>
+                    <Input
+                      value={profileForm.contacto_emergencia_nombre}
+                      onChange={(e) => setProfileForm({ ...profileForm, contacto_emergencia_nombre: e.target.value })}
+                      placeholder="Nombre y parentesco"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Contacto Emergencia — Celular</label>
+                    <Input
+                      value={profileForm.contacto_emergencia_celular}
+                      onChange={(e) => setProfileForm({ ...profileForm, contacto_emergencia_celular: e.target.value })}
+                      placeholder="Ej. 11-5555-1234"
+                    />
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-medium text-slate-500">
-                    Domicilio Actual (Última confirmación: {formatDateAR(selected.ultima_confirmacion_domicilio)})
-                  </label>
-                  <div className="flex gap-2">
-                    <Input value={form.domicilio} onChange={(e) => setForm({ ...form, domicilio: e.target.value })} placeholder="Calle, número, localidad" />
+                {/* Domicilio Argentino estructurado en 5 campos */}
+                <div className="space-y-2 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Domicilio Actual (Última confirmación: {formatDateAR(selected.ultima_confirmacion_domicilio)})
+                    </label>
                     <Button type="button" variant="outline" size="sm" onClick={() => handleSave(true)} disabled={saving}>
-                      <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Confirmar
+                      <CheckCircle2 className="h-4 w-4 text-emerald-500" /> Confirmar Domicilio
                     </Button>
+                  </div>
+                  <div className="grid gap-2 sm:grid-cols-6">
+                    <div className="sm:col-span-2">
+                      <label className="mb-0.5 block text-[11px] text-slate-500">Calle</label>
+                      <Input value={profileForm.calle} onChange={(e) => setProfileForm({ ...profileForm, calle: e.target.value })} placeholder="Ej. Av. Villanueva" />
+                    </div>
+                    <div>
+                      <label className="mb-0.5 block text-[11px] text-slate-500">Número</label>
+                      <Input value={profileForm.numero} onChange={(e) => setProfileForm({ ...profileForm, numero: e.target.value })} placeholder="Ej. 1420" />
+                    </div>
+                    <div>
+                      <label className="mb-0.5 block text-[11px] text-slate-500">Depto (opc.)</label>
+                      <Input value={profileForm.departamento} onChange={(e) => setProfileForm({ ...profileForm, departamento: e.target.value })} placeholder="Ej. 2B" />
+                    </div>
+                    <div>
+                      <label className="mb-0.5 block text-[11px] text-slate-500">Localidad</label>
+                      <Input value={profileForm.localidad} onChange={(e) => setProfileForm({ ...profileForm, localidad: e.target.value })} placeholder="Ing. Maschwitz" />
+                    </div>
+                    <div>
+                      <label className="mb-0.5 block text-[11px] text-slate-500">Código Postal</label>
+                      <Input value={profileForm.codigo_postal} onChange={(e) => setProfileForm({ ...profileForm, codigo_postal: e.target.value })} placeholder="Ej. 1623" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Tipificación de Recurso para Planificación Semanal */}
+                <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-blue-500/20 bg-blue-500/[0.03] p-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Modalidad / Turno Preferido</label>
+                    <Select
+                      value={profileForm.turno_preferido}
+                      onChange={(e) => setProfileForm({ ...profileForm, turno_preferido: e.target.value })}
+                    >
+                      <option value="Rotativo / Flexible">Rotativo / Flexible</option>
+                      <option value="Solo Mañana">Solo Mañana</option>
+                      <option value="Solo Tarde">Solo Tarde</option>
+                      <option value="Solo Cortado">Solo Cortado</option>
+                    </Select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">¿Disponible para Horario Corrido / Horas Extra?</label>
+                    <Select
+                      value={profileForm.disponible_horas_extra}
+                      onChange={(e) => setProfileForm({ ...profileForm, disponible_horas_extra: e.target.value })}
+                    >
+                      <option value="Sí">Sí — Disponible para refuerzos / HE</option>
+                      <option value="No">No — Solo su turno habitual</option>
+                    </Select>
                   </div>
                 </div>
 
@@ -604,6 +711,15 @@ export function EmployeesPage({
                         fecha_nacimiento: profileForm.fecha_nacimiento || null,
                         email: profileForm.email,
                         telefono_fijo: profileForm.telefono_fijo,
+                        calle: profileForm.calle,
+                        numero: profileForm.numero,
+                        departamento: profileForm.departamento,
+                        localidad: profileForm.localidad,
+                        codigo_postal: profileForm.codigo_postal,
+                        contacto_emergencia_nombre: profileForm.contacto_emergencia_nombre,
+                        contacto_emergencia_celular: profileForm.contacto_emergencia_celular,
+                        turno_preferido: profileForm.turno_preferido,
+                        disponible_horas_extra: profileForm.disponible_horas_extra,
                         rol_usuario: filters.role,
                       });
                       await handleSave(false);

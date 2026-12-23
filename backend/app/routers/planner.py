@@ -576,6 +576,72 @@ class ConfirmBranchPayload(BaseModel):
     usuario: str = "Administrador"
 
 
+class OvertimeTicketItem(BaseModel):
+    employee_id: str
+    fecha: str
+    horas: float
+    recargo_pct: int = 50
+    justificacion: str = "Refuerzo de planificación semanal (feriado / alta demanda)"
+
+
+class OvertimeTicketBatch(BaseModel):
+    items: list[OvertimeTicketItem]
+    usuario: str = "Administrador"
+
+
+@router.post("/overtime-tickets")
+def create_overtime_tickets_from_planner(payload: OvertimeTicketBatch):
+    """Genera tickets de Horas Extra en estado Pendiente directamente desde la planificación semanal."""
+    from app.database import Base, HoraExtraSQL, SessionLocal, engine
+
+    Base.metadata.create_all(bind=engine)
+    emps_by_id = {e["id"]: e for e in rrhh.get_all_employees()}
+    horas_base = float(rrhh.get_labor_params_settings().get("horas_mensuales_base") or 200.0)
+    created: list[dict[str, Any]] = []
+    db = SessionLocal()
+    try:
+        for it in payload.items:
+            emp = emps_by_id.get(it.employee_id)
+            if not emp or it.horas <= 0:
+                continue
+            mensual = float(emp.get("mensual_ars") or 0.0)
+            vh = round(mensual / horas_base, 2) if mensual > 0 else 0.0
+            vhe = round(vh * (1.0 + it.recargo_pct / 100.0), 2)
+            costo = round(vhe * it.horas, 2)
+            row = HoraExtraSQL(
+                employee_id=emp["id"],
+                nombre=emp["nombre"],
+                razon_social=emp.get("razon_social", ""),
+                local=emp.get("local", ""),
+                unidad_negocio=emp.get("unidad_negocio", ""),
+                fecha=it.fecha,
+                mes=it.fecha[:7],
+                horas=it.horas,
+                recargo_pct=it.recargo_pct,
+                valor_hora_base=vh,
+                valor_hora_extra=vhe,
+                costo_total_ars=costo,
+                justificacion=it.justificacion,
+                estado="Pendiente",
+            )
+            db.add(row)
+            db.flush()
+            created.append({"id": row.id, "employee_id": emp["id"], "nombre": emp["nombre"], "fecha": it.fecha, "horas": it.horas, "costo_total_ars": costo})
+        db.commit()
+    finally:
+        db.close()
+
+    if created:
+        rrhh.store.log_audit(
+            usuario=payload.usuario,
+            modulo="Turnos & Feriados",
+            accion="Generó tickets de Horas Extra desde planificación",
+            detalle=f"{len(created)} ticket(s) creados en estado Pendiente.",
+        )
+        rrhh.store.save()
+    return {"ok": True, "created_count": len(created), "items": created}
+
+
 @router.post("/confirm-branch")
 def confirm_branch_week(payload: ConfirmBranchPayload):
     """Confirma en lote todos los turnos simulados de una sucursal para la semana indicada."""

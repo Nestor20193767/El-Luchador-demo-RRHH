@@ -84,6 +84,13 @@ export const api = {
     request<any>(`/api/v1/planner/site-expirations/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   confirmBranchWeek: (payload: { local: string; start: string; usuario?: string }) =>
     request<any>('/api/v1/planner/confirm-branch', { method: 'POST', body: JSON.stringify(payload) }),
+  createPlannerOvertimeTickets: (payload: { items: any[]; usuario?: string }) =>
+    request<any>('/api/v1/planner/overtime-tickets', { method: 'POST', body: JSON.stringify(payload) }),
+  getEmployeeInsights: (id: string, role?: string) =>
+    request<any>(`/api/v1/employees/${encodeURIComponent(id)}/insights${buildQuery({ role })}`),
+  getSacDates: () => request<any>('/api/v1/settings/sac-dates'),
+  saveSacDates: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/settings/sac-dates', { method: 'PUT', body: JSON.stringify(payload) }),
   getMeta: () => request<any>('/api/v1/meta'),
   getKpis: (f: Partial<GlobalFilters> & { situacion_registral?: string }) =>
     request<KpiResponse>(

@@ -423,6 +423,27 @@ def build_alerts(employees: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 alerts.append({"id":aid,"tipo":"Vencimiento sucursal","prioridad":"Alta" if remaining<0 else "Media","local":item["local"],"empleado":item["control"],"employee_id":None,"mensaje":f"{item['control']} · {item['local']} · vencimiento {raw}"+(" (día pendiente)" if len(parts)==2 else ""),"estado":st.get("estado","Pendiente"),"enviada_whatsapp":False})
         except (ValueError,KeyError):continue
 
+    # 0e. Pendiente anual de Enero: cargar fechas oficiales de pago del SAC (Junio y Diciembre)
+    hoy = hoy_ar()
+    sac_dates_all = store.data.get("sac_official_dates") or {}
+    if hoy.month == 1 and str(hoy.year) not in sac_dates_all:
+        aid = f"ALR-SAC-FECHAS-{hoy.year}"
+        st = states.get(aid, {})
+        alerts.append(
+            {
+                "id": aid,
+                "tipo": "SAC Anual",
+                "prioridad": "Alta",
+                "local": "Todas",
+                "empleado": f"Calendario SAC {hoy.year}",
+                "employee_id": None,
+                "mensaje": f"Pendiente de enero: cargar las fechas oficiales de pago del SAC {hoy.year} (junio y diciembre) en Salarios & Anticipos.",
+                "estado": st.get("estado", "Pendiente"),
+                "enviada_whatsapp": st.get("enviada_whatsapp", False),
+                "whatsapp_enviado_en": st.get("whatsapp_enviado_en"),
+            }
+        )
+
     # 0d. Pólizas ART con fecha de vencimiento vencida o <= 30 días
     hoy = hoy_ar()
     for emp in employees:
@@ -1416,7 +1437,7 @@ WEEKLY_SCHEDULE_TEST_MODE = os.getenv("WEEKLY_SCHEDULE_TEST_MODE", "false").stri
 
 DEFAULT_SCHEDULE_DISPATCH = {
     "enabled": not WEEKLY_SCHEDULE_TEST_MODE,
-    "day_of_week": "sunday",  # monday..sunday
+    "day_of_week": "friday",  # Viernes 16:00 AR (acuerdo Cecilia/Cristian)
     "hour_ar": "16:00",       # Hora Argentina (UTC-3)
     "channels": {"email": not WEEKLY_SCHEDULE_TEST_MODE, "whatsapp": False},
     "format": "xlsx",
@@ -1915,7 +1936,16 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         "celular",
         "telefono_fijo",
         "domicilio",
+        "calle",
+        "numero",
+        "departamento",
+        "localidad",
+        "codigo_postal",
         "contacto_emergencia",
+        "contacto_emergencia_nombre",
+        "contacto_emergencia_celular",
+        "turno_preferido",
+        "disponible_horas_extra",
         "local",
         "razon_social",
         "unidad_negocio",
@@ -1988,6 +2018,8 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         },
         "letra_balanza": {"", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"},
         "estado_laboral": {"Activo", "Desvinculado", "Licencia"},
+        "turno_preferido": {"", "Rotativo / Flexible", "Solo Mañana", "Solo Tarde", "Solo Cortado"},
+        "disponible_horas_extra": {"", "Sí", "No"},
     }
 
     updates: dict[str, Any] = {}
@@ -2010,6 +2042,27 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
             else:
                 updates[k] = val
 
+    # Componer domicilio y contacto_emergencia si se editaron campos estructurados
+    if any(k in updates for k in ("calle", "numero", "departamento", "localidad", "codigo_postal")):
+        calle = str(updates.get("calle", emp.get("calle") or "")).strip()
+        num = str(updates.get("numero", emp.get("numero") or "")).strip()
+        depto = str(updates.get("departamento", emp.get("departamento") or "")).strip()
+        loc_txt = str(updates.get("localidad", emp.get("localidad") or "")).strip()
+        cp = str(updates.get("codigo_postal", emp.get("codigo_postal") or "")).strip()
+        parts = [p for p in [f"{calle} {num}".strip(), f"Depto {depto}" if depto else "", loc_txt, f"CP {cp}" if cp else ""] if p]
+        if parts:
+            updates["domicilio"] = ", ".join(parts)
+
+    if any(k in updates for k in ("contacto_emergencia_nombre", "contacto_emergencia_celular")):
+        c_nom = str(updates.get("contacto_emergencia_nombre", emp.get("contacto_emergencia_nombre") or "")).strip()
+        c_cel = str(updates.get("contacto_emergencia_celular", emp.get("contacto_emergencia_celular") or "")).strip()
+        if c_nom or c_cel:
+            updates["contacto_emergencia"] = f"{c_nom} · {c_cel}".strip(" ·")
+
+    # Detectar cambio salarial para disparar alerta de actualización de reserva Mercado Pago
+    old_mensual = float(emp.get("mensual_ars") or 0.0)
+    new_mensual = float(updates["mensual_ars"]) if ("mensual_ars" in updates and updates["mensual_ars"] is not None) else old_mensual
+
     # Si cambia de sucursal, asignar Razón Social automáticamente
     if "local" in updates:
         loc = updates["local"]
@@ -2024,6 +2077,31 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         usuario=str(payload.get("usuario") or "Administrador"),
         rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
     )
+    if abs(new_mensual - old_mensual) >= 1.0:
+        import uuid
+        target_loc = updates.get("local") or emp.get("local") or "Entrada"
+        delta_sac_diario = round(((new_mensual - old_mensual) * 0.5) / 180.0, 2)
+        signo = "+" if delta_sac_diario >= 0 else ""
+        store.data.setdefault("custom_alerts", []).insert(
+            0,
+            {
+                "id": f"ALR-MP-{str(uuid.uuid4())[:6].upper()}",
+                "tipo": "Reserva Mercado Pago",
+                "prioridad": "Media",
+                "local": target_loc,
+                "empleado": emp["nombre"],
+                "employee_id": employee_id,
+                "mensaje": (
+                    f"Cambio salarial en {target_loc} ({emp['nombre']}): "
+                    f"actualizar reserva diaria de SAC en Mercado Pago ({signo}ARS {delta_sac_diario:,.0f}/día)."
+                ),
+                "estado": "Pendiente",
+                "canal": "correo",
+                "enviada_whatsapp": False,
+                "enviada_correo": False,
+            },
+        )
+        store.save()
     return {"ok": True, "employee_id": employee_id, "updated_fields": list(updates.keys())}
 
 
@@ -2235,6 +2313,204 @@ def reverse_provision_movement(movement_id: str, payload: dict[str, Any]):
         valid_scope(local, concept, SUCURSALES_INFO)
         return reverse(path, local, concept, movement_id, payload) if path else reverse_sql(local, concept, movement_id, payload)
     return _provision_operation(run)
+
+
+@router.get("/employees/{employee_id}/insights")
+def get_employee_insights(employee_id: str, role: str = "Administrador General"):
+    """Indicadores micro, costos (+50%/+100% LCT, aporte diario MP) e historial cronológico unificado del trabajador."""
+    from app.database import (
+        AusentismoEventoSQL,
+        HoraExtraSQL,
+        LegajoDocumentoSQL,
+        LegajoEventoSQL,
+        LegajoUniformeSQL,
+        SessionLocal,
+    )
+
+    emp = next((e for e in get_all_employees() if e["id"] == employee_id), None)
+    if not emp:
+        raise HTTPException(status_code=404, detail="Trabajador no encontrado.")
+
+    is_supervisor = role == "Supervisor de Área"
+    labor_params = get_labor_params_settings()
+    horas_base_mes = float(labor_params.get("horas_mensuales_base") or 200.0)
+    mensual = float(emp.get("mensual_ars") or 0.0)
+    costo_tot = float((emp.get("costo_laboral") or {}).get("costo_total_mensual") or mensual)
+    valor_hora = round(mensual / horas_base_mes, 2) if mensual > 0 and horas_base_mes > 0 else 0.0
+    hora_extra_50 = round(valor_hora * 1.5, 2)
+    hora_extra_100 = round(valor_hora * 2.0, 2)
+    costo_diario = round(costo_tot / 30.0, 2) if costo_tot > 0 else 0.0
+    aporte_sac_diario = round((mensual * 0.5) / 180.0, 2) if mensual > 0 else 0.0
+    cargas_mensual = float((emp.get("costo_laboral") or {}).get("cargas_patronales") or 0.0)
+    aporte_cargas_diario = round(cargas_mensual / 30.0, 2) if cargas_mensual > 0 else 0.0
+
+    # Historial unificado
+    timeline: list[dict[str, Any]] = []
+    aus_dias = {"Inasistencia": 0, "Enfermedad": 0, "ART": 0, "Licencia": 0}
+    aus_horas = 0.0
+    he_horas = 0.0
+    he_costo = 0.0
+
+    for v in store.data.get("vacations") or []:
+        if v.get("employee_id") == employee_id:
+            timeline.append(
+                {
+                    "fecha": v.get("inicio", ""),
+                    "categoria": "Licencias",
+                    "titulo": f"{v.get('tipo', 'Vacaciones')} ({v.get('dias', 0)} días · {v.get('estado', '')})",
+                    "detalle": f"Del {v.get('inicio', '')} al {v.get('fin', '')}. {v.get('motivo', '')}".strip(),
+                }
+            )
+
+    for key, tr in (store.data.get("planner_transfers") or {}).items():
+        if key.endswith(f"|{employee_id}"):
+            f_iso = key.split("|", 1)[0]
+            timeline.append(
+                {
+                    "fecha": f_iso,
+                    "categoria": "Traslados",
+                    "titulo": f"Traslado temporal → {tr.get('destino', '')}",
+                    "detalle": "Seguro revisado" if tr.get("seguro_revisado") else "Traslado registrado",
+                }
+            )
+
+    anticipos_activos = [
+        a for a in (store.data.get("advances") or [])
+        if a.get("employee_id") == employee_id and float(a.get("saldo_pendiente") or 0) > 0
+    ]
+
+    try:
+        db = SessionLocal()
+        try:
+            q_aus = db.query(AusentismoEventoSQL).filter_by(employee_id=employee_id)
+            aus_rows = (
+                q_aus.filter(AusentismoEventoSQL.es_simulacion == 0).all()
+                if q_aus.filter(AusentismoEventoSQL.es_simulacion == 0).count() > 0
+                else q_aus.all()
+            )
+            for r in aus_rows:
+                k = r.tipo if r.tipo in aus_dias else "Licencia"
+                aus_dias[k] += int(r.dias or 0)
+                aus_horas += float(r.horas_estimadas or 0.0)
+                timeline.append(
+                    {
+                        "fecha": f"{r.mes}-01" if len(str(r.mes or "")) == 7 else str(r.mes or ""),
+                        "categoria": "Licencias",
+                        "titulo": f"{r.tipo} ({r.dias}d · {r.horas_estimadas}h)",
+                        "detalle": f"Sucursal {r.local}",
+                    }
+                )
+            for hx in db.query(HoraExtraSQL).filter_by(employee_id=employee_id).all():
+                he_horas += float(hx.horas or 0.0)
+                he_costo += float(hx.costo_total_ars or 0.0)
+                timeline.append(
+                    {
+                        "fecha": hx.fecha,
+                        "categoria": "Horas Extra",
+                        "titulo": f"{hx.horas}h al +{hx.recargo_pct}% ({hx.estado})",
+                        "detalle": hx.justificacion or "Hora extra registrada",
+                    }
+                )
+            for ev in db.query(LegajoEventoSQL).filter_by(employee_id=employee_id).all():
+                timeline.append(
+                    {
+                        "fecha": ev.fecha,
+                        "categoria": "Eventos",
+                        "titulo": ev.clase_evento,
+                        "detalle": ev.detalle or "",
+                    }
+                )
+            for uni in db.query(LegajoUniformeSQL).filter_by(employee_id=employee_id).all():
+                timeline.append(
+                    {
+                        "fecha": uni.fecha,
+                        "categoria": "Uniformes",
+                        "titulo": f"Entrega EPP: {uni.tipo_epp} (x{uni.cantidad})",
+                        "detalle": f"Registrado por {uni.registrado_por}",
+                    }
+                )
+            docs_count = db.query(LegajoDocumentoSQL).filter_by(employee_id=employee_id).count()
+        finally:
+            db.close()
+    except Exception:
+        docs_count = 0
+
+    timeline.sort(key=lambda x: x.get("fecha", ""), reverse=True)
+    costo_perdido_aus = round(aus_horas * valor_hora, 2)
+
+    return {
+        "employee_id": employee_id,
+        "nombre": emp["nombre"],
+        "razon_social": emp.get("razon_social", ""),
+        "local": emp.get("local", ""),
+        "costos": None if is_supervisor else {
+            "mensual_ars": mensual,
+            "costo_empresa_mensual_ars": round(costo_tot, 2),
+            "costo_diario_ars": costo_diario,
+            "valor_hora_normal_ars": valor_hora,
+            "valor_hora_extra_50_ars": hora_extra_50,
+            "valor_hora_extra_100_ars": hora_extra_100,
+            "aporte_sac_diario_mp_ars": aporte_sac_diario,
+            "aporte_cargas_diario_mp_ars": aporte_cargas_diario,
+            "costo_perdido_ausentismo_ars": costo_perdido_aus,
+            "costo_horas_extra_acumulado_ars": round(he_costo, 2),
+            "anticipos_saldo_ars": round(sum(float(a.get("saldo_pendiente") or 0) for a in anticipos_activos), 2),
+        },
+        "metricas": {
+            "ausentismo_por_tipo": aus_dias,
+            "ausentismo_horas_totales": round(aus_horas, 1),
+            "horas_extra_totales": round(he_horas, 1),
+            "dias_vacaciones_lct": emp.get("dias_vacaciones_lct"),
+            "documentos_subidos": docs_count,
+            "turno_preferido": emp.get("turno_preferido") or "Rotativo / Flexible",
+            "disponible_horas_extra": emp.get("disponible_horas_extra") or "Sí",
+        },
+        "timeline": timeline[:60],
+    }
+
+
+@router.get("/settings/sac-dates")
+def get_sac_official_dates():
+    hoy = hoy_ar()
+    all_dates = store.data.get("sac_official_dates") or {}
+    mp_accounts = store.data.get("mp_branch_accounts") or {
+        "Entrada": "Misiones S.A. · Central 1 (Entrada)",
+        "Savio": "Misiones S.A. · Sucursal Savio",
+        "Ruta 26": "Il Comendatori · Ruta 26",
+        "Colectora": "Il Comendatori · Colectora",
+    }
+    year_key = str(hoy.year)
+    current = all_dates.get(year_key) or {
+        "junio": f"{hoy.year}-06-18",
+        "diciembre": f"{hoy.year}-12-18",
+        "cargado_manualmente": False,
+    }
+    return {
+        "year": hoy.year,
+        "current": current,
+        "all_years": all_dates,
+        "mp_accounts": mp_accounts,
+        "pendiente_enero": hoy.month == 1 and year_key not in all_dates,
+    }
+
+
+@router.put("/settings/sac-dates")
+def save_sac_official_dates(payload: dict[str, Any]):
+    year = str(payload.get("year") or hoy_ar().year)
+    junio = str(payload.get("junio") or f"{year}-06-18").strip()
+    diciembre = str(payload.get("diciembre") or f"{year}-12-18").strip()
+    all_dates = store.data.setdefault("sac_official_dates", {})
+    all_dates[year] = {"junio": junio, "diciembre": diciembre, "cargado_manualmente": True}
+    if isinstance(payload.get("mp_accounts"), dict):
+        store.data["mp_branch_accounts"] = payload["mp_accounts"]
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        modulo="Salarios & Anticipos",
+        accion=f"Configuró fechas oficiales de SAC {year}",
+        detalle=f"1ª Cuota: {junio} · 2ª Cuota: {diciembre}",
+    )
+    store.save()
+    return {"ok": True, **get_sac_official_dates()}
 
 
 @router.get("/settings/data-quality")
