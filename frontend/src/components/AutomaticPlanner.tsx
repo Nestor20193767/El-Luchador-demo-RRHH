@@ -27,7 +27,7 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
   branches:Record<string,{razon_social:string}>;onApplied:()=>void;
 }){
   const choices=Object.entries(branches).filter(([b,r])=>(filters.local==='Todas'||filters.local===b)&&(filters.razon_social==='Todas'||r.razon_social===filters.razon_social));
-  const [local,setLocal]=useState(filters.local==='Todas'?'':filters.local);
+  const [local,setLocal]=useState(filters.local==='Todas'?(choices[0]?.[0]||''):filters.local);
   const [cfg,setCfg]=useState<AutoPlannerConfig|null>(null);
   const [minima,setMinima]=useState<Record<string,number[]>>({});
   const [expanded,setExpanded]=useState(false);
@@ -85,7 +85,7 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
   const invalidate=()=>{generation.current++;setResult(null);setReview(false);setConfirm(false);setFocus('');};
   useEffect(()=>{
     if(filters.local!=='Todas')setLocal(filters.local);
-    else if(local&&!choices.some(([b])=>b===local))setLocal('');
+    else if(!local||!choices.some(([b])=>b===local))setLocal(choices[0]?.[0]||'');
   },[filters.local,filters.razon_social,branches]);
   useEffect(()=>{
     invalidate();setCfg(null);setError('');setMinima({});

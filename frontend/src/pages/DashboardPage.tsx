@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
+  BellRing,
   Bot,
   Building2,
   CalendarCheck2,
+  CalendarDays,
+  PiggyBank,
   ShieldAlert,
   TrendingUp,
   Users,
@@ -39,6 +42,13 @@ export function DashboardPage({
 }) {
   const [data, setData] = useState<KpiResponse | null>(null);
   const [prod, setProd] = useState<any>(null);
+  const [sacDates, setSacDates] = useState<{
+    year: number;
+    current?: { junio: string; diciembre: string; confirmed?: boolean };
+    pendiente_enero?: boolean;
+    mp_accounts?: Record<string, string>;
+  } | null>(null);
+  const [alerts, setAlerts] = useState<any[]>([]);
   const [regFilter, setRegFilter] = useState('Todas');
   const [hoveredSemaforo, setHoveredSemaforo] = useState<'art' | 'libretas' | 'domicilio' | 'sac' | null>(null);
   const [loading, setLoading] = useState(true);
@@ -49,11 +59,15 @@ export function DashboardPage({
     Promise.all([
       api.getKpis({ ...filters, situacion_registral: regFilter }),
       api.getProductivitySummary(filters).catch(() => null),
+      api.getSacDates().catch(() => null),
+      api.getAlerts(filters.local).catch(() => ({ items: [] })),
     ])
-      .then(([res, prodRes]) => {
+      .then(([res, prodRes, sacRes, alertsRes]) => {
         if (active) {
           setData(res);
           setProd(prodRes);
+          setSacDates(sacRes);
+          setAlerts(alertsRes?.items || []);
         }
       })
       .finally(() => {
@@ -566,6 +580,174 @@ export function DashboardPage({
           </div>
         </Card>
       </div>
+
+      {/* Panel Macro: Provisión SAC, Fechas Oficiales & Guía Diaria de Reservas Mercado Pago */}
+      {filters.role !== 'Supervisor de Área' && (() => {
+        const sacAlerts = alerts.filter((a) => {
+          const txt = `${a.titulo || ''} ${a.categoria || ''} ${a.descripcion || ''}`.toLowerCase();
+          return /sac|aguinaldo|mercado pago|reserva|salario/.test(txt);
+        });
+        const formatShortDate = (iso?: string) => (iso ? iso.split('-').reverse().join('/') : 'Sin definir');
+        const sacMensualTotal = data.provision_sac_mensual ?? (data.provision_sac_semestral / 6);
+        const sacDiarioTotal = sacMensualTotal / 26;
+        const cargasMensualTotal = data.costos_y_provisiones?.costos.provision_cargas_sociales ?? null;
+        return (
+          <Card className="p-5 border-blue-500/25 bg-gradient-to-br from-blue-500/[0.04] via-transparent to-emerald-500/[0.04]">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="primary">Panel Macro · Finanzas & SAC</Badge>
+                  {sacDates?.pendiente_enero ? (
+                    <Badge variant="warning">Pendiente fijar fechas SAC {sacDates.year}</Badge>
+                  ) : (
+                    <Badge variant="success">Calendario SAC {sacDates?.year ?? new Date().getFullYear()} activo</Badge>
+                  )}
+                </div>
+                <h3 className="mt-1.5 flex items-center gap-2 text-base font-bold text-slate-900 dark:text-white">
+                  <PiggyBank className="h-5 w-5 text-blue-500" />
+                  Provisión SAC, Fechas Oficiales y Guía Diaria Mercado Pago (4 Sucursales)
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Cálculo macro de aguinaldo (SAC) y ahorro diario sugerido por cuenta de Mercado Pago (26 días operativos/mes).
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => onNavigate('alerts')}>
+                  <BellRing className="h-3.5 w-3.5" /> Alertas ({sacAlerts.length})
+                </Button>
+                <Button size="sm" variant="primary" onClick={() => onNavigate('payroll')}>
+                  Gestionar fechas y ahorros en Salarios →
+                </Button>
+              </div>
+            </div>
+
+            {/* Fechas oficiales de pago SAC + Resumen consolidado */}
+            <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-slate-500">
+                  <CalendarDays className="h-3.5 w-3.5 text-blue-500" /> 1ª Cuota SAC (Junio)
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white">
+                  {formatShortDate(sacDates?.current?.junio)}
+                </div>
+                <div className="text-[11px] text-slate-500">Configurable en Salarios → Seguimiento</div>
+              </div>
+              <div className="rounded-xl border border-slate-200 bg-white/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase text-slate-500">
+                  <CalendarDays className="h-3.5 w-3.5 text-orange-500" /> 2ª Cuota SAC (Diciembre)
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white">
+                  {formatShortDate(sacDates?.current?.diciembre)}
+                </div>
+                <div className="text-[11px] text-slate-500">Dispara recordatorio anual en Enero</div>
+              </div>
+              <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 dark:border-blue-500/20 dark:bg-blue-500/10">
+                <div className="text-[11px] font-semibold uppercase text-blue-700 dark:text-blue-300">
+                  Provisión SAC Semestral Total
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-blue-700 dark:text-blue-300">
+                  {formatARS(data.provision_sac_semestral)}
+                </div>
+                <div className="text-[11px] text-blue-600/80 dark:text-blue-400">
+                  Mensual: {formatARS(sacMensualTotal)} · Diario: {formatARS(sacDiarioTotal)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/50 p-3 dark:border-emerald-500/20 dark:bg-emerald-500/10">
+                <div className="text-[11px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">
+                  Cargas Sociales Mensuales Est.
+                </div>
+                <div className="mt-1 font-mono text-lg font-bold text-emerald-700 dark:text-emerald-300">
+                  {formatARS(cargasMensualTotal)}
+                </div>
+                <div className="text-[11px] text-emerald-600/80 dark:text-emerald-400">
+                  Diario est.: {cargasMensualTotal != null ? formatARS(cargasMensualTotal / 26) : '—'}
+                </div>
+              </div>
+            </div>
+
+            {/* Notificaciones activas de SAC / Recálculo Mercado Pago */}
+            {sacAlerts.length > 0 ? (
+              <div className="mb-4 space-y-2">
+                {sacAlerts.slice(0, 3).map((al) => (
+                  <div
+                    key={al.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="flex items-start gap-2">
+                      <BellRing className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
+                      <div>
+                        <span className="font-bold text-amber-800 dark:text-amber-300">{al.titulo}</span>
+                        {al.descripcion && (
+                          <p className="mt-0.5 text-slate-700 dark:text-slate-300">{al.descripcion}</p>
+                        )}
+                      </div>
+                    </div>
+                    <Button size="sm" variant="outline" onClick={() => onNavigate('payroll')}>
+                      Ajustar reserva →
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                <BellRing className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Notificaciones de SAC y Mercado Pago al día: cuando se modifique un salario o inicie enero, el sistema alertará aquí automáticamente para recalcular la reserva diaria.
+                </span>
+              </div>
+            )}
+
+            {/* Desglose por las 4 sucursales y su cuenta de Mercado Pago */}
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {(data.por_sucursal || []).map((s) => {
+                const sacMes = s.provision_sac_mensual ?? (s.masa_mensual / 12);
+                const sacSem = sacMes * 6;
+                const sacDia = sacMes / 26;
+                const mpAccount = sacDates?.mp_accounts?.[s.local] || `Mercado Pago · ${s.local}`;
+                const isMision = (s.razon_social || '').toLowerCase().includes('misi');
+                return (
+                  <div
+                    key={s.local}
+                    className="rounded-xl border border-slate-200 bg-white p-3.5 shadow-sm dark:border-slate-800 dark:bg-[#0F172A]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-900 dark:text-white">{s.local}</span>
+                      <Badge variant={isMision ? 'primary' : 'warning'}>{s.razon_social}</Badge>
+                    </div>
+                    <div className="mt-1 truncate text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                      {mpAccount}
+                    </div>
+                    <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5 text-xs dark:border-slate-800">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Reserva diaria SAC:</span>
+                        <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          {formatARS(sacDia)} / día
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Provisión mensual:</span>
+                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                          {formatARS(sacMes)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-500">Meta SAC Semestral:</span>
+                        <span className="font-mono font-bold text-blue-600 dark:text-blue-400">
+                          {formatARS(sacSem)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+                        <span>Dotación: {s.headcount} pers.</span>
+                        <span>Masa: {formatMillions(s.masa_mensual)}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Card>
+        );
+      })()}
 
       {/* Widget Macro: Tendencia Mensual de Gasto en Horas Extra vs Pérdida por Ausentismo */}
       {prod && (
