@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, FileUp, Trash2, Upload, AlertTriangle } from 'lucide-react';
+import { CheckCircle2, FileUp, Trash2, Upload, AlertTriangle, Camera } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import type { Employee } from '../types/rrhh';
@@ -177,34 +177,57 @@ export function BulkDocumentUploadModal({
           </div>
         </div>
 
-        {/* Zona Drag & Drop */}
-        <label
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            addFiles(e.dataTransfer.files);
-          }}
-          className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-blue-500/40 bg-blue-500/[0.04] p-6 text-center transition-colors hover:border-blue-500 hover:bg-blue-500/[0.08]"
-        >
-          <FileUp className="h-7 w-7 text-blue-500" />
-          <div className="text-sm font-bold text-slate-800 dark:text-white">
-            Arrastra aquí los archivos o haz clic para seleccionarlos
-          </div>
-          <div className="text-xs text-slate-500">
-            PDF, JPG, PNG o WEBP (hasta 10 MB c/u). Tip: si el archivo tiene el apellido o DNI (ej. <code>libreta_churravin.pdf</code>), se asigna solo.
-          </div>
-          <input
-            type="file"
-            multiple
-            accept=".pdf,.png,.jpg,.jpeg,.webp"
-            className="hidden"
-            disabled={uploading}
-            onChange={(e) => {
-              addFiles(e.target.files);
-              e.target.value = '';
+        {/* Zona Drag & Drop + Cámara directa en celular */}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              addFiles(e.dataTransfer.files);
             }}
-          />
-        </label>
+            className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-blue-500/40 bg-blue-500/[0.04] p-5 text-center transition-colors hover:border-blue-500 hover:bg-blue-500/[0.08] sm:col-span-2"
+          >
+            <FileUp className="h-7 w-7 text-blue-500" />
+            <div className="text-sm font-bold text-slate-800 dark:text-white">
+              Arrastra archivos o toca para seleccionar varios
+            </div>
+            <div className="text-xs text-slate-500">
+              PDF, JPG, PNG o WEBP (hasta 10 MB c/u). Si el nombre tiene apellido o DNI, se asigna solo.
+            </div>
+            <input
+              type="file"
+              multiple
+              accept=".pdf,.png,.jpg,.jpeg,.webp"
+              className="hidden"
+              disabled={uploading}
+              onChange={(e) => {
+                addFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </label>
+
+          <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-emerald-500/40 bg-emerald-500/[0.06] p-5 text-center transition-colors hover:border-emerald-500 hover:bg-emerald-500/[0.1]">
+            <Camera className="h-7 w-7 text-emerald-500" />
+            <div className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
+              Tomar foto con cámara
+            </div>
+            <div className="text-xs text-slate-500">
+              Abre la cámara del celular para escanear DNI o Libreta al instante.
+            </div>
+            <input
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              disabled={uploading}
+              onChange={(e) => {
+                addFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </div>
 
         {rows.length > 0 && (
           <div className="space-y-2">
@@ -286,11 +309,11 @@ export function BulkDocumentUploadModal({
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
-          <Button variant="outline" onClick={onClose} disabled={uploading}>
+        <div className="flex flex-col-reverse gap-2 border-t border-slate-200 pt-3 sm:flex-row sm:items-center sm:justify-end dark:border-slate-800">
+          <Button variant="outline" className="w-full sm:w-auto" onClick={onClose} disabled={uploading}>
             Cerrar
           </Button>
-          <Button onClick={handleUploadAll} disabled={uploading || pendingValid === 0}>
+          <Button className="w-full sm:w-auto" onClick={handleUploadAll} disabled={uploading || pendingValid === 0}>
             <Upload className="h-4 w-4" />
             {uploading ? 'Subiendo lote...' : `Subir ${pendingValid} archivo${pendingValid === 1 ? '' : 's'}`}
           </Button>

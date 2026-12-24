@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import {
   BarChart3,
   Briefcase,
+  Camera,
   CheckCircle2,
   Download,
   FileText,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
+import { mergeImagesToSingleFile } from '../lib/imageMerge';
 import { formatARS, formatDateAR } from '../lib/utils';
 import type { DocumentControl } from '../types/documentation';
 import type { Employee, GlobalFilters } from '../types/rrhh';
@@ -128,7 +130,8 @@ export function EmployeesPage({
   const [docs, setDocs] = useState<any[]>([]);
   const legajoRequest = useRef(0);
   const [documentControls, setDocumentControls] = useState<DocumentControl[]>([]);
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const [mergePhotos, setMergePhotos] = useState(true);
   const [uploadCat, setUploadCat] = useState('DNI');
   const [uploadVenc, setUploadVenc] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -193,7 +196,7 @@ export function EmployeesPage({
 
   useEffect(() => {
     if (selected) {
-      setDocs([]);setDocumentControls([]);setUploadFile(null);setUploadVenc('');
+      setDocs([]);setDocumentControls([]);setUploadFiles([]);setUploadVenc('');
       setActiveTab('personales');
       setForm({
         cuil: selected.cuil === 'Sin registrar' ? '' : selected.cuil,
@@ -283,17 +286,29 @@ export function EmployeesPage({
 
   const handleUploadDoc = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selected || !uploadFile || anonymize) return;
+    if (!selected || uploadFiles.length === 0 || anonymize) return;
     setUploading(true);
     try {
-      const fd = new FormData();
-      fd.append('file', uploadFile);
-      fd.append('categoria', uploadCat);
-      if (uploadVenc) fd.append('fecha_vencimiento', uploadVenc);
-      fd.append('rol', filters.role);
-      await api.uploadEmployeeDocument(selected.id, fd);
-      toast.success(`Documento "${uploadFile.name}" subido al legajo ${selected.id}`);
-      setUploadFile(null);
+      const allImages = uploadFiles.length >= 2 && uploadFiles.every((f) => f.type.startsWith('image/'));
+      let toUpload: File[] = uploadFiles;
+      if (allImages && mergePhotos) {
+        const merged = await mergeImagesToSingleFile(uploadFiles, `${uploadCat}_${selected.id}`);
+        toUpload = [merged];
+      }
+      for (const file of toUpload) {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('categoria', uploadCat);
+        if (uploadVenc) fd.append('fecha_vencimiento', uploadVenc);
+        fd.append('rol', filters.role);
+        await api.uploadEmployeeDocument(selected.id, fd);
+      }
+      toast.success(
+        allImages && mergePhotos
+          ? `${uploadFiles.length} fotos unidas en 1 documento (${uploadCat}) y subidas al legajo ${selected.id}`
+          : `${toUpload.length} archivo${toUpload.length > 1 ? 's' : ''} subido${toUpload.length > 1 ? 's' : ''} al legajo ${selected.id}`
+      );
+      setUploadFiles([]);
       setUploadVenc('');
       loadEmployeeExtras(selected.id);
       onDataChanged?.();
@@ -1343,32 +1358,100 @@ export function EmployeesPage({
                     <p className="text-slate-500">{c.archivos} archivos · Editar datos en Documentación y habilitaciones.</p>
                   </div>)}
                 </div>}
-                <form onSubmit={handleUploadDoc} className="grid gap-3 rounded-xl border border-dashed border-blue-500/40 bg-blue-500/5 p-4 sm:grid-cols-12">
-                  <div className="sm:col-span-3">
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Categoría</label>
-                    <Select value={uploadCat} onChange={(e) => setUploadCat(e.target.value)} className="w-full">
-                      {DOC_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>{c}</option>
-                      ))}
-                    </Select>
+                <form onSubmit={handleUploadDoc} className="space-y-3 rounded-xl border border-dashed border-blue-500/40 bg-blue-500/5 p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-500">Categoría</label>
+                      <Select value={uploadCat} onChange={(e) => setUploadCat(e.target.value)} className="w-full">
+                        {DOC_CATEGORIES.map((c) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-slate-500">Vencimiento (opcional)</label>
+                      <Input type="date" value={uploadVenc} onChange={(e) => setUploadVenc(e.target.value)} />
+                    </div>
                   </div>
-                  <div className="sm:col-span-3">
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Vencimiento (opcional)</label>
-                    <Input type="date" value={uploadVenc} onChange={(e) => setUploadVenc(e.target.value)} />
+
+                  {/* Botones grandes mobile-first: Elegir varios archivos o Tomar foto con cámara */}
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-blue-500/40 bg-white px-3 py-2.5 text-xs font-semibold text-blue-600 transition-colors hover:bg-blue-50 dark:bg-slate-900 dark:text-blue-400 dark:hover:bg-slate-800">
+                      <Paperclip className="h-4 w-4" />
+                      Elegir archivo(s) (PDF / Fotos)
+                      <input
+                        type="file"
+                        multiple
+                        accept=".pdf,.png,.jpg,.jpeg,.webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const list = Array.from(e.target.files || []);
+                          if (list.length) setUploadFiles((prev) => [...prev, ...list]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+
+                    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300">
+                      <Camera className="h-4 w-4" />
+                      Tomar foto con cámara
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        className="hidden"
+                        onChange={(e) => {
+                          const list = Array.from(e.target.files || []);
+                          if (list.length) setUploadFiles((prev) => [...prev, ...list]);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
                   </div>
-                  <div className="sm:col-span-4">
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Archivo (PDF, PNG, JPG)</label>
-                    <input
-                      type="file"
-                      accept=".pdf,.png,.jpg,.jpeg,.webp"
-                      onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
-                      className="block w-full text-xs text-slate-500 file:mr-2 file:rounded-lg file:border-0 file:bg-blue-600 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-white hover:file:bg-blue-500"
-                      required
-                    />
-                  </div>
-                  <div className="flex items-end sm:col-span-2">
-                    <Button type="submit" size="sm" className="w-full" disabled={uploading || !uploadFile}>
-                      <Upload className="h-3.5 w-3.5" /> {uploading ? '...' : 'Subir'}
+
+                  {uploadFiles.length > 0 && (
+                    <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/70">
+                      <div className="flex items-center justify-between text-[11px] text-slate-500">
+                        <span>{uploadFiles.length} archivo{uploadFiles.length > 1 ? 's' : ''} listo{uploadFiles.length > 1 ? 's' : ''} (puedes agregar frente y dorso)</span>
+                        <button type="button" onClick={() => setUploadFiles([])} className="text-rose-500 hover:underline cursor-pointer">
+                          Limpiar
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {uploadFiles.map((f, i) => (
+                          <span key={`${f.name}-${i}`} className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-medium dark:bg-slate-800">
+                            <span className="max-w-[160px] truncate">{f.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => setUploadFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                              className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      {uploadFiles.length >= 2 && uploadFiles.every((f) => f.type.startsWith('image/')) && (
+                        <label className="flex items-center gap-2 pt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={mergePhotos}
+                            onChange={(e) => setMergePhotos(e.target.checked)}
+                          />
+                          Unir las {uploadFiles.length} fotos en 1 solo documento (ideal para DNI frente + dorso)
+                        </label>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex justify-end">
+                    <Button type="submit" size="sm" className="w-full sm:w-auto" disabled={uploading || uploadFiles.length === 0}>
+                      <Upload className="h-3.5 w-3.5" />{' '}
+                      {uploading
+                        ? 'Subiendo...'
+                        : uploadFiles.length >= 2 && uploadFiles.every((f) => f.type.startsWith('image/')) && mergePhotos
+                        ? `Unir ${uploadFiles.length} fotos y subir como 1 documento`
+                        : `Subir ${uploadFiles.length || ''} archivo${uploadFiles.length === 1 ? '' : 's'}`}
                     </Button>
                   </div>
                 </form>

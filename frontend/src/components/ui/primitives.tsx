@@ -236,7 +236,7 @@ export function InfoTip({
         <span
           role="tooltip"
           className={cn(
-            'absolute z-[90] w-72 max-w-[85vw] rounded-xl border border-slate-700/80 bg-slate-900 p-3 text-left text-xs font-normal normal-case tracking-normal leading-relaxed text-slate-100 shadow-2xl',
+            'absolute z-[90] w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-slate-700/80 bg-slate-900 p-3 text-left text-xs font-normal normal-case tracking-normal leading-relaxed text-slate-100 shadow-2xl',
             alignClass,
             posClass
           )}
