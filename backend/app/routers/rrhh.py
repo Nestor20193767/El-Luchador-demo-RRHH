@@ -2002,6 +2002,107 @@ def hire_employee(payload: dict[str, Any]):
     return {"ok": True, "employee": get_employee(new_id)}
 
 
+@router.post("/admin/import-definitive-state")
+def import_definitive_state(payload: dict[str, Any]):
+    """Sincroniza en Azure SQL los datos definitivos (empleados, hired_employees, employee_overrides, vacations)."""
+    from app.database import EmpleadoSQL, SessionLocal
+
+    empleados_in = payload.get("empleados") or []
+    hired_in = payload.get("hired_employees") or []
+    overrides_in = payload.get("employee_overrides") or {}
+    vacations_in = payload.get("vacations") or []
+
+    upserted_sql = 0
+    if isinstance(empleados_in, list) and empleados_in:
+        db = SessionLocal()
+        try:
+            for e in empleados_in:
+                eid = str(e.get("id") or "").strip()
+                if not eid:
+                    continue
+                row = db.query(EmpleadoSQL).filter_by(id=eid).first()
+                if row:
+                    row.nombre = str(e.get("nombre") or row.nombre or "").strip()
+                    row.dni = str(e.get("dni") or "")
+                    row.razon_social = str(e.get("razon_social") or row.razon_social or "")
+                    row.sucursal = str(e.get("sucursal") or row.sucursal or "")
+                    row.local = str(e.get("local") or row.local or "")
+                    row.unidad_negocio = str(e.get("unidad_negocio") or row.unidad_negocio or "")
+                    row.rol = str(e.get("rol") or row.rol or "")
+                    row.fecha_ingreso = e.get("fecha_ingreso")
+                    row.jornada_horaria = str(e.get("jornada_horaria") or "")
+                    row.dias_laborables = str(e.get("dias_laborables") or "")
+                    row.mensual_ars = e.get("mensual_ars")
+                    row.estado_laboral = str(e.get("estado_laboral") or "Activo")
+                else:
+                    db.add(
+                        EmpleadoSQL(
+                            id=eid,
+                            nombre=str(e.get("nombre") or "").strip(),
+                            dni=str(e.get("dni") or ""),
+                            razon_social=str(e.get("razon_social") or ""),
+                            sucursal=str(e.get("sucursal") or ""),
+                            local=str(e.get("local") or ""),
+                            unidad_negocio=str(e.get("unidad_negocio") or ""),
+                            rol=str(e.get("rol") or ""),
+                            fecha_ingreso=e.get("fecha_ingreso"),
+                            jornada_horaria=str(e.get("jornada_horaria") or ""),
+                            dias_laborables=str(e.get("dias_laborables") or ""),
+                            mensual_ars=e.get("mensual_ars"),
+                            estado_laboral=str(e.get("estado_laboral") or "Activo"),
+                        )
+                    )
+                upserted_sql += 1
+            db.commit()
+        finally:
+            db.close()
+
+    # Merge hired_employees por id
+    hired_map = {str(x.get("id")): x for x in store.data.get("hired_employees", []) if x.get("id")}
+    if isinstance(hired_in, list):
+        for h in hired_in:
+            if h.get("id"):
+                hired_map[str(h["id"])] = h
+    store.data["hired_employees"] = list(hired_map.values())
+
+    # Merge employee_overrides por employee_id
+    cur_ov = store.data.setdefault("employee_overrides", {})
+    if isinstance(overrides_in, dict):
+        for eid, ov in overrides_in.items():
+            if isinstance(ov, dict):
+                existing = cur_ov.get(eid) if isinstance(cur_ov.get(eid), dict) else {}
+                cur_ov[eid] = {**existing, **ov}
+
+    # Merge vacations por id
+    vac_map = {str(v.get("id")): v for v in store.data.get("vacations", []) if v.get("id")}
+    if isinstance(vacations_in, list):
+        for v in vacations_in:
+            if v.get("id"):
+                vac_map[str(v["id"])] = v
+    store.data["vacations"] = list(vac_map.values())
+
+    store.add_audit(
+        usuario="Administrador",
+        rol="Administrador General",
+        accion="IMPORTACION_DATOS_DEFINITIVOS",
+        entidad="AzureSQL",
+        detalle=(
+            f"Sync definitivo: {upserted_sql} empleados SQL, "
+            f"{len(store.data['hired_employees'])} hired, "
+            f"{len(cur_ov)} overrides, "
+            f"{len(store.data['vacations'])} vacaciones."
+        ),
+    )
+    store.save()
+    return {
+        "ok": True,
+        "empleados_sql_upserted": upserted_sql,
+        "hired_total": len(store.data["hired_employees"]),
+        "overrides_total": len(cur_ov),
+        "vacations_total": len(store.data["vacations"]),
+    }
+
+
 @router.post("/employees/{employee_id}/terminate")
 def terminate_employee(employee_id: str, payload: dict[str, Any]):
     """Registra la baja / despido / renuncia de un trabajador."""
