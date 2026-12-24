@@ -2081,6 +2081,11 @@ def import_definitive_state(payload: dict[str, Any]):
                 vac_map[str(v["id"])] = v
     store.data["vacations"] = list(vac_map.values())
 
+    # Guardar metadata de liquidaciones y provisiones SAC si viene en el JSON
+    for extra_key in ("periodo_recibos", "periodo_sac", "notas_importacion", "liquidaciones_sac_2026_S2", "provisiones_sac_referencia"):
+        if extra_key in payload:
+            store.data[extra_key] = payload[extra_key]
+
     store.add_audit(
         usuario="Administrador",
         rol="Administrador General",

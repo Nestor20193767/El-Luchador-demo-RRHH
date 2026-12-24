@@ -54,18 +54,22 @@ def configured_rates(saved=None):
     try:return validate_rates(saved)
     except ValueError:return {k:dict(v) for k,v in DEFAULT_RATES.items()}
 
-def calculate(salary, patronal_pct=24.0, art_pct=None, vacation_days=None):
+def calculate(salary, patronal_pct=24.0, art_pct=None, vacation_days=None, sac_base_salary=None):
     """Assume reference pay is gross solely for a budgeting scenario.
+    If sac_base_salary (sueldo bruto declarado en recibo) is provided, SAC is calculated on it.
     ART unknown => null (not a zero rate); full vacation cash reserve is not incremental cost.
     """
     s=_decimal(salary); p=_decimal(patronal_pct); a=_decimal(art_pct); days=_decimal(vacation_days)
+    sb=_decimal(sac_base_salary)
     if s is None or s<=0:s=None
+    if sb is None or sb<=0:sb=None
     if p is None or p<0:p=None
     if a is None or a<0:a=None
     if days is None or days<0 or days!=days.to_integral_value():days=None
     r=p/100 if p is not None else None
     ar=a/100 if a is not None else None
-    sac=s/12 if s is not None else None
+    sac_base = sb if sb is not None else s
+    sac=sac_base/12 if sac_base is not None else None
     # Annual gross vacation payment vs salary already budgeted; only the premium is incremental.
     full=s/25*days if s is not None and days is not None else None
     plus=(s/25-s/30)*days if s is not None and days is not None else None
@@ -107,8 +111,21 @@ def calculate(salary, patronal_pct=24.0, art_pct=None, vacation_days=None):
 def employee_cost(e,rates):
     entity, source=employer(e)
     rate=rates.get(entity,{})
-    cost=calculate(e.get("mensual_ars"),rate.get("patronal_pct"),rate.get("art_pct"),e.get("dias_vacaciones_lct"))
-    cost.update(empleador_calculo=entity,fuente_empleador=source)
+    # El aguinaldo (SAC) se calcula sobre el sueldo bruto declarado en recibo si está disponible.
+    bruto_declarado = e.get("salario_bruto_recibo_ars") or e.get("salario_recibo_ars")
+    cost=calculate(
+        e.get("mensual_ars"),
+        rate.get("patronal_pct"),
+        rate.get("art_pct"),
+        e.get("dias_vacaciones_lct"),
+        sac_base_salary=bruto_declarado,
+    )
+    cost.update(
+        empleador_calculo=entity,
+        fuente_empleador=source,
+        base_sac_ars=float(bruto_declarado) if bruto_declarado else e.get("mensual_ars"),
+        fuente_base_sac="sueldo_bruto_declarado" if bruto_declarado else "salario_referencia",
+    )
     return cost
 
 def eligible(e):
