@@ -325,6 +325,19 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  addEmployeeUniformsBatch: (
+    id: string,
+    payload: {
+      fecha: string;
+      items: { tipo_epp: string; cantidad: number; talle?: string; observacion?: string }[];
+      usuario?: string;
+      rol?: string;
+    }
+  ) =>
+    request<any>(`/api/v1/employees/${encodeURIComponent(id)}/uniforms/batch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   logAuditEvent: (payload: { usuario: string; seccion: string; accion: string; detalle?: string }) =>
     request<any>('/api/v1/audit/events', {
       method: 'POST',

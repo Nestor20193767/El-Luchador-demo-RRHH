@@ -5,6 +5,7 @@ import {
   BellRing,
   Bot,
   Building2,
+  Cake,
   CalendarCheck2,
   CalendarDays,
   PiggyBank,
@@ -580,6 +581,89 @@ export function DashboardPage({
           </div>
         </Card>
       </div>
+
+      {/* Widget Cumpleaños del Mes */}
+      {(() => {
+        const birthdays: any[] = (data as any).cumpleanos_mes || [];
+        const sinFn: number = (data as any).sin_fecha_nacimiento || 0;
+        const mesActual = new Intl.DateTimeFormat('es-AR', { month: 'long' }).format(new Date());
+        return (
+          <Card className="p-5 border-violet-500/25 bg-gradient-to-r from-violet-500/[0.04] via-transparent to-pink-500/[0.04]">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-500/15 text-violet-500">
+                  <Cake className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
+                    Cumpleaños de {mesActual.charAt(0).toUpperCase() + mesActual.slice(1)} ({birthdays.length})
+                    <InfoTip
+                      title="Agenda de Cumpleaños del Mes"
+                      text="Muestra automáticamente a los trabajadores activos que cumplen años este mes según su fecha de nacimiento en Legajos Digitales, resaltando los de HOY y los próximos 7 días."
+                      align="left"
+                      position="bottom"
+                    />
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Para no olvidarte de saludar a nadie del equipo.
+                    {sinFn > 0 ? ` (${sinFn} trabajador${sinFn === 1 ? '' : 'es'} sin fecha de nacimiento cargada)` : ''}
+                  </p>
+                </div>
+              </div>
+              <Button size="sm" variant="outline" onClick={() => onNavigate('employees')}>
+                Completar fechas en Legajos →
+              </Button>
+            </div>
+
+            {birthdays.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800">
+                No hay cumpleaños registrados para {mesActual} en los filtros seleccionados.
+                {sinFn > 0 && ' Carga las fechas de nacimiento en Legajos Digitales → Personales para que aparezcan aquí.'}
+              </div>
+            ) : (
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                {birthdays.map((b) => {
+                  const proximo = !b.es_hoy && b.dias_faltantes > 0 && b.dias_faltantes <= 7;
+                  return (
+                    <div
+                      key={b.id}
+                      className={`rounded-xl border p-3 text-xs ${
+                        b.es_hoy
+                          ? 'border-pink-500/50 bg-pink-500/10'
+                          : proximo
+                          ? 'border-violet-500/40 bg-violet-500/[0.06]'
+                          : 'border-slate-200 bg-white/80 dark:border-slate-800 dark:bg-slate-900/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-sm font-extrabold text-violet-600 dark:text-violet-400">
+                          {String(b.dia).padStart(2, '0')}/{String(b.mes).padStart(2, '0')}
+                        </span>
+                        {b.es_hoy ? (
+                          <Badge variant="danger">🎉 ¡HOY!</Badge>
+                        ) : proximo ? (
+                          <Badge variant="primary">En {b.dias_faltantes}d</Badge>
+                        ) : b.dias_faltantes < 0 ? (
+                          <Badge variant="outline">Pasó</Badge>
+                        ) : (
+                          <Badge variant="outline">En {b.dias_faltantes}d</Badge>
+                        )}
+                      </div>
+                      <div className="mt-1.5 font-bold text-slate-900 dark:text-white">
+                        {anonymize ? `Trabajador ${b.id}` : b.nombre}
+                        {!anonymize && b.apodo ? ` (“${b.apodo}”)` : ''}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {b.local} · {b.razon_social} {b.edad_que_cumple ? `· Cumple ${b.edad_que_cumple}` : ''}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        );
+      })()}
 
       {/* Panel Macro: Provisión SAC, Fechas Oficiales & Guía Diaria de Reservas Mercado Pago */}
       {filters.role !== 'Supervisor de Área' && (() => {

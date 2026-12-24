@@ -91,6 +91,10 @@ export function EmployeesPage({
     email: '',
     letra_balanza: '',
     nombre: '',
+    nombres: '',
+    apellidos: '',
+    apodo: '',
+    sucursales_adicionales: [] as string[],
     dni: '',
     fecha_nacimiento: '',
     telefono_fijo: '',
@@ -131,8 +135,24 @@ export function EmployeesPage({
 
   const [uniforms, setUniforms] = useState<any[]>([]);
   const [uniFecha, setUniFecha] = useState(() => new Date().toISOString().slice(0, 10));
-  const [uniTipo, setUniTipo] = useState('Delantal / Chaquetilla');
-  const [uniCant, setUniCant] = useState(1);
+  const [uniItems, setUniItems] = useState<{ tipo_epp: string; talle: string; cantidad: number; otro: string }[]>([
+    { tipo_epp: 'Pantalón', talle: 'L', cantidad: 1, otro: '' },
+  ]);
+  const [savingUni, setSavingUni] = useState(false);
+  const UNIFORM_CATALOG = [
+    'Pantalón',
+    'Remera',
+    'Chomba',
+    'Buzo / Campera',
+    'Delantal',
+    'Campera térmica',
+    'Calzado de seguridad / Botas',
+    'Guantes de corte / EPP',
+    'Cofia / Gorra',
+    'Otro (especificar)',
+  ];
+  const UNIFORM_SIZES = ['', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'];
+  const ALL_BRANCHES = ['Entrada', 'Savio', 'Ruta 26', 'Colectora'];
 
   const [history, setHistory] = useState<any[]>([]);
   const [histClase, setHistClase] = useState('Traslado');
@@ -203,6 +223,10 @@ export function EmployeesPage({
         email: sAny.email || '',
         letra_balanza: sAny.letra_balanza || '',
         nombre: selected.nombre || '',
+        nombres: sAny.nombres || selected.nombre?.split(' ').slice(0, -1).join(' ') || selected.nombre || '',
+        apellidos: sAny.apellidos || (selected.nombre?.includes(' ') ? selected.nombre.split(' ').slice(-1)[0] : '') || '',
+        apodo: sAny.apodo || '',
+        sucursales_adicionales: Array.isArray(sAny.sucursales_adicionales) ? sAny.sucursales_adicionales : [],
         dni: selected.dni === 'Sin registrar' ? '' : selected.dni || '',
         fecha_nacimiento: selected.fecha_nacimiento || '',
         telefono_fijo: sAny.telefono_fijo || '',
@@ -288,19 +312,6 @@ export function EmployeesPage({
     onDataChanged?.();
   };
 
-  const handleAddUniform = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selected) return;
-    await api.createEmployeeUniform(selected.id, {
-      fecha: uniFecha,
-      tipo_epp: uniTipo,
-      cantidad: Number(uniCant),
-      rol: filters.role,
-    });
-    toast.success('Entrega de uniforme / EPP registrada');
-    loadEmployeeExtras(selected.id);
-  };
-
   const handleAddHistory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected || !histDetalle.trim()) return;
@@ -355,7 +366,7 @@ export function EmployeesPage({
             Directorio y Fichas de Personal
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Haz clic en cualquier trabajador para abrir su ficha completa en 6 pestañas (documentos, ART, uniformes e historial).
+            Haz clic en cualquier trabajador para abrir su ficha completa en 8 pestañas (datos personales, perfil, laborales, ART, documentos, uniformes en lote, historial e Insights &amp; Costos).
           </p>
         </div>
       </div>
@@ -472,8 +483,18 @@ export function EmployeesPage({
                         {emp.id}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {anonymize ? `Trabajador ${emp.id}` : emp.nombre}
+                        <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                          <span>{anonymize ? `Trabajador ${emp.id}` : emp.nombre}</span>
+                          {!anonymize && (emp as any).apodo && (
+                            <span className="rounded-md bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                              “{(emp as any).apodo}”
+                            </span>
+                          )}
+                          {Array.isArray((emp as any).sucursales_adicionales) && (emp as any).sucursales_adicionales.length > 0 && (
+                            <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                              Multisucursal (+{(emp as any).sucursales_adicionales.length})
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500 dark:text-slate-400">
                           DNI: {anonymize ? '••••••••' : emp.dni || 'Sin registrar'}
@@ -568,13 +589,44 @@ export function EmployeesPage({
               <div className="space-y-4">
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Nombre Completo</label>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Nombres (según DNI)</label>
                     <Input
-                      value={profileForm.nombre}
-                      onChange={(e) => setProfileForm({ ...profileForm, nombre: e.target.value })}
-                      placeholder="Nombre y Apellido"
+                      value={profileForm.nombres}
+                      onChange={(e) =>
+                        setProfileForm({
+                          ...profileForm,
+                          nombres: e.target.value,
+                          nombre: `${e.target.value} ${profileForm.apellidos}`.trim(),
+                        })
+                      }
+                      placeholder="Ej. Rubén Sebastián"
                     />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Apellidos (según DNI)</label>
+                    <Input
+                      value={profileForm.apellidos}
+                      onChange={(e) =>
+                        setProfileForm({
+                          ...profileForm,
+                          apellidos: e.target.value,
+                          nombre: `${profileForm.nombres} ${e.target.value}`.trim(),
+                        })
+                      }
+                      placeholder="Ej. Pérez"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Apodo / Cómo le dicen</label>
+                    <Input
+                      value={profileForm.apodo}
+                      onChange={(e) => setProfileForm({ ...profileForm, apodo: e.target.value })}
+                      placeholder="Ej. Seba, Nico..."
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">DNI</label>
                     <Input
@@ -584,20 +636,22 @@ export function EmployeesPage({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Fecha de Nacimiento</label>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">
+                      Fecha de Nacimiento {selected.edad ? `(${selected.edad} años)` : '(para cumpleaños)'}
+                    </label>
                     <Input
                       type="date"
                       value={profileForm.fecha_nacimiento}
                       onChange={(e) => setProfileForm({ ...profileForm, fecha_nacimiento: e.target.value })}
                     />
                   </div>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">CUIL</label>
                     <Input value={form.cuil} onChange={(e) => setForm({ ...form, cuil: e.target.value })} placeholder="20-XXXXXXXX-X" />
                   </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">Correo Electrónico</label>
                     <Input
@@ -706,7 +760,10 @@ export function EmployeesPage({
                     onClick={async () => {
                       if (!selected) return;
                       await api.updateEmployeeProfile(selected.id, {
-                        nombre: profileForm.nombre,
+                        nombre: `${profileForm.nombres} ${profileForm.apellidos}`.trim() || profileForm.nombre,
+                        nombres: profileForm.nombres,
+                        apellidos: profileForm.apellidos,
+                        apodo: profileForm.apodo,
                         dni: profileForm.dni,
                         fecha_nacimiento: profileForm.fecha_nacimiento || null,
                         email: profileForm.email,
@@ -920,7 +977,10 @@ export function EmployeesPage({
                       <option value="Cajas / Facturación">Cajas / Facturación</option>
                       <option value="Fiambrería">Fiambrería</option>
                       <option value="Producción / Avícola">Producción / Avícola</option>
-                      <option value="Administración">Administración</option>
+                      <option value="Almacén">Almacén</option>
+                      <option value="Mantenimiento">Mantenimiento</option>
+                      <option value="Reparto / Logística">Reparto / Logística</option>
+                      <option value="Administración y Dirección">Administración y Dirección</option>
                     </Select>
                   </div>
                   <div>
@@ -929,6 +989,64 @@ export function EmployeesPage({
                       value={profileForm.rol}
                       onChange={(e) => setProfileForm({ ...profileForm, rol: e.target.value })}
                     />
+                  </div>
+                </div>
+
+                {/* Cobertura Multisucursal */}
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Sucursales Adicionales (Multisucursal)
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Sueldo y SAC imputan solo a la sucursal base ({profileForm.local}); aquí indicás otras sucursales donde también presta servicio.
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        const others = ALL_BRANCHES.filter((b) => b !== profileForm.local);
+                        setProfileForm((p) => ({
+                          ...p,
+                          sucursales_adicionales: p.sucursales_adicionales.length === others.length ? [] : others,
+                        }));
+                      }}
+                    >
+                      {profileForm.sucursales_adicionales.length === ALL_BRANCHES.length - 1 ? 'Solo base' : 'Todas las sucursales'}
+                    </Button>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {ALL_BRANCHES.map((b) => {
+                      const isBase = b === profileForm.local;
+                      const active = isBase || profileForm.sucursales_adicionales.includes(b);
+                      return (
+                        <button
+                          key={b}
+                          type="button"
+                          disabled={isBase}
+                          onClick={() =>
+                            setProfileForm((p) => ({
+                              ...p,
+                              sucursales_adicionales: p.sucursales_adicionales.includes(b)
+                                ? p.sucursales_adicionales.filter((x) => x !== b)
+                                : [...p.sucursales_adicionales, b],
+                            }))
+                          }
+                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                            isBase
+                              ? 'bg-blue-600 text-white cursor-default'
+                              : active
+                              ? 'bg-emerald-600 text-white cursor-pointer'
+                              : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer'
+                          }`}
+                        >
+                          {isBase ? `★ ${b} (Base)` : active ? `✓ ${b}` : `+ ${b}`}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1055,6 +1173,7 @@ export function EmployeesPage({
                       try {
                         await api.updateEmployeeProfile(selected.id, {
                           local: profileForm.local,
+                          sucursales_adicionales: profileForm.sucursales_adicionales.filter((b) => b !== profileForm.local),
                           unidad_negocio: profileForm.unidad_negocio,
                           rol: profileForm.rol,
                           fecha_ingreso: profileForm.fecha_ingreso || null,
@@ -1290,25 +1409,149 @@ export function EmployeesPage({
               </div>
             )}
 
-            {/* TAB 5: UNIFORMES / EPP */}
+            {/* TAB 5: UNIFORMES / EPP (CATÁLOGO ESTRUCTURADO + ENTREGA EN LOTE) */}
             {activeTab === 'uniformes' && (
               <div className="space-y-4">
-                <form onSubmit={handleAddUniform} className="grid gap-3 sm:grid-cols-12">
-                  <div className="sm:col-span-3">
-                    <label className="mb-1 block text-xs text-slate-500">Fecha</label>
-                    <Input type="date" value={uniFecha} onChange={(e) => setUniFecha(e.target.value)} required />
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!selected) return;
+                    const cleanItems = uniItems
+                      .map((it) => ({
+                        tipo_epp: it.tipo_epp === 'Otro (especificar)' ? it.otro.trim() || 'Otro EPP' : it.tipo_epp,
+                        talle: it.talle,
+                        cantidad: Math.max(1, Number(it.cantidad) || 1),
+                      }))
+                      .filter((it) => it.tipo_epp);
+                    if (!cleanItems.length) return;
+                    setSavingUni(true);
+                    try {
+                      await api.addEmployeeUniformsBatch(selected.id, {
+                        fecha: uniFecha,
+                        items: cleanItems,
+                        rol: filters.role,
+                      });
+                      toast.success(`Entrega registrada (${cleanItems.length} prenda${cleanItems.length > 1 ? 's' : ''} · ${formatDateAR(uniFecha)})`);
+                      setUniItems([{ tipo_epp: 'Pantalón', talle: 'L', cantidad: 1, otro: '' }]);
+                      loadEmployeeExtras(selected.id);
+                    } catch (err: any) {
+                      toast.error(err.message || 'No se pudo registrar la entrega');
+                    } finally {
+                      setSavingUni(false);
+                    }
+                  }}
+                  className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-900/50"
+                >
+                  <div className="flex flex-wrap items-end justify-between gap-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                        Fecha de entrega (todas las prendas de abajo se guardan en esta fecha)
+                      </label>
+                      <Input type="date" className="w-44" value={uniFecha} onChange={(e) => setUniFecha(e.target.value)} required />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setUniItems([
+                            { tipo_epp: 'Pantalón', talle: 'L', cantidad: 2, otro: '' },
+                            { tipo_epp: 'Remera', talle: 'L', cantidad: 2, otro: '' },
+                            { tipo_epp: 'Delantal', talle: '', cantidad: 1, otro: '' },
+                          ])
+                        }
+                      >
+                        + Kit Uniforme Completo
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setUniItems((prev) => [...prev, { tipo_epp: 'Remera', talle: 'L', cantidad: 1, otro: '' }])
+                        }
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Agregar otra prenda
+                      </Button>
+                    </div>
                   </div>
-                  <div className="sm:col-span-5">
-                    <label className="mb-1 block text-xs text-slate-500">Prenda / EPP</label>
-                    <Input value={uniTipo} onChange={(e) => setUniTipo(e.target.value)} placeholder="Ej. Botas de seguridad, delantal..." required />
+
+                  <div className="space-y-2">
+                    {uniItems.map((it, idx) => (
+                      <div key={idx} className="grid items-end gap-2 rounded-xl border border-slate-200 bg-white p-2.5 sm:grid-cols-12 dark:border-slate-800 dark:bg-[#0F172A]">
+                        <div className="sm:col-span-5">
+                          <label className="mb-0.5 block text-[11px] text-slate-500">Prenda / EPP (catálogo)</label>
+                          <Select
+                            value={it.tipo_epp}
+                            onChange={(e) =>
+                              setUniItems((prev) => prev.map((x, i) => (i === idx ? { ...x, tipo_epp: e.target.value } : x)))
+                            }
+                            className="w-full text-xs"
+                          >
+                            {UNIFORM_CATALOG.map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
+                          </Select>
+                          {it.tipo_epp === 'Otro (especificar)' && (
+                            <Input
+                              className="mt-1.5 text-xs"
+                              placeholder="Especificar prenda..."
+                              value={it.otro}
+                              onChange={(e) =>
+                                setUniItems((prev) => prev.map((x, i) => (i === idx ? { ...x, otro: e.target.value } : x)))
+                              }
+                              required
+                            />
+                          )}
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="mb-0.5 block text-[11px] text-slate-500">Talle (opcional)</label>
+                          <Select
+                            value={it.talle}
+                            onChange={(e) =>
+                              setUniItems((prev) => prev.map((x, i) => (i === idx ? { ...x, talle: e.target.value } : x)))
+                            }
+                            className="w-full text-xs"
+                          >
+                            {UNIFORM_SIZES.map((sz) => (
+                              <option key={sz || 'none'} value={sz}>{sz || 'Sin talle'}</option>
+                            ))}
+                          </Select>
+                        </div>
+                        <div className="sm:col-span-2">
+                          <label className="mb-0.5 block text-[11px] text-slate-500">Cant.</label>
+                          <Input
+                            type="number"
+                            min={1}
+                            max={20}
+                            value={it.cantidad}
+                            onChange={(e) =>
+                              setUniItems((prev) => prev.map((x, i) => (i === idx ? { ...x, cantidad: Number(e.target.value) } : x)))
+                            }
+                            required
+                          />
+                        </div>
+                        <div className="flex justify-end sm:col-span-2">
+                          {uniItems.length > 1 && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setUniItems((prev) => prev.filter((_, i) => i !== idx))}
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs text-slate-500">Cant.</label>
-                    <Input type="number" min={1} max={20} value={uniCant} onChange={(e) => setUniCant(Number(e.target.value))} required />
-                  </div>
-                  <div className="flex items-end sm:col-span-2">
-                    <Button type="submit" size="sm" className="w-full">
-                      <Plus className="h-3.5 w-3.5" /> Registrar
+
+                  <div className="flex justify-end">
+                    <Button type="submit" size="sm" disabled={savingUni}>
+                      <Plus className="h-3.5 w-3.5" />{' '}
+                      {savingUni ? 'Guardando...' : `Registrar entrega (${uniItems.length} ítem${uniItems.length > 1 ? 's' : ''})`}
                     </Button>
                   </div>
                 </form>
@@ -1318,12 +1561,30 @@ export function EmployeesPage({
                     Sin entregas de uniformes o EPP registradas todavía.
                   </div>
                 ) : (
-                  <div className="space-y-2">
-                    {uniforms.map((u) => (
-                      <div key={u.id} className="flex items-center justify-between rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
-                        <div>
-                          <span className="font-semibold text-slate-900 dark:text-white">{u.cantidad} × {u.tipo_epp}</span>
-                          <div className="text-[11px] text-slate-500">Fecha: {formatDateAR(u.fecha)} · Por: {u.registrado_por}</div>
+                  <div className="space-y-2.5">
+                    {Object.entries(
+                      uniforms.reduce<Record<string, any[]>>((acc, u) => {
+                        const k = u.fecha || 'Sin fecha';
+                        (acc[k] ||= []).push(u);
+                        return acc;
+                      }, {})
+                    ).map(([fechaGrp, list]) => (
+                      <div key={fechaGrp} className="rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+                        <div className="mb-1.5 flex items-center justify-between border-b border-slate-100 pb-1.5 dark:border-slate-800">
+                          <span className="font-bold text-slate-800 dark:text-slate-100">
+                            Entrega {formatDateAR(fechaGrp)}
+                          </span>
+                          <Badge variant="outline">{list.length} ítem{list.length > 1 ? 's' : ''}</Badge>
+                        </div>
+                        <div className="space-y-1">
+                          {list.map((u) => (
+                            <div key={u.id} className="flex items-center justify-between">
+                              <span className="font-medium text-slate-900 dark:text-white">
+                                {u.cantidad} × {u.tipo_epp}
+                              </span>
+                              <span className="text-[11px] text-slate-400">Por: {u.registrado_por}</span>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     ))}

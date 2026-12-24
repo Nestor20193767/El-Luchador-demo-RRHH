@@ -325,6 +325,70 @@ def create_employee_uniform(emp_id: str, payload: UniformeCreate):
     return res
 
 
+class UniformeBatchItem(BaseModel):
+    tipo_epp: str
+    cantidad: int = 1
+    talle: str = ""
+    observacion: str = ""
+
+
+class UniformeBatchCreate(BaseModel):
+    fecha: str
+    items: list[UniformeBatchItem]
+    usuario: str = "Administrador"
+    rol: str = "Gerente de Recursos Humanos"
+
+
+@router.post("/{emp_id}/uniforms/batch")
+def create_employee_uniforms_batch(emp_id: str, payload: UniformeBatchCreate):
+    """Registra múltiples prendas/EPP en una misma fecha (entrega completa de uniforme)."""
+    _ensure_legajo_tables()
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Agrega al menos una prenda para registrar.")
+    created = []
+    db = SessionLocal()
+    try:
+        for it in payload.items:
+            label = it.tipo_epp.strip()
+            if not label:
+                continue
+            if it.talle.strip():
+                label = f"{label} · Talle {it.talle.strip()}"
+            if it.observacion.strip():
+                label = f"{label} ({it.observacion.strip()})"
+            rec = LegajoUniformeSQL(
+                employee_id=emp_id,
+                fecha=payload.fecha,
+                tipo_epp=label[:120],
+                cantidad=max(1, int(it.cantidad or 1)),
+                registrado_por=payload.usuario,
+            )
+            db.add(rec)
+            db.flush()
+            created.append(
+                {
+                    "id": rec.id,
+                    "fecha": rec.fecha,
+                    "tipo_epp": rec.tipo_epp,
+                    "cantidad": rec.cantidad,
+                    "registrado_por": rec.registrado_por,
+                }
+            )
+        db.commit()
+    finally:
+        db.close()
+
+    resumen = ", ".join(f"{c['cantidad']}x {c['tipo_epp']}" for c in created)
+    rrhh.store.add_audit(
+        usuario=payload.usuario,
+        rol=payload.rol,
+        accion="ENTREGA_UNIFORME_LOTE",
+        entidad=emp_id,
+        detalle=f"Entrega {payload.fecha}: {resumen}",
+    )
+    return {"items": created, "cantidad_registros": len(created)}
+
+
 @router.get("/{emp_id}/history")
 def list_employee_history(emp_id: str):
     _ensure_legajo_tables()

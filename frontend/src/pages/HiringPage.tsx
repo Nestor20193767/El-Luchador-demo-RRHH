@@ -19,11 +19,15 @@ export function HiringPage({
   const [tab, setTab] = useState<'alta' | 'baja' | 'historial'>('alta');
 
   // Form Alta (Contratar)
-  const [nombre, setNombre] = useState('');
+  const [nombres, setNombres] = useState('');
+  const [apellidos, setApellidos] = useState('');
+  const [apodo, setApodo] = useState('');
   const [dni, setDni] = useState('');
   const [cuil, setCuil] = useState('');
+  const [fechaNacimiento, setFechaNacimiento] = useState('');
   const [celular, setCelular] = useState('');
   const [local, setLocal] = useState('Entrada');
+  const [sucursalesAdicionales, setSucursalesAdicionales] = useState<string[]>([]);
   const [unidad, setUnidad] = useState('Carnicería');
   const [rol, setRol] = useState('');
   const [mensualArs, setMensualArs] = useState('1400000');
@@ -31,6 +35,11 @@ export function HiringPage({
   const [experiencia, setExperiencia] = useState('');
   const [actividades, setActividades] = useState('');
   const [savingAlta, setSavingAlta] = useState(false);
+  const ALL_BRANCHES = ['Entrada', 'Savio', 'Ruta 26', 'Colectora'];
+  const toggleExtraBranch = (b: string) => {
+    if (b === local) return;
+    setSucursalesAdicionales((prev) => (prev.includes(b) ? prev.filter((x) => x !== b) : [...prev, b]));
+  };
 
   // Form Baja (Despedir / Desvincular)
   const activeEmployees = useMemo(
@@ -95,15 +104,21 @@ export function HiringPage({
 
   const handleHire = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nombre.trim()) return;
+    const fullName = `${nombres.trim()} ${apellidos.trim()}`.trim();
+    if (!fullName) return;
     setSavingAlta(true);
     try {
       const res = await api.hireEmployee({
-        nombre,
+        nombre: fullName,
+        nombres: nombres.trim(),
+        apellidos: apellidos.trim(),
+        apodo: apodo.trim(),
         dni,
         cuil,
+        fecha_nacimiento: fechaNacimiento || null,
         celular,
         local,
+        sucursales_adicionales: sucursalesAdicionales.filter((b) => b !== local),
         unidad_negocio: unidad,
         rol: rol || 'Operario',
         mensual_ars: Number(mensualArs) || 0,
@@ -113,10 +128,14 @@ export function HiringPage({
         rol_usuario: filters.role,
       });
       toast.success(`Alta registrada: ${res.employee.nombre} (${res.employee.id})`);
-      setNombre('');
+      setNombres('');
+      setApellidos('');
+      setApodo('');
       setDni('');
       setCuil('');
+      setFechaNacimiento('');
       setCelular('');
+      setSucursalesAdicionales([]);
       setRol('');
       setExperiencia('');
       setActividades('');
@@ -224,8 +243,16 @@ export function HiringPage({
           <form onSubmit={handleHire} className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Nombre y Apellido *</label>
-                <Input value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Juan Pérez" required />
+                <label className="mb-1 block text-xs font-medium text-slate-500">Nombres (según DNI) *</label>
+                <Input value={nombres} onChange={(e) => setNombres(e.target.value)} placeholder="Ej. Rubén Sebastián" required />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Apellidos (según DNI) *</label>
+                <Input value={apellidos} onChange={(e) => setApellidos(e.target.value)} placeholder="Ej. Pérez" required />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Apodo / Cómo le dicen (opcional)</label>
+                <Input value={apodo} onChange={(e) => setApodo(e.target.value)} placeholder="Ej. Seba, Nico..." />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">DNI</label>
@@ -236,10 +263,22 @@ export function HiringPage({
                 <Input value={cuil} onChange={(e) => setCuil(e.target.value)} placeholder="20-XXXXXXXX-X" />
               </div>
               <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Fecha de Nacimiento (para cumpleaños)</label>
+                <Input type="date" value={fechaNacimiento} onChange={(e) => setFechaNacimiento(e.target.value)} />
+              </div>
+              <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">
-                  Sucursal (Razón Social: {razonAuto})
+                  Sucursal Base (Razón Social: {razonAuto})
                 </label>
-                <Select value={local} onChange={(e) => setLocal(e.target.value)} className="w-full">
+                <Select
+                  value={local}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setLocal(next);
+                    setSucursalesAdicionales((prev) => prev.filter((x) => x !== next));
+                  }}
+                  className="w-full"
+                >
                   <option value="Entrada">Entrada (Misión)</option>
                   <option value="Savio">Savio (Misión)</option>
                   <option value="Ruta 26">Ruta 26 (Il Comendatori)</option>
@@ -254,12 +293,30 @@ export function HiringPage({
                   <option value="Cajas / Facturación">Cajas / Facturación</option>
                   <option value="Fiambrería">Fiambrería</option>
                   <option value="Producción / Avícola">Producción / Avícola</option>
-                  <option value="Administración">Administración</option>
+                  <option value="Almacén">Almacén</option>
+                  <option value="Mantenimiento">Mantenimiento</option>
+                  <option value="Reparto / Logística">Reparto / Logística</option>
+                  <option value="Administración y Dirección">Administración y Dirección</option>
                 </Select>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Puesto / Rol</label>
-                <Input value={rol} onChange={(e) => setRol(e.target.value)} placeholder="Ej. Cortador, Cajera" />
+                <Input
+                  list="roles-sugeridos-alta"
+                  value={rol}
+                  onChange={(e) => setRol(e.target.value)}
+                  placeholder="Ej. Repartidor, Mantenimiento, Cortador..."
+                />
+                <datalist id="roles-sugeridos-alta">
+                  <option value="Repartidor" />
+                  <option value="Técnico de Mantenimiento" />
+                  <option value="Cortador" />
+                  <option value="Cajera / Cajero" />
+                  <option value="Verdulero" />
+                  <option value="Fiambrero" />
+                  <option value="Repositor" />
+                  <option value="Encargado de Sucursal" />
+                </datalist>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Sueldo Mensual Ref. (ARS)</label>
@@ -272,6 +329,54 @@ export function HiringPage({
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Celular</label>
                 <Input value={celular} onChange={(e) => setCelular(e.target.value)} placeholder="+54 9 11..." />
+              </div>
+            </div>
+
+            {/* Cobertura Multisucursal (ej. Repartidor / Mantenimiento) */}
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    ¿Trabaja en más de una sucursal? (Opcional — Multisucursal)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Su sueldo y SAC imputan solo a la Sucursal Base ({local}), pero aparecerá en las demás sucursales seleccionadas.
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    const others = ALL_BRANCHES.filter((b) => b !== local);
+                    setSucursalesAdicionales((prev) => (prev.length === others.length ? [] : others));
+                  }}
+                >
+                  {sucursalesAdicionales.length === ALL_BRANCHES.length - 1 ? 'Solo sucursal base' : 'Todas las sucursales'}
+                </Button>
+              </div>
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {ALL_BRANCHES.map((b) => {
+                  const isBase = b === local;
+                  const active = isBase || sucursalesAdicionales.includes(b);
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      disabled={isBase}
+                      onClick={() => toggleExtraBranch(b)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        isBase
+                          ? 'bg-blue-600 text-white cursor-default'
+                          : active
+                          ? 'bg-emerald-600 text-white cursor-pointer'
+                          : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 cursor-pointer'
+                      }`}
+                    >
+                      {isBase ? `★ ${b} (Base)` : active ? `✓ ${b}` : `+ ${b}`}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -301,7 +406,7 @@ export function HiringPage({
             </div>
 
             <div className="flex justify-end">
-              <Button type="submit" disabled={savingAlta || !nombre.trim()}>
+              <Button type="submit" disabled={savingAlta || (!nombres.trim() && !apellidos.trim())}>
                 <UserPlus className="mr-1.5 h-4 w-4" />
                 {savingAlta ? 'Registrando alta...' : 'Confirmar Contratación'}
               </Button>

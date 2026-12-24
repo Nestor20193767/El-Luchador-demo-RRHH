@@ -62,6 +62,8 @@ UNIDADES_NEGOCIO = [
     "Producción / Avícola",
     "Almacén",
     "Administración y Dirección",
+    "Mantenimiento",
+    "Reparto / Logística",
 ]
 
 DOTACION_MINIMA_DEFECTO = {
@@ -72,7 +74,22 @@ DOTACION_MINIMA_DEFECTO = {
     "Producción / Avícola": 1,
     "Almacén": 1,
     "Administración y Dirección": 1,
+    "Mantenimiento": 1,
+    "Reparto / Logística": 1,
 }
+
+UNIFORMES_CATALOGO_DEFECTO = [
+    "Pantalón",
+    "Remera",
+    "Chomba",
+    "Buzo / Campera",
+    "Delantal",
+    "Campera térmica",
+    "Calzado de seguridad / Botas",
+    "Guantes de corte / EPP",
+    "Cofia / Gorra",
+    "Otro (especificar)",
+]
 
 MESES = [
     "Enero", "Febrero", "Marzo", "Abril",

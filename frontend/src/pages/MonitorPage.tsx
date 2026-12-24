@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Activity, AlertTriangle, Clock, EyeOff } from 'lucide-react';
+import { Activity, AlertTriangle, Clock, EyeOff, FileUp } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -15,7 +15,8 @@ import {
 import { api } from '../lib/api';
 import type { GlobalFilters } from '../types/rrhh';
 import { DocumentationPanel } from '../components/DocumentationPanel';
-import { Badge, Card, Skeleton, Input } from '../components/ui/primitives';
+import { BulkDocumentUploadModal } from '../components/BulkDocumentUploadModal';
+import { Badge, Button, Card, Skeleton, Input } from '../components/ui/primitives';
 
 export function MonitorPage({
   filters,
@@ -34,6 +35,8 @@ export function MonitorPage({
   const showAbsence = section === 'absence';
   const [mes,setMes]=useState('');
   const [site,setSite]=useState<any[]>([]);
+  const [bulkOpen,setBulkOpen]=useState(false);
+  const [docRev,setDocRev]=useState(0);
   useEffect(()=>{if(!showAbsence) api.getSiteExpirations().then(r=>setSite(r.items)).catch(()=>setSite([]))},[showAbsence]);
 
   useEffect(() => {
@@ -85,7 +88,24 @@ export function MonitorPage({
             {showAbsence ? "Ranking con registros reales, motivos separados y comparación por sucursal." : "Control documental independiente de vacaciones y ausencias."}
           </p>
         </div>
+        {!showAbsence && !anonymize && (
+          <Button size="sm" onClick={() => setBulkOpen(true)}>
+            <FileUp className="h-4 w-4" /> Carga masiva de archivos (Libretas / DNI)
+          </Button>
+        )}
       </div>
+
+      {!showAbsence && (
+        <BulkDocumentUploadModal
+          open={bulkOpen}
+          onClose={() => setBulkOpen(false)}
+          role={filters.role}
+          onUploaded={() => {
+            setDocRev((v) => v + 1);
+            onDataChanged?.();
+          }}
+        />
+      )}
 
       {showAbsence && <>
       <div className="flex items-center gap-2"><span className="text-xs text-slate-500">Filtrar mes:</span><Input type="month" value={mes} onChange={e=>setMes(e.target.value)} className="w-40"/><button className="text-xs text-blue-600" onClick={()=>setMes('')}>Todos los meses</button><Badge variant={hasAbsenceHistory?"success":"warning"}>{hasAbsenceHistory?"Datos registrados (sin simulaciones)":"Sin registros reales en el período"}</Badge></div>
@@ -219,7 +239,7 @@ export function MonitorPage({
       </>}
       {!showAbsence && <>
       {site.filter(r=>filters.local==='Todas'||r.local===filters.local).length>0&&<Card className="p-4"><h3 className="font-bold text-sm">Vencimientos por sucursal</h3>{site.filter(r=>(filters.local==='Todas'||r.local===filters.local)&&(filters.razon_social==='Todas'||filters.razon_social==='Misión'&&['Entrada','Savio'].includes(r.local)||filters.razon_social==='Il Comendatori'&&['Ruta 26','Colectora'].includes(r.local))).map(r=><p className="text-xs py-1" key={r.local+r.control}>{r.local} · {r.control}: {r.fecha_vencimiento}{r.precision==='mes'?' (día pendiente)':''}</p>)}</Card>}
-      <DocumentationPanel filters={filters} anonymize={anonymize} onDataChanged={onDataChanged}/>
+      <DocumentationPanel key={docRev} filters={filters} anonymize={anonymize} onDataChanged={onDataChanged}/>
       </>}
     </motion.div>
   );

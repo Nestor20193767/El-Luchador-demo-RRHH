@@ -228,25 +228,181 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
         </table></div>
       </Card>
       <Card className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 font-bold"><CalendarDays className="h-4 w-4 text-blue-500"/> Detalle de provisión</h3>
-          <div className="flex flex-wrap gap-2">
-            <Select aria-label="Sucursal del detalle" value={branch} disabled={busy} onChange={e=>choose(e.target.value,concept)}>{branches.map(b=><option key={b}>{b}</option>)}</Select>
-            <Select aria-label="Concepto del detalle" value={concept} disabled={busy} onChange={e=>choose(branch,e.target.value as TrackingConcept)}>{keys.map(c=><option key={c} value={c}>{concepts[c]}</option>)}</Select>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-2 font-bold">
+              <CalendarDays className="h-4 w-4 text-blue-500"/> Detalle de provisión · {branch} · {concepts[concept]}
+              <InfoTip
+                title="Detalle diario de tu reserva"
+                text="Elegí la sucursal y el concepto con los botones de abajo. La tarjeta verde te dice exactamente cuánto te falta depositar HOY en Mercado Pago para ir al día."
+                align="left"
+                position="bottom"
+              />
+            </h3>
+            <p className="text-xs text-slate-500">Azul: Misión (Entrada, Savio) · Naranja: Il Comendatori (Ruta 26, Colectora)</p>
           </div>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+
+        {/* Selectores visuales tipo píldora para Sucursal y Concepto */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-900/50">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] font-bold uppercase text-slate-400">Sucursal:</span>
+            {branches.map(b=>{
+              const isMision=owner[b]==='Misión';
+              const active=b===branch;
+              return (
+                <button
+                  key={b}
+                  type="button"
+                  disabled={busy}
+                  onClick={()=>choose(b,concept)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                    active
+                      ? isMision
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'bg-orange-600 text-white shadow-xs'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {b}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-[11px] font-bold uppercase text-slate-400">Concepto:</span>
+            {keys.map(c=>{
+              const active=c===concept;
+              const isSac=c==='sac';
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  disabled={busy}
+                  onClick={()=>choose(branch,c)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                    active
+                      ? isSac
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-blue-600 text-white shadow-xs'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {isSac ? '★ Aguinaldo (SAC)' : concepts[c]}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Hero de Acción del Día (3 tarjetas protagonistas) */}
+        {(() => {
+          const pct = selected.meta_mes && selected.meta_mes > 0
+            ? Math.min(100, Math.max(0, Math.round((selected.saldo_reserva / selected.meta_mes) * 100)))
+            : 0;
+          const faltaHoy = selected.sugerido_restante ?? 0;
+          const alDia = (selected.pendiente ?? 0) <= 0 && selected.objetivo != null;
+          return (
+            <div className="mt-4 grid gap-3 lg:grid-cols-3">
+              <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/[0.08] p-4">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                    Por ahorrar hoy ({dateAR(data.corte)})
+                  </span>
+                  <InfoTip
+                    title="Ahorro sugerido para hoy"
+                    text="Es el monto exacto que falta separar hoy en Mercado Pago para ir al día con la meta mensual fijada (descuenta lo que ya cargaste hoy)."
+                    align="left"
+                  />
+                </div>
+                <p className="mt-1.5 text-2xl font-extrabold text-emerald-700 dark:text-emerald-300">
+                  <Money value={selected.sugerido_restante} />
+                </p>
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
+                    Cuota del día: {cash(selected.dias.find(d=>d.fecha===data.corte)?.meta)}
+                  </span>
+                  {faltaHoy > 0 && (
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onClick={()=>{
+                        setKind('ahorro');
+                        setMovementDate(data.corte);
+                        setAmount((faltaHoy / 100).toFixed(2).replace('.', ','));
+                        setNote(`Ahorro diario ${concepts[concept]} ${branch} (${dateAR(data.corte)})`);
+                        toast.info('Importe sugerido pre-cargado en el formulario de movimiento abajo.');
+                      }}
+                    >
+                      <Plus className="h-3.5 w-3.5"/> Cargar ahorro de hoy
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-blue-500/30 bg-blue-500/[0.06] p-4">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                    Saldo acumulado en reserva
+                  </span>
+                  <InfoTip
+                    title="Saldo real registrado"
+                    text="Suma de ahorros registrados menos pagos y retiros cargados en esta reserva. La barra muestra el avance respecto a la meta mensual."
+                    align="center"
+                  />
+                </div>
+                <p className="mt-1.5 text-2xl font-extrabold text-blue-700 dark:text-blue-300">
+                  <Money value={selected.saldo_reserva} />
+                </p>
+                <div className="mt-2">
+                  <div className="mb-1 flex justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                    <span>Avance meta mensual ({pct}%)</span>
+                    <span className="font-mono">{cash(selected.meta_mes)}</span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                    <div className="h-full rounded-full bg-blue-600 transition-all" style={{ width: `${pct}%` }} />
+                  </div>
+                </div>
+              </div>
+
+              <div className={`rounded-2xl border p-4 ${alDia ? 'border-emerald-500/30 bg-emerald-500/[0.04]' : 'border-amber-500/40 bg-amber-500/[0.08]'}`}>
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-bold uppercase tracking-wide text-slate-700 dark:text-slate-200">
+                    Estado al corte
+                  </span>
+                  <InfoTip
+                    title="Faltante o excedente acumulado"
+                    text="Compara lo que deberías llevar ahorrado hasta hoy contra tu saldo registrado. Si dice Al día o Excedente, vas sobrada."
+                    align="right"
+                  />
+                </div>
+                <p className={`mt-1.5 text-2xl font-extrabold ${alDia ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-300'}`}>
+                  {alDia ? 'Al día' : <Money value={selected.pendiente} />}
+                </p>
+                <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-400">
+                  {selected.objetivo
+                    ? `Meta acumulada al corte: ${cash(selected.meta_acumulada)} · Excedente: ${cash(selected.excedente)}`
+                    : 'Aún no fijaste la meta de este mes (fijala en el bloque de abajo).'}
+                </p>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Métricas secundarias con InfoTip */}
+        <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
           {[
-            ['Meta mensual fijada',selected.meta_mes,'Referencia actual: '+cash(selected.referencia.centavos)],
-            ['Meta acumulada al corte',selected.meta_acumulada,selected.inicio_seguimiento?'Desde '+selected.inicio_seguimiento+' · solo metas fijadas':'Sin metas fijadas'],
-            ['Saldo reservado registrado',selected.saldo_reserva,'Ahorros menos retiros y pagos'],
-            ['Ahorro pendiente al corte',selected.pendiente,'Excedente: '+cash(selected.excedente)],
-            ['Objetivo de hoy / día de corte',selected.dias.find(d=>d.fecha===data.corte)?.meta,'Importe del día según meta mensual'],
-            ['Sugerido al inicio del día',selected.sugerido_inicio,'Incluye faltantes anteriores'],
-            ['Por ahorrar todavía al corte',selected.sugerido_restante,'Descuenta los movimientos del día'],
-            ['Pagos realizados con reserva',selected.pagos_acumulados,'No se descuentan dos veces del objetivo'],
-          ].map(([title,value,detail])=><div key={String(title)} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-            <p className="text-xs text-slate-500">{title}</p><p className="mt-1 text-lg font-bold text-blue-600 dark:text-blue-400"><Money value={value as number|null|undefined}/></p><p className="mt-1 text-xs text-slate-500">{detail}</p>
+            ['Meta mensual fijada',selected.meta_mes,'Referencia actual: '+cash(selected.referencia.centavos),'Objetivo total del mes congelado al fijar la meta.'],
+            ['Sugerido al inicio del día',selected.sugerido_inicio,'Incluye faltantes anteriores','Lo que había que juntar al arrancar hoy (cuota del día + atraso previo).'],
+            ['Objetivo del día de corte',selected.dias.find(d=>d.fecha===data.corte)?.meta,'Importe diario de la meta mensual','Cuota diaria uniforme desde el día 1 hasta la fecha límite elegida.'],
+            ['Pagos con reserva',selected.pagos_acumulados,'No se descuentan dos veces del objetivo','Pagos efectivos ya realizados usando fondos de esta reserva (ej. pago de aguinaldo).'],
+          ].map(([title,value,detail,tip])=><div key={String(title)} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+            <div className="flex items-center justify-between gap-1">
+              <p className="text-xs text-slate-500">{title}</p>
+              <InfoTip title={String(title)} text={String(tip)} align="right"/>
+            </div>
+            <p className="mt-1 text-base font-bold text-slate-900 dark:text-white"><Money value={value as number|null|undefined}/></p>
+            <p className="mt-0.5 text-[11px] text-slate-500">{detail}</p>
           </div>)}
         </div>
         <div className="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-800">

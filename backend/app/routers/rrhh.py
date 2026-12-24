@@ -61,6 +61,26 @@ def get_all_employees() -> list[dict[str, Any]]:
         item.setdefault("franco_fijo", "")
         item.setdefault("email", "")
         item.setdefault("letra_balanza", "")
+        item.setdefault("apodo", "")
+        raw_extra = item.get("sucursales_adicionales")
+        if isinstance(raw_extra, list):
+            item["sucursales_adicionales"] = [
+                str(s).strip() for s in raw_extra if str(s).strip() and str(s).strip() != item.get("local")
+            ]
+        else:
+            item["sucursales_adicionales"] = []
+        # Identidad estructurada: nombres y apellidos separados
+        if not item.get("nombres") or not item.get("apellidos"):
+            full_n = str(item.get("nombre") or "").strip()
+            parts = full_n.split()
+            if len(parts) >= 2:
+                item.setdefault("nombres", " ".join(parts[:-1]))
+                item.setdefault("apellidos", parts[-1])
+            else:
+                item.setdefault("nombres", full_n)
+                item.setdefault("apellidos", "")
+        else:
+            item["nombre"] = f"{str(item['nombres']).strip()} {str(item['apellidos']).strip()}".strip()
         n_low = norm(item.get("nombre", ""))
         default_val = (
             "Sin identificar"
@@ -89,7 +109,11 @@ def filter_employees(
     if razon_social and razon_social != "Todas":
         res = [e for e in res if e["razon_social"] == razon_social]
     if local and local != "Todas":
-        res = [e for e in res if e["local"] == local]
+        res = [
+            e
+            for e in res
+            if e["local"] == local or local in (e.get("sucursales_adicionales") or [])
+        ]
     if unidad and unidad != "Todas":
         res = [e for e in res if e["unidad_negocio"] == unidad]
     if situacion_registral and situacion_registral not in ("Todas", "Todos"):
@@ -104,6 +128,10 @@ def filter_employees(
             e
             for e in res
             if q in norm(e["nombre"])
+            or q in norm(e.get("nombres", ""))
+            or q in norm(e.get("apellidos", ""))
+            or q in norm(e.get("apodo", ""))
+            or q in norm(e.get("nombre_oficial", ""))
             or q in norm(e["id"])
             or q in norm(e["dni"])
             or q in norm(e["rol"])
@@ -801,8 +829,42 @@ def get_kpis(
             }
         )
 
+    # Cumpleaños del mes actual (para widget en Resumen Ejecutivo)
+    cumpleanos_mes = []
+    sin_fecha_nacimiento = 0
+    for e in active_emps:
+        fn = str(e.get("fecha_nacimiento") or "").strip()
+        if not fn or len(fn) < 10:
+            sin_fecha_nacimiento += 1
+            continue
+        try:
+            bdate = date.fromisoformat(fn[:10])
+        except ValueError:
+            sin_fecha_nacimiento += 1
+            continue
+        if bdate.month == hoy.month:
+            delta = bdate.day - hoy.day
+            cumpleanos_mes.append(
+                {
+                    "id": e["id"],
+                    "nombre": e["nombre"],
+                    "apodo": e.get("apodo") or "",
+                    "local": e["local"],
+                    "razon_social": e.get("razon_social", ""),
+                    "fecha_nacimiento": fn[:10],
+                    "dia": bdate.day,
+                    "mes": bdate.month,
+                    "es_hoy": delta == 0,
+                    "dias_faltantes": delta,
+                    "edad_que_cumple": max(0, hoy.year - bdate.year),
+                }
+            )
+    cumpleanos_mes.sort(key=lambda x: (x["dia"], x["nombre"]))
+
     return {
         "headcount": headcount,
+        "cumpleanos_mes": cumpleanos_mes,
+        "sin_fecha_nacimiento": sin_fecha_nacimiento,
         "edad_promedio": round(sum(edades) / len(edades), 1) if edades else None,
         "antiguedad_promedio": round(sum(antiguedades) / len(antiguedades), 1) if antiguedades else None,
         "masa_salarial_mensual": masa_mensual,
@@ -1775,10 +1837,27 @@ def get_productivity(local: Optional[str] = None):
 @router.post("/employees")
 def hire_employee(payload: dict[str, Any]):
     """Contrata (da de alta) un nuevo trabajador y lo suma al padrón activo."""
+    nombres = str(payload.get("nombres", "")).strip()
+    apellidos = str(payload.get("apellidos", "")).strip()
+    apodo = str(payload.get("apodo", "")).strip()
     nombre = str(payload.get("nombre", "")).strip()
+    if nombres or apellidos:
+        nombre = f"{nombres} {apellidos}".strip()
+    elif nombre:
+        parts = nombre.split()
+        nombres = " ".join(parts[:-1]) if len(parts) >= 2 else nombre
+        apellidos = parts[-1] if len(parts) >= 2 else ""
     local = str(payload.get("local", "Entrada")).strip()
     if not nombre:
         raise HTTPException(status_code=400, detail="El nombre del trabajador es obligatorio.")
+
+    extra_raw = payload.get("sucursales_adicionales") or []
+    if isinstance(extra_raw, list):
+        sucursales_adicionales = [
+            str(s).strip() for s in extra_raw if str(s).strip() and str(s).strip() != local
+        ]
+    else:
+        sucursales_adicionales = []
 
     razon_by_local = {
         "Entrada": ("Misión", "Sucursal 1", "S1"),
@@ -1810,6 +1889,9 @@ def hire_employee(payload: dict[str, Any]):
     new_emp: dict[str, Any] = {
         "id": new_id,
         "nombre": nombre,
+        "nombres": nombres,
+        "apellidos": apellidos,
+        "apodo": apodo,
         "nombre_oficial": str(payload.get("nombre_oficial") or nombre).strip(),
         "dni": str(payload.get("dni") or "Sin registrar").strip(),
         "cuil": str(payload.get("cuil") or "").strip(),
@@ -1818,6 +1900,7 @@ def hire_employee(payload: dict[str, Any]):
         "razon_social": razon_social,
         "sucursal": sucursal_lbl,
         "local": local,
+        "sucursales_adicionales": sucursales_adicionales,
         "unidad_negocio": str(payload.get("unidad_negocio") or "Carnicería").strip(),
         "rol": str(payload.get("rol") or "Operario").strip(),
         "puesto_ficha": str(payload.get("puesto_ficha") or payload.get("rol") or "Operario").strip(),
@@ -1845,12 +1928,13 @@ def hire_employee(payload: dict[str, Any]):
 
     hired_list = store.data.setdefault("hired_employees", [])
     hired_list.append(new_emp)
-    store.log_audit(
+    store.add_audit(
         usuario=str(payload.get("usuario") or "Administrador"),
         rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
-        modulo="Altas & Bajas",
         accion="ALTA_TRABAJADOR",
-        detalle=f"Contratación de {nombre} ({new_id}) en {local} ({razon_social}) — {new_emp['rol']}.",
+        entidad=new_id,
+        detalle=f"Contratación de {nombre} ({new_id}) en {local} ({razon_social}) — {new_emp['rol']}"
+        + (f" · Multisucursal: {', '.join(sucursales_adicionales)}" if sucursales_adicionales else ""),
     )
     store.save()
     return {"ok": True, "employee": get_employee(new_id)}
@@ -1929,6 +2013,10 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
 
     allowed = [
         "nombre",
+        "nombres",
+        "apellidos",
+        "apodo",
+        "sucursales_adicionales",
         "dni",
         "cuil",
         "fecha_nacimiento",
@@ -2015,6 +2103,11 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
             "Depósito / Logística",
             "Administración / Encargado",
             "Limpieza / Mantenimiento",
+            "Producción / Avícola",
+            "Almacén",
+            "Administración y Dirección",
+            "Mantenimiento",
+            "Reparto / Logística",
         },
         "letra_balanza": {"", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"},
         "estado_laboral": {"Activo", "Desvinculado", "Licencia"},
