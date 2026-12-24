@@ -41,6 +41,10 @@ function guessEmployeeId(filename: string, employees: Employee[]): string {
     const anyE = e as any;
     const tokens = [
       ...normalizeText(e.nombre).split(' '),
+      ...normalizeText(anyE.primer_nombre || '').split(' '),
+      ...normalizeText(anyE.segundo_nombre || '').split(' '),
+      ...normalizeText(anyE.primer_apellido || '').split(' '),
+      ...normalizeText(anyE.segundo_apellido || '').split(' '),
       ...normalizeText(anyE.apellidos || '').split(' '),
       ...normalizeText(anyE.apodo || '').split(' '),
     ].filter((t) => t.length >= 3);

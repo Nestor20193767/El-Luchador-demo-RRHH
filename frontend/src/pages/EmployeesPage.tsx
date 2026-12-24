@@ -93,6 +93,10 @@ export function EmployeesPage({
     email: '',
     letra_balanza: '',
     nombre: '',
+    primer_nombre: '',
+    segundo_nombre: '',
+    primer_apellido: '',
+    segundo_apellido: '',
     nombres: '',
     apellidos: '',
     apodo: '',
@@ -226,6 +230,10 @@ export function EmployeesPage({
         email: sAny.email || '',
         letra_balanza: sAny.letra_balanza || '',
         nombre: selected.nombre || '',
+        primer_nombre: sAny.primer_nombre || selected.nombre?.split(' ')[0] || '',
+        segundo_nombre: sAny.segundo_nombre || '',
+        primer_apellido: sAny.primer_apellido || (selected.nombre?.includes(' ') ? selected.nombre.split(' ').slice(-1)[0] : '') || '',
+        segundo_apellido: sAny.segundo_apellido || '',
         nombres: sAny.nombres || selected.nombre?.split(' ').slice(0, -1).join(' ') || selected.nombre || '',
         apellidos: sAny.apellidos || (selected.nombre?.includes(' ') ? selected.nombre.split(' ').slice(-1)[0] : '') || '',
         apodo: sAny.apodo || '',
@@ -602,42 +610,51 @@ export function EmployeesPage({
             {/* TAB 1: PERSONALES (EDICIÓN COMPLETA) */}
             {activeTab === 'personales' && (
               <div className="space-y-4">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Nombres (según DNI)</label>
-                    <Input
-                      value={profileForm.nombres}
-                      onChange={(e) =>
-                        setProfileForm({
-                          ...profileForm,
-                          nombres: e.target.value,
-                          nombre: `${e.target.value} ${profileForm.apellidos}`.trim(),
-                        })
-                      }
-                      placeholder="Ej. Rubén Sebastián"
-                    />
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                  <div className="mb-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                    Nombres y Apellidos (1 o 2 nombres · 1 o 2 apellidos)
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Apellidos (según DNI)</label>
-                    <Input
-                      value={profileForm.apellidos}
-                      onChange={(e) =>
-                        setProfileForm({
-                          ...profileForm,
-                          apellidos: e.target.value,
-                          nombre: `${profileForm.nombres} ${e.target.value}`.trim(),
-                        })
-                      }
-                      placeholder="Ej. Pérez"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Apodo / Cómo le dicen</label>
-                    <Input
-                      value={profileForm.apodo}
-                      onChange={(e) => setProfileForm({ ...profileForm, apodo: e.target.value })}
-                      placeholder="Ej. Seba, Nico..."
-                    />
+                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">Primer Nombre</label>
+                      <Input
+                        value={profileForm.primer_nombre}
+                        onChange={(e) => setProfileForm({ ...profileForm, primer_nombre: e.target.value })}
+                        placeholder="Ej. Rubén"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">Segundo Nombre (opc.)</label>
+                      <Input
+                        value={profileForm.segundo_nombre}
+                        onChange={(e) => setProfileForm({ ...profileForm, segundo_nombre: e.target.value })}
+                        placeholder="Ej. Sebastián"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">Primer Apellido</label>
+                      <Input
+                        value={profileForm.primer_apellido}
+                        onChange={(e) => setProfileForm({ ...profileForm, primer_apellido: e.target.value })}
+                        placeholder="Ej. Pérez"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">Segundo Apellido (opc.)</label>
+                      <Input
+                        value={profileForm.segundo_apellido}
+                        onChange={(e) => setProfileForm({ ...profileForm, segundo_apellido: e.target.value })}
+                        placeholder="Ej. Gómez"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-medium text-slate-500">Apodo / Cómo le dicen</label>
+                      <Input
+                        value={profileForm.apodo}
+                        onChange={(e) => setProfileForm({ ...profileForm, apodo: e.target.value })}
+                        placeholder="Ej. Seba"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -774,10 +791,16 @@ export function EmployeesPage({
                     disabled={saving || savingProfile}
                     onClick={async () => {
                       if (!selected) return;
+                      const nombresJoined = `${profileForm.primer_nombre.trim()} ${profileForm.segundo_nombre.trim()}`.trim();
+                      const apellidosJoined = `${profileForm.primer_apellido.trim()} ${profileForm.segundo_apellido.trim()}`.trim();
                       await api.updateEmployeeProfile(selected.id, {
-                        nombre: `${profileForm.nombres} ${profileForm.apellidos}`.trim() || profileForm.nombre,
-                        nombres: profileForm.nombres,
-                        apellidos: profileForm.apellidos,
+                        nombre: `${nombresJoined} ${apellidosJoined}`.trim() || profileForm.nombre,
+                        primer_nombre: profileForm.primer_nombre.trim(),
+                        segundo_nombre: profileForm.segundo_nombre.trim(),
+                        primer_apellido: profileForm.primer_apellido.trim(),
+                        segundo_apellido: profileForm.segundo_apellido.trim(),
+                        nombres: nombresJoined,
+                        apellidos: apellidosJoined,
                         apodo: profileForm.apodo,
                         dni: profileForm.dni,
                         fecha_nacimiento: profileForm.fecha_nacimiento || null,

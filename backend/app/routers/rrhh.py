@@ -69,18 +69,52 @@ def get_all_employees() -> list[dict[str, Any]]:
             ]
         else:
             item["sucursales_adicionales"] = []
-        # Identidad estructurada: nombres y apellidos separados
-        if not item.get("nombres") or not item.get("apellidos"):
+        # Identidad estructurada Argentina: 1 o 2 nombres + 1 o 2 apellidos + apodo
+        pn = str(item.get("primer_nombre") or "").strip()
+        sn = str(item.get("segundo_nombre") or "").strip()
+        pa = str(item.get("primer_apellido") or "").strip()
+        sa = str(item.get("segundo_apellido") or "").strip()
+        if pn or pa:
+            item["primer_nombre"] = pn
+            item["segundo_nombre"] = sn
+            item["primer_apellido"] = pa
+            item["segundo_apellido"] = sa
+            item["nombres"] = f"{pn} {sn}".strip()
+            item["apellidos"] = f"{pa} {sa}".strip()
+            item["nombre"] = f"{item['nombres']} {item['apellidos']}".strip()
+        elif item.get("nombres") or item.get("apellidos"):
+            n_parts = str(item.get("nombres") or "").strip().split()
+            a_parts = str(item.get("apellidos") or "").strip().split()
+            item["primer_nombre"] = n_parts[0] if n_parts else ""
+            item["segundo_nombre"] = " ".join(n_parts[1:]) if len(n_parts) > 1 else ""
+            item["primer_apellido"] = a_parts[0] if a_parts else ""
+            item["segundo_apellido"] = " ".join(a_parts[1:]) if len(a_parts) > 1 else ""
+            item["nombre"] = f"{str(item.get('nombres') or '').strip()} {str(item.get('apellidos') or '').strip()}".strip()
+        else:
             full_n = str(item.get("nombre") or "").strip()
             parts = full_n.split()
-            if len(parts) >= 2:
-                item.setdefault("nombres", " ".join(parts[:-1]))
-                item.setdefault("apellidos", parts[-1])
+            if len(parts) >= 4:
+                item["primer_nombre"] = parts[0]
+                item["segundo_nombre"] = " ".join(parts[1:-2])
+                item["primer_apellido"] = parts[-2]
+                item["segundo_apellido"] = parts[-1]
+            elif len(parts) == 3:
+                item["primer_nombre"] = parts[0]
+                item["segundo_nombre"] = parts[1]
+                item["primer_apellido"] = parts[2]
+                item["segundo_apellido"] = ""
+            elif len(parts) == 2:
+                item["primer_nombre"] = parts[0]
+                item["segundo_nombre"] = ""
+                item["primer_apellido"] = parts[1]
+                item["segundo_apellido"] = ""
             else:
-                item.setdefault("nombres", full_n)
-                item.setdefault("apellidos", "")
-        else:
-            item["nombre"] = f"{str(item['nombres']).strip()} {str(item['apellidos']).strip()}".strip()
+                item["primer_nombre"] = full_n
+                item["segundo_nombre"] = ""
+                item["primer_apellido"] = ""
+                item["segundo_apellido"] = ""
+            item["nombres"] = f"{item['primer_nombre']} {item['segundo_nombre']}".strip()
+            item["apellidos"] = f"{item['primer_apellido']} {item['segundo_apellido']}".strip()
         n_low = norm(item.get("nombre", ""))
         default_val = (
             "Sin identificar"
@@ -123,21 +157,33 @@ def filter_employees(
         else:
             res = [e for e in res if e.get("situacion_registral") == situacion_registral]
     if search:
-        q = norm(search)
-        res = [
-            e
-            for e in res
-            if q in norm(e["nombre"])
-            or q in norm(e.get("nombres", ""))
-            or q in norm(e.get("apellidos", ""))
-            or q in norm(e.get("apodo", ""))
-            or q in norm(e.get("nombre_oficial", ""))
-            or q in norm(e["id"])
-            or q in norm(e["dni"])
-            or q in norm(e["rol"])
-            or q in norm(e["local"])
-            or q in norm(e["unidad_negocio"])
-        ]
+        tokens = [t for t in norm(search).split() if t]
+        if tokens:
+            def _matches_emp(e: dict[str, Any]) -> bool:
+                haystack = norm(
+                    " ".join(
+                        [
+                            str(e.get("nombre") or ""),
+                            str(e.get("primer_nombre") or ""),
+                            str(e.get("segundo_nombre") or ""),
+                            str(e.get("primer_apellido") or ""),
+                            str(e.get("segundo_apellido") or ""),
+                            str(e.get("nombres") or ""),
+                            str(e.get("apellidos") or ""),
+                            str(e.get("apodo") or ""),
+                            str(e.get("nombre_oficial") or ""),
+                            str(e.get("id") or ""),
+                            str(e.get("dni") or ""),
+                            str(e.get("rol") or ""),
+                            str(e.get("local") or ""),
+                            str(e.get("unidad_negocio") or ""),
+                            " ".join(e.get("sucursales_adicionales") or []),
+                        ]
+                    )
+                )
+                return all(tok in haystack for tok in tokens)
+
+            res = [e for e in res if _matches_emp(e)]
     return res
 
 
@@ -1837,8 +1883,12 @@ def get_productivity(local: Optional[str] = None):
 @router.post("/employees")
 def hire_employee(payload: dict[str, Any]):
     """Contrata (da de alta) un nuevo trabajador y lo suma al padrón activo."""
-    nombres = str(payload.get("nombres", "")).strip()
-    apellidos = str(payload.get("apellidos", "")).strip()
+    primer_nombre = str(payload.get("primer_nombre", "")).strip()
+    segundo_nombre = str(payload.get("segundo_nombre", "")).strip()
+    primer_apellido = str(payload.get("primer_apellido", "")).strip()
+    segundo_apellido = str(payload.get("segundo_apellido", "")).strip()
+    nombres = str(payload.get("nombres", "")).strip() or f"{primer_nombre} {segundo_nombre}".strip()
+    apellidos = str(payload.get("apellidos", "")).strip() or f"{primer_apellido} {segundo_apellido}".strip()
     apodo = str(payload.get("apodo", "")).strip()
     nombre = str(payload.get("nombre", "")).strip()
     if nombres or apellidos:
@@ -1847,6 +1897,14 @@ def hire_employee(payload: dict[str, Any]):
         parts = nombre.split()
         nombres = " ".join(parts[:-1]) if len(parts) >= 2 else nombre
         apellidos = parts[-1] if len(parts) >= 2 else ""
+    if not primer_nombre and nombres:
+        np = nombres.split()
+        primer_nombre = np[0]
+        segundo_nombre = " ".join(np[1:]) if len(np) > 1 else ""
+    if not primer_apellido and apellidos:
+        ap = apellidos.split()
+        primer_apellido = ap[0]
+        segundo_apellido = " ".join(ap[1:]) if len(ap) > 1 else ""
     local = str(payload.get("local", "Entrada")).strip()
     if not nombre:
         raise HTTPException(status_code=400, detail="El nombre del trabajador es obligatorio.")
@@ -1889,6 +1947,10 @@ def hire_employee(payload: dict[str, Any]):
     new_emp: dict[str, Any] = {
         "id": new_id,
         "nombre": nombre,
+        "primer_nombre": primer_nombre,
+        "segundo_nombre": segundo_nombre,
+        "primer_apellido": primer_apellido,
+        "segundo_apellido": segundo_apellido,
         "nombres": nombres,
         "apellidos": apellidos,
         "apodo": apodo,
@@ -2013,6 +2075,10 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
 
     allowed = [
         "nombre",
+        "primer_nombre",
+        "segundo_nombre",
+        "primer_apellido",
+        "segundo_apellido",
         "nombres",
         "apellidos",
         "apodo",
@@ -2134,6 +2200,18 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
                 updates[k] = float(val) if val not in ("", None) else None
             else:
                 updates[k] = val
+
+    # Componer nombres, apellidos y nombre completo si se editaron campos de identidad AR
+    if any(k in updates for k in ("primer_nombre", "segundo_nombre", "primer_apellido", "segundo_apellido")):
+        pn = str(updates.get("primer_nombre", emp.get("primer_nombre") or "")).strip()
+        sn = str(updates.get("segundo_nombre", emp.get("segundo_nombre") or "")).strip()
+        pa = str(updates.get("primer_apellido", emp.get("primer_apellido") or "")).strip()
+        sa = str(updates.get("segundo_apellido", emp.get("segundo_apellido") or "")).strip()
+        updates["nombres"] = f"{pn} {sn}".strip()
+        updates["apellidos"] = f"{pa} {sa}".strip()
+        composed_name = f"{updates['nombres']} {updates['apellidos']}".strip()
+        if composed_name:
+            updates["nombre"] = composed_name
 
     # Componer domicilio y contacto_emergencia si se editaron campos estructurados
     if any(k in updates for k in ("calle", "numero", "departamento", "localidad", "codigo_postal")):

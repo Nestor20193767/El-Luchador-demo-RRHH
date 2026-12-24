@@ -18,9 +18,11 @@ export function HiringPage({
 }) {
   const [tab, setTab] = useState<'alta' | 'baja' | 'historial'>('alta');
 
-  // Form Alta (Contratar)
-  const [nombres, setNombres] = useState('');
-  const [apellidos, setApellidos] = useState('');
+  // Form Alta (Contratar) — Identidad Argentina (1 o 2 nombres + 1 o 2 apellidos + apodo)
+  const [primerNombre, setPrimerNombre] = useState('');
+  const [segundoNombre, setSegundoNombre] = useState('');
+  const [primerApellido, setPrimerApellido] = useState('');
+  const [segundoApellido, setSegundoApellido] = useState('');
   const [apodo, setApodo] = useState('');
   const [dni, setDni] = useState('');
   const [cuil, setCuil] = useState('');
@@ -104,14 +106,20 @@ export function HiringPage({
 
   const handleHire = async (e: React.FormEvent) => {
     e.preventDefault();
-    const fullName = `${nombres.trim()} ${apellidos.trim()}`.trim();
+    const nombres = `${primerNombre.trim()} ${segundoNombre.trim()}`.trim();
+    const apellidos = `${primerApellido.trim()} ${segundoApellido.trim()}`.trim();
+    const fullName = `${nombres} ${apellidos}`.trim();
     if (!fullName) return;
     setSavingAlta(true);
     try {
       const res = await api.hireEmployee({
         nombre: fullName,
-        nombres: nombres.trim(),
-        apellidos: apellidos.trim(),
+        primer_nombre: primerNombre.trim(),
+        segundo_nombre: segundoNombre.trim(),
+        primer_apellido: primerApellido.trim(),
+        segundo_apellido: segundoApellido.trim(),
+        nombres,
+        apellidos,
         apodo: apodo.trim(),
         dni,
         cuil,
@@ -128,8 +136,10 @@ export function HiringPage({
         rol_usuario: filters.role,
       });
       toast.success(`Alta registrada: ${res.employee.nombre} (${res.employee.id})`);
-      setNombres('');
-      setApellidos('');
+      setPrimerNombre('');
+      setSegundoNombre('');
+      setPrimerApellido('');
+      setSegundoApellido('');
       setApodo('');
       setDni('');
       setCuil('');
@@ -241,19 +251,44 @@ export function HiringPage({
       {tab === 'alta' && (
         <Card className="p-5">
           <form onSubmit={handleHire} className="space-y-4">
+            {/* Sección dedicada de Nombres y Apellidos (1 o 2 nombres + 1 o 2 apellidos + apodo) */}
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-900/50">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                  Nombres y Apellidos (según DNI — 1 o 2 nombres y 1 o 2 apellidos)
+                </span>
+                {(primerNombre || primerApellido) && (
+                  <Badge variant="primary">
+                    {[primerNombre, segundoNombre, primerApellido, segundoApellido].filter(Boolean).join(' ')}
+                    {apodo ? ` · “${apodo}”` : ''}
+                  </Badge>
+                )}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Primer Nombre *</label>
+                  <Input value={primerNombre} onChange={(e) => setPrimerNombre(e.target.value)} placeholder="Ej. Rubén" required />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Segundo Nombre (opc.)</label>
+                  <Input value={segundoNombre} onChange={(e) => setSegundoNombre(e.target.value)} placeholder="Ej. Sebastián" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Primer Apellido *</label>
+                  <Input value={primerApellido} onChange={(e) => setPrimerApellido(e.target.value)} placeholder="Ej. Pérez" required />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Segundo Apellido (opc.)</label>
+                  <Input value={segundoApellido} onChange={(e) => setSegundoApellido(e.target.value)} placeholder="Ej. Gómez" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Apodo / Cómo le dicen</label>
+                  <Input value={apodo} onChange={(e) => setApodo(e.target.value)} placeholder="Ej. Seba, Nico..." />
+                </div>
+              </div>
+            </div>
+
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Nombres (según DNI) *</label>
-                <Input value={nombres} onChange={(e) => setNombres(e.target.value)} placeholder="Ej. Rubén Sebastián" required />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Apellidos (según DNI) *</label>
-                <Input value={apellidos} onChange={(e) => setApellidos(e.target.value)} placeholder="Ej. Pérez" required />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Apodo / Cómo le dicen (opcional)</label>
-                <Input value={apodo} onChange={(e) => setApodo(e.target.value)} placeholder="Ej. Seba, Nico..." />
-              </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">DNI</label>
                 <Input value={dni} onChange={(e) => setDni(e.target.value)} placeholder="Ej. 35123456" />
@@ -406,7 +441,7 @@ export function HiringPage({
             </div>
 
             <div className="flex justify-end">
-              <Button type="submit" disabled={savingAlta || (!nombres.trim() && !apellidos.trim())}>
+              <Button type="submit" className="w-full sm:w-auto" disabled={savingAlta || (!primerNombre.trim() && !primerApellido.trim())}>
                 <UserPlus className="mr-1.5 h-4 w-4" />
                 {savingAlta ? 'Registrando alta...' : 'Confirmar Contratación'}
               </Button>
