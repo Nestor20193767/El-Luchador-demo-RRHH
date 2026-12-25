@@ -1,9 +1,11 @@
 import React,{useEffect,useMemo,useState} from 'react';
-import {AlertTriangle,ArrowRight,CalendarDays,ChartNoAxesColumn,Info,Users} from 'lucide-react';
+import {motion} from 'framer-motion';
+import {AlertTriangle,ArrowRight,CalendarDays,ChartNoAxesColumn,ChevronRight,Users} from 'lucide-react';
 import {api} from '../lib/api';
+import {SPRING_TAB} from '../lib/motion';
 import type {GlobalFilters} from '../types/rrhh';
 import type {CoverageSlot,PlannerWeek} from '../types/planner';
-import {Badge,Button,Card} from './ui/primitives';
+import {Badge,Button,Card,ElevatedPopover,InfoTip} from './ui/primitives';
 import {clipCoverage,groupCoverage,mergeCoverage,percent,summarizeCoverage,type AreaCoverage,type CoverageLevel,type CoverageSummary} from '../lib/coverageMetrics';
 
 export const hour=(m:number)=>`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`;
@@ -29,18 +31,52 @@ const levelClasses:Record<CoverageLevel,string>={
 const levelLabels:Record<CoverageLevel,string>={danger:'Déficit previsto',warning:'Depende de confirmación',success:'Mínimo confirmado',closed:'Fuera de horario / sin mínimo'};
 const cellValue=(s:CoverageSummary)=>s.level==='danger'?'−'+s.peakProjected:s.level==='warning'?'−'+s.peakConfirmed:s.level==='success'?'✓':'—';
 const slotDescription=(s:CoverageSlot)=>`${s.local} · ${s.area}\n${dateShort(s.fecha)} ${hour(s.inicio)}–${hour(s.fin)} · mínimo ${s.minimo}, confirmados ${s.confirmados}, previstos ${s.proyectados}\nFaltan ${s.deficit_proyectado} previstos / ${s.deficit_confirmado} confirmados\nConfirmados: ${s.nombres.join(', ')||'ninguno'}\nSimulados: ${s.simulados.join(', ')||'ninguno'}\nNo disponibles: ${s.ausentes.join(', ')||'ninguno registrado'}`;
-function Metric({label,value,sub,accent,groups,onChoose}:{label:string;value:string;sub:string;accent:string;groups:AreaCoverage[];onChoose:(g:AreaCoverage)=>void}){
+function Metric({label,value,sub,accent,tip,align='left',groups,onChoose}:{label:string;value:string;sub:string;accent:string;tip:string;align?:'left'|'right';groups:AreaCoverage[];onChoose:(g:AreaCoverage)=>void}){
   const [open,setOpen]=useState(false);
-  return <div className="relative min-w-0" onMouseEnter={()=>setOpen(true)} onMouseLeave={()=>setOpen(false)} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setOpen(false)}}>
-    <button type="button" aria-expanded={open} onFocus={()=>setOpen(true)} onClick={()=>setOpen(true)} className="h-full w-full text-left rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 hover:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40">
-      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">{label}<Info size={14} className="shrink-0 text-slate-400"/></div>
-      <div className={'mt-1.5 text-2xl font-extrabold tabular-nums '+accent}>{value}</div><div className="mt-1 text-xs text-slate-500 dark:text-slate-400">{sub}</div>
-    </button>
-    {open&&<div className="absolute left-0 top-full z-40 w-full min-w-[220px] max-w-[95vw] pt-1.5"><div className="rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-[#151b2b] p-3 shadow-xl text-xs space-y-2">
-      <div className="font-bold">Áreas prioritarias · pulsa para ver detalle</div>
-      {groups.length===0?<p className="text-slate-500">Sin faltantes registrados para este período.</p>:groups.slice(0,5).map(g=><button key={g.key} type="button" onClick={()=>{onChoose(g);setOpen(false)}} className="w-full text-left rounded-md bg-slate-50 dark:bg-slate-800 p-2 hover:ring-1 hover:ring-blue-500"><div className="font-semibold">{g.local} · {g.area}</div><div className="text-slate-500 dark:text-slate-400">{fmt(g.missingProjectedHours)} h-persona previstas · pico {g.peakProjected} faltantes</div>{g.worst&&<div className="text-slate-500 dark:text-slate-400">{dateShort(g.worst.fecha)} {hour(g.worst.inicio)}–{hour(g.worst.fin)} · {g.worst.confirmados}/{g.worst.minimo} confirmados</div>}</button>)}
-      {groups.length>5&&<p className="text-slate-500">+ {groups.length-5} áreas; revisa el ranking y la matriz.</p>}
-    </div></div>}
+  const [tipOpen,setTipOpen]=useState(false);
+  return <div
+    className="relative min-w-0"
+    onMouseEnter={()=>{if(!tipOpen)setOpen(true)}}
+    onMouseLeave={()=>setOpen(false)}
+    onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node))setOpen(false)}}
+  >
+    <div
+      role="button"
+      tabIndex={0}
+      aria-expanded={open}
+      onClick={()=>setOpen(v=>!v)}
+      onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setOpen(v=>!v);}}}
+      className="group h-full w-full text-left rounded-xl border border-slate-200 bg-white/80 p-3.5 transition-all duration-150 hover:-translate-y-0.5 hover:border-blue-400/70 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:border-slate-700/80 dark:bg-[#111623] dark:hover:border-blue-500/60 cursor-pointer"
+    >
+      <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+        <span>{label}</span>
+        <InfoTip
+          title={label}
+          text={tip}
+          align={align}
+          position="bottom"
+          onOpenChange={(isTip)=>{setTipOpen(isTip);if(isTip)setOpen(false);}}
+        />
+      </div>
+      <div className={'mt-1.5 text-2xl font-extrabold tabular-nums '+accent}>{value}</div>
+      <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+        <span>{sub}</span>
+        <ChevronRight size={14} className="shrink-0 text-slate-400 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-blue-400"/>
+      </div>
+    </div>
+    <ElevatedPopover
+      open={open && !tipOpen}
+      onClose={()=>setOpen(false)}
+      title="Áreas prioritarias"
+      subtitle="Pulsa cualquier área para ver el detalle por franja horaria"
+      align={align}
+      widthClass="sm:w-80"
+    >
+      <div className="space-y-1.5 text-xs">
+        {groups.length===0?<p className="py-1 text-slate-500 dark:text-slate-400">Sin faltantes registrados para este período.</p>:groups.slice(0,5).map(g=><button key={g.key} type="button" onClick={()=>{onChoose(g);setOpen(false)}} className="group/item w-full text-left rounded-xl border border-slate-200/80 bg-slate-50/90 p-2.5 transition-all duration-150 hover:translate-x-0.5 hover:border-blue-400/60 hover:bg-blue-50/60 dark:border-slate-700/70 dark:bg-slate-800/80 dark:hover:border-blue-500/50 dark:hover:bg-slate-800 cursor-pointer"><div className="flex items-center justify-between gap-2 font-semibold text-slate-900 dark:text-white"><span>{g.local} · {g.area}</span><ChevronRight size={13} className="text-slate-400 transition-transform group-hover/item:translate-x-0.5 group-hover/item:text-blue-400"/></div><div className="mt-0.5 text-slate-600 dark:text-slate-300">{fmt(g.missingProjectedHours)} h-persona previstas · pico {g.peakProjected} faltantes</div>{g.worst&&<div className="text-[11px] text-slate-500 dark:text-slate-400">{dateShort(g.worst.fecha)} {hour(g.worst.inicio)}–{hour(g.worst.fin)} · {g.worst.confirmados}/{g.worst.minimo} confirmados</div>}</button>)}
+        {groups.length>5&&<p className="pt-1 text-center text-[11px] text-slate-500 dark:text-slate-400">+ {groups.length-5} áreas adicionales en el ranking inferior</p>}
+      </div>
+    </ElevatedPopover>
   </div>
 }
 export function PlannerCoverage({data,filters,onNavigate,areas}:{data?:PlannerWeek|null;filters:GlobalFilters;onNavigate?:()=>void;areas?:string[]}){
@@ -82,16 +118,41 @@ export function PlannerCoverage({data,filters,onNavigate,areas}:{data?:PlannerWe
   return <Card className="p-4 sm:p-5 space-y-4">
     <div className="flex flex-wrap justify-between items-start gap-3"><div><h2 className="font-bold text-lg text-slate-900 dark:text-white flex items-center gap-2"><CalendarDays size={18}/> Cobertura operativa {activeDay?'del día':'semanal'}</h2><p className="text-xs text-slate-500">Mínimos simultáneos por área; planificación, no fichaje real de asistencia.</p></div>{onNavigate&&<Button size="sm" onClick={onNavigate}>Abrir planificador <ArrowRight size={15}/></Button>}</div>
     {!plan?<p className="text-sm text-slate-500">{error||'Consultando horarios...'}</p>:<>
-      <div className="flex items-center gap-1.5 flex-wrap"><Button size="sm" variant={!activeDay?'primary':'outline'} onClick={()=>openPeriod('')}>Semana</Button>{plan.dates.map((d,i)=><Button key={d} size="sm" variant={activeDay===d?'primary':'outline'} onClick={()=>openPeriod(d)}>{d===todayISO()?'Hoy':days[i]} {dateShort(d)}</Button>)}</div>
+      <div className="flex items-center gap-1.5 flex-wrap">
+        {[{id:'',label:'Semana'},...plan.dates.map((d,i)=>({id:d,label:`${d===todayISO()?'Hoy':days[i]} ${dateShort(d)}`}))].map((tab)=>{
+          const isActive = (!activeDay && tab.id==='') || activeDay===tab.id;
+          return (
+            <button
+              key={tab.id||'week'}
+              type="button"
+              onClick={()=>openPeriod(tab.id)}
+              className={`relative rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                isActive
+                  ? 'text-white'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900/60 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              {isActive && (
+                <motion.span
+                  layoutId="coverage-day-pill"
+                  transition={SPRING_TAB}
+                  className="absolute inset-0 rounded-lg bg-blue-600 shadow-sm shadow-blue-600/30"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
       {slots.length===0?<p className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 p-5 text-center text-sm text-slate-500">No hay mínimos operativos configurados para la selección. No se puede calcular cobertura.</p>:<>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Metric label="Tiempo con mínimo confirmado" value={confirmedPct===null?'—':fmt(confirmedPct)+'%'} sub={`${fmt(projectedPct??0)}% previsto (incluye simulados)`} accent="text-blue-600 dark:text-blue-400" groups={risk} onChoose={selectGroup}/>
-        <Metric label="Horas-persona faltantes" value={fmt(totals.missingProjectedHours)+' h'} sub={`${fmt(totals.missingConfirmedHours)} h sin cobertura confirmada`} accent="text-rose-600 dark:text-rose-400" groups={projectedRisk} onChoose={selectGroup}/>
-        <Metric label="Áreas con déficit previsto" value={`${projectedRisk.length} / ${groups.length}`} sub={`${risk.length-projectedRisk.length} áreas adicionales pendientes de confirmar`} accent="text-amber-600 dark:text-amber-400" groups={[...projectedRisk,...risk.filter(g=>!g.peakProjected)]} onChoose={selectGroup}/>
+        <Metric label="Tiempo con mínimo confirmado" value={confirmedPct===null?'—':fmt(confirmedPct)+'%'} sub={`${fmt(projectedPct??0)}% previsto (incluye simulados)`} accent="text-blue-600 dark:text-blue-400" tip="Porcentaje del tiempo operativo donde el personal confirmado alcanza el mínimo requerido por área. Pasa el cursor sobre la tarjeta (o tócala) para ver las áreas prioritarias." align="left" groups={risk} onChoose={selectGroup}/>
+        <Metric label="Horas-persona faltantes" value={fmt(totals.missingProjectedHours)+' h'} sub={`${fmt(totals.missingConfirmedHours)} h sin cobertura confirmada`} accent="text-rose-600 dark:text-rose-400" tip="Total de horas-persona que faltan cubrir respecto al mínimo simultáneo configurado. Incluye turnos previstos; debajo figura el faltante sin confirmar." align="left" groups={projectedRisk} onChoose={selectGroup}/>
+        <Metric label="Áreas con déficit previsto" value={`${projectedRisk.length} / ${groups.length}`} sub={`${risk.length-projectedRisk.length} áreas adicionales pendientes de confirmar`} accent="text-amber-600 dark:text-amber-400" tip="Cantidad de áreas × sucursal que presentan al menos una franja horaria por debajo del mínimo configurado en el período seleccionado." align="right" groups={[...projectedRisk,...risk.filter(g=>!g.peakProjected)]} onChoose={selectGroup}/>
       </div>
       <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">
         <h3 className="font-bold text-sm">Semáforo por sucursal</h3>
-        <div className="grid gap-3 sm:grid-cols-2">{branches.map(b=>{const rows=groups.filter(g=>g.local===b);const v=summarizeCoverage(rows.flatMap(g=>g.rows));const green=percent(v.confirmedMinutes,v.minutes)??0;const amber=Math.max(0,(percent(v.projectedMinutes,v.minutes)??0)-green);const red=Math.max(0,100-green-amber);const prioritized=[...rows].sort((a,z)=>z.missingProjectedHours-a.missingProjectedHours||z.missingConfirmedHours-a.missingConfirmedHours);const problems=rows.filter(g=>g.peakProjected>0);return <button type="button" key={b} className="w-full text-left rounded-lg border border-slate-200 dark:border-slate-700 p-2.5 hover:border-blue-400 focus:ring-2 focus:ring-blue-500/40 focus:outline-none" title={`${b} · ${fmt(green)}% confirmado, ${fmt(amber)}% depende de validar, ${fmt(red)}% no alcanza mínimo previsto\n${prioritized.filter(g=>g.peakConfirmed).map(g=>`${g.area}: ${fmt(g.missingProjectedHours)} h-persona faltantes previstas; pico ${g.peakProjected}`).join('\n')||'Todos los mínimos confirmados'}`} onClick={()=>prioritized[0]&&selectGroup(prioritized[0])}><div className="flex justify-between gap-2 text-xs"><b>{b}</b><span className="text-slate-500">{problems.length}/{rows.length} áreas en déficit previsto</span></div><div className="mt-2 flex h-3 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800"><div className="bg-emerald-500" style={{width:`${green}%`}}/><div className="bg-amber-400" style={{width:`${amber}%`}}/><div className="bg-rose-500" style={{width:`${red}%`}}/></div><div className="mt-1 flex gap-2 flex-wrap text-[10px] tabular-nums"><span className="text-emerald-700 dark:text-emerald-400">{fmt(green)}% confirmado</span><span className="text-amber-700 dark:text-amber-400">{fmt(amber)}% por validar</span><span className="text-rose-700 dark:text-rose-400">{fmt(red)}% déficit previsto</span></div></button>})}</div>
+        <div className="grid gap-3 sm:grid-cols-2">{branches.map(b=>{const rows=groups.filter(g=>g.local===b);const v=summarizeCoverage(rows.flatMap(g=>g.rows));const green=percent(v.confirmedMinutes,v.minutes)??0;const amber=Math.max(0,(percent(v.projectedMinutes,v.minutes)??0)-green);const red=Math.max(0,100-green-amber);const prioritized=[...rows].sort((a,z)=>z.missingProjectedHours-a.missingProjectedHours||z.missingConfirmedHours-a.missingConfirmedHours);const problems=rows.filter(g=>g.peakProjected>0);return <button type="button" key={b} className="w-full text-left rounded-xl border border-slate-200 dark:border-slate-700 p-3 transition-all duration-150 hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-md focus:ring-2 focus:ring-blue-500/40 focus:outline-none cursor-pointer" title={`${b} · ${fmt(green)}% confirmado, ${fmt(amber)}% depende de validar, ${fmt(red)}% no alcanza mínimo previsto`} onClick={()=>prioritized[0]&&selectGroup(prioritized[0])}><div className="flex justify-between gap-2 text-xs"><b>{b}</b><span className="text-slate-500">{problems.length}/{rows.length} áreas en déficit previsto</span></div><div className="mt-2 flex h-3 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800"><div className="bg-emerald-500 transition-all duration-500 ease-out" style={{width:`${green}%`}}/><div className="bg-amber-400 transition-all duration-500 ease-out" style={{width:`${amber}%`}}/><div className="bg-rose-500 transition-all duration-500 ease-out" style={{width:`${red}%`}}/></div><div className="mt-1 flex gap-2 flex-wrap text-[10px] tabular-nums"><span className="text-emerald-700 dark:text-emerald-400">{fmt(green)}% confirmado</span><span className="text-amber-700 dark:text-amber-400">{fmt(amber)}% por validar</span><span className="text-rose-700 dark:text-rose-400">{fmt(red)}% déficit previsto</span></div></button>})}</div>
         <p className="text-[11px] text-slate-500">Porcentaje del tiempo operativo de cada área, ponderado por duración de los intervalos.</p>
       </div>
       <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-3">

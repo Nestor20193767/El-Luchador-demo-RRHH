@@ -58,35 +58,60 @@ _FORBIDDEN_SQL = re.compile(
 
 PLATFORM_MANUAL: list[dict[str, Any]] = [
     {
-        "keywords": ["legajo", "documento", "pdf", "libreta", "art", "domicilio", "perfil", "uniforme", "correo", "balanza"],
-        "module_id": "employees",
-        "label": "Ir a Legajos Digitales",
+        "keywords": ["resumen", "dashboard", "cumpleanos", "cumpleaños", "semaforo", "inicio", "buscar", "busqueda", "filtro", "sidebar", "windows", "mobil", "celular", "icono i"],
+        "module_id": "dashboard",
+        "label": "Ir a Resumen Ejecutivo",
         "steps": (
-            "1. Abre 'Legajos Digitales' en el menú lateral.\n"
-            "2. Usa los filtros (búsqueda, Unidad, Estado Laboral o Documental) y haz clic sobre el trabajador.\n"
-            "3. En la ventana central usa las pestañas: 'Personales' (CUIL/celular/domicilio), 'Perfil Completo' (responsabilidades, experiencia, correo y letra de balanza A/B/C/D), 'Laborales', 'Salud & ART', 'Documentos' (subir PDF/imagen a Azure Blob), 'Uniformes' e 'Historial'."
+            "1. 'Resumen Ejecutivo' muestra el panorama completo: Semáforo de Cumplimiento, Cobertura Operativa del día/semana, 4 KPIs interactivos (puedes hacer clic para ir a su módulo), 'Cumpleaños del Mes' y el 'Panel Macro de Provisión SAC & Mercado Pago (4 Sucursales)'.\n"
+            "2. Íconos 'ⓘ': pasa el cursor encima (o tócalos en celular) para ver qué significa cada métrica y su fórmula exacta sin mezclarla con los paneles de detalle.\n"
+            "3. Filtros globales: puedes filtrar por Razón Social (Misión en Azul / Il Comendatori en Naranja) y Sucursal tanto desde la barra superior como desde el bloque 'Ámbito activo' en el menú lateral izquierdo (ideal para pantallas chicas o Windows antiguos).\n"
+            "4. Búsqueda rápida: presiona Ctrl+K en PC, toca 'Buscar' en celular o desliza hacia abajo desde la barra superior para buscar trabajadores por nombre, segundo nombre, apellido, apodo o DNI."
         ),
     },
     {
-        "keywords": ["contratar", "alta", "despedir", "baja", "desvincular", "renuncia", "indemnizacion", "liquidacion", "reingresar"],
+        "keywords": ["legajo", "documento", "pdf", "dni", "camara", "foto", "dos caras", "2 caras", "art", "domicilio", "perfil", "uniforme", "epp", "talle", "lote", "kit", "correo", "balanza", "apodo", "segundo nombre", "apellido", "multisucursal", "insights", "costo"],
+        "module_id": "employees",
+        "label": "Ir a Legajos Digitales",
+        "steps": (
+            "1. Abre 'Legajos Digitales' en el menú lateral. El buscador inteligente encuentra coincidencias parciales por primer/segundo nombre, primer/segundo apellido, apodo ('cómo le dicen'), DNI o sucursal.\n"
+            "2. Haz clic sobre un trabajador para abrir su ficha en 8 pestañas:\n"
+            "   - 'Personales': Primer y Segundo Nombre, Primer y Segundo Apellido, Apodo, DNI, Fecha de Nacimiento (alimenta Cumpleaños del Mes), domicilio AR en 5 campos y contacto de emergencia.\n"
+            "   - 'Laborales': Sucursal Base + chips 'Sucursales Adicionales' (Multisucursal, ej. repartidores o mantenimiento sin duplicar costos), Unidad de Negocio (incluye Mantenimiento y Reparto/Logística) y Situación Registral.\n"
+            "   - 'Documentos': botón 'Tomar foto con cámara' (cámara trasera en celular) y selección múltiple con unión automática de fotos (ej. DNI frente + dorso en 1 solo archivo).\n"
+            "   - 'Uniformes': catálogo cerrado de prendas/EPP, Talle opcional, botón '+ Agregar otra prenda' y '+ Kit Uniforme Completo' para cargar toda la entrega de una fecha en un clic.\n"
+            "   - 'Insights & Costos': costo diario/hora real, proyección SAC individual e historial."
+        ),
+    },
+    {
+        "keywords": ["documentacion", "habilitacion", "libreta", "libretas", "carga masiva", "masiva", "vencimiento", "carnet", "licencia"],
+        "module_id": "monitor",
+        "label": "Ir a Documentación y habilitaciones",
+        "steps": (
+            "1. Abre 'Documentación y habilitaciones' en el menú lateral para controlar vencimientos reales de Libretas Sanitarias, Carnet de Manipulación, DNI y Licencias de Conducir.\n"
+            "2. Para subir muchos archivos a la vez, haz clic en 'Carga masiva de archivos (Libretas / DNI)': elige la categoría, arrastra varios PDF/fotos o usa 'Tomar foto con cámara'.\n"
+            "3. El sistema empareja automáticamente cada archivo con su trabajador (por apellido, nombre, apodo o DNI), permite ajustar fechas de vencimiento en la tabla y sube todo en bloque a Azure Blob Storage."
+        ),
+    },
+    {
+        "keywords": ["contratar", "alta", "despedir", "baja", "desvincular", "renuncia", "indemnizacion", "liquidacion", "reingresar", "mantenimiento", "repartidor"],
         "module_id": "hiring",
         "label": "Ir a Altas & Bajas",
         "steps": (
             "1. Abre 'Altas & Bajas' en el menú lateral.\n"
-            "2. Para contratar: usa la pestaña 'Contratar Trabajador (Alta)', elige sucursal (asigna Razón Social automáticamente), sueldo y datos, y guarda.\n"
-            "3. Para despedir/dar de baja: usa 'Despedir / Dar de Baja', selecciona el trabajador, fecha de egreso y motivo; el sistema valoriza automáticamente el costo estimado según LCT Argentina (indemnización, preaviso, vacaciones y SAC).\n"
+            "2. En 'Contratar Trabajador (Alta)' carga Primer/Segundo Nombre, Primer/Segundo Apellido, Apodo, Fecha de Nacimiento, Sucursal Base y (si aplica) chips de Sucursales Adicionales (Multisucursal) más Unidad de Negocio (incluye Mantenimiento y Reparto / Logística).\n"
+            "3. Para despedir/dar de baja: usa 'Despedir / Dar de Baja', selecciona el trabajador, fecha de egreso y motivo; el sistema valoriza automáticamente el costo estimado según LCT Argentina.\n"
             "4. En 'Desvinculados' puedes reingresar/reactivar a un extrabajador."
         ),
     },
     {
-        "keywords": ["turno", "horario", "feriado", "traslado", "ausencia", "ausentismo", "hora extra", "horas extra", "excel", "pdf", "domingo"],
+        "keywords": ["turno", "horario", "feriado", "disenador", "diseñador", "alta demanda", "traslado", "ausencia", "ausentismo", "hora extra", "horas extra", "ticket", "excel", "pdf", "domingo", "viernes"],
         "module_id": "schedule",
         "label": "Ir a Turnos & Feriados",
         "steps": (
             "1. Abre 'Turnos & Feriados' en el menú lateral.\n"
-            "2. En 'Planificador de Turnos' puedes asignar horarios de forma global, elegir otra sucursal de la misma Razón Social (traslado) y exportar la grilla a PDF con el botón 'Exportar PDF'.\n"
-            "3. En la sub-pestaña 'Ausentismo & Costo ARS' registras inasistencias (8h lun-sáb / 6.5h domingo) y ves cuánto dinero se perdió.\n"
-            "4. En 'Horas Extra (LCT AR)' solicitas/apruebas horas extra viendo el costo exacto por hora (+50% o +100%) y la equivalencia en sueldos."
+            "2. En 'Calendario' ves los horarios semanales reales, cobertura simultánea por franja, traslados entre sucursales de la misma Razón Social y exportación a PDF.\n"
+            "3. En 'Diseñador Semana & Feriados' eliges presets (Normal, Con Feriado, Alta Demanda), haces clic en cualquier día para abrir su ventana emergente (Cerrado, Medio día, Alta demanda) y puedes generar Tickets de Horas Extra.\n"
+            "4. En 'Ausentismo' y 'Horas extra' registras eventos reales y su impacto económico."
         ),
     },
     {
@@ -103,18 +128,20 @@ PLATFORM_MANUAL: list[dict[str, Any]] = [
     {
         "keywords": ["vacacion", "vacaciones", "lct", "saldo", "plus vacacional"],
         "module_id": "vacations",
-        "label": "Ir a Vacaciones LCT",
+        "label": "Ir a Vacaciones y ausentismo",
         "steps": (
-            "1. Abre 'Vacaciones LCT' en el menú lateral.\n"
-            "2. Consulta los saldos legales según antigüedad, crea solicitudes y aprueba o rechaza verificando la cobertura."
+            "1. Abre 'Vacaciones y ausentismo' en el menú lateral.\n"
+            "2. Consulta los saldos legales LCT, planifica vacaciones evitando superposiciones de cobertura y aprueba o rechaza solicitudes."
         ),
     },
     {
-        "keywords": ["salario", "sueldo", "masa salarial", "aguinaldo", "sac", "nomina"],
+        "keywords": ["salario", "sueldo", "masa salarial", "aguinaldo", "sac", "nomina", "mercado pago", "reserva", "ahorro", "reserva adicional", "patronal", "bruto"],
         "module_id": "payroll",
         "label": "Ir a Salarios & Anticipos",
         "steps": (
-            "1. Abre 'Salarios & Anticipos' para revisar la masa salarial mensual/semanal, provisión de SAC y el estado de anticipos aprobados o rechazados."
+            "1. Abre 'Salarios & Anticipos' en el menú lateral. El Aguinaldo (SAC) se calcula sobre el sueldo bruto declarado en recibo cuando está cargado (y sobre el salario de referencia si aún no tiene recibo).\n"
+            "2. En 'Costos y provisiones': usa la línea verde 'Aguinaldo (SAC)' para saber cuánto ahorrar por día en Mercado Pago por sucursal (Azul = Misión, Naranja = Il Comendatori). La línea 'Reserva adicional' suma SAC + Contribuciones patronales + ART + Plus vacacional (no usar si solo quieres aguinaldo).\n"
+            "3. En 'Seguimiento de ahorro': define las fechas oficiales de pago SAC (Junio y Diciembre), fija metas mensuales, revisa la tarjeta verde 'Por ahorrar hoy' y usa '+ Cargar ahorro de hoy' para registrar tus depósitos diarios."
         ),
     },
     {
@@ -122,29 +149,28 @@ PLATFORM_MANUAL: list[dict[str, Any]] = [
         "module_id": "productivity",
         "label": "Ir a Productividad POS",
         "steps": (
-            "1. Abre 'Productividad POS' para ver el impacto macro y micro de horas extra y ausentismo sobre la masa salarial, desglosado por sucursal y trabajador, junto al espacio preparado para KPIs de cajeros."
+            "1. Abre 'Productividad POS' para ver el impacto macro y micro de horas extra y ausentismo sobre la masa salarial, desglosado por sucursal y trabajador."
         ),
     },
     {
-        "keywords": ["alerta", "whatsapp", "correo", "notificacion", "recordatorio", "vencimiento"],
+        "keywords": ["alerta", "whatsapp", "correo", "notificacion", "recordatorio"],
         "module_id": "alerts",
         "label": "Ir a Alertas & WhatsApp",
         "steps": (
-            "1. Abre 'Alertas & WhatsApp' para revisar alertas de solicitudes, libretas sanitarias y ART.\n"
+            "1. Abre 'Alertas & WhatsApp' para revisar alertas de solicitudes, libretas sanitarias, ART, cambios salariales para recalcular Mercado Pago y recordatorios de fechas SAC en enero.\n"
             "2. Puedes crear comunicados manuales para todos, un empleado o un destinatario específico, y enviar el resumen por correo."
         ),
     },
     {
-        "keywords": ["configuracion", "configurar", "privacidad", "oscuro", "claro", "envio automatico", "excel", "correo admin", "parametros", "dotacion minima", "calidad de datos"],
+        "keywords": ["configuracion", "configurar", "privacidad", "oscuro", "claro", "envio automatico", "correo admin", "parametros", "dotacion minima", "calidad de datos", "guia", "tour"],
         "module_id": "open_settings",
         "label": "Abrir Configuración",
         "steps": (
             "1. Haz clic en el botón 'Configuración' (ícono de engranaje) en la esquina superior derecha.\n"
-            "2. Cuenta & Apariencia: cambia Modo Oscuro/Claro, activa Modo Privacidad (oculta nombres y datos sensibles), cambia rol o cierra sesión.\n"
-            "3. Notificaciones & Canales: agrega o quita correos de administradores (Azure SQL) y envía un correo de prueba.\n"
-            "4. Envío Automático de Horarios: elige el día (ej. Domingo), la hora Argentina (ej. 16:00) y canales para enviar los Excel con link de 24h.\n"
-            "5. Horarios & Dotación Mínima: ajusta horarios de apertura/domingos (13:30 o 13:00 en Colectora) y mínimos por área de cada sucursal.\n"
-            "6. Parámetros Laborales y Calidad de Datos: configura cargas sociales (35%), base mensual (200h), tope anticipos (30%) y revisa cuántos legajos faltan completar."
+            "2. Cuenta & Tema: cambia Modo Oscuro/Claro, activa Modo Privacidad, relanza la Guía Interactiva (burbujas) o cierra sesión.\n"
+            "3. Notificaciones: agrega o quita correos de administradores (Azure SQL) y envía un correo de prueba.\n"
+            "4. Envío Automático de Horarios: configura día (ej. Viernes), hora Argentina (ej. 16:00) y formato adjunto (Excel, PDF o Ambos; consolidado para admins y fila resaltada en amarillo para cada empleado).\n"
+            "5. Sucursales & Parámetros AR: ajusta horarios, mínimos por área, cargas sociales, tope de anticipos y revisa Calidad de Datos."
         ),
     },
     {

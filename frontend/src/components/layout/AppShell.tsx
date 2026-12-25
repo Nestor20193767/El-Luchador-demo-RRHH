@@ -234,7 +234,7 @@ export function AppShell({
       </AnimatePresence>
 
       {/* Sidebar Desktop */}
-      <aside data-tour="nav" className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200/80 bg-white/90 backdrop-blur-md lg:flex dark:border-slate-800/80 dark:bg-[#0D111C]/95">
+      <aside data-tour="nav" className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex dark:border-slate-800 dark:bg-[#0D111C]">
         <div className="flex items-center gap-3 border-b border-slate-200/80 px-5 py-4 dark:border-slate-800/80">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-blue-600 to-orange-500 font-extrabold text-white shadow-md shadow-blue-600/20">
             EL
@@ -247,6 +247,52 @@ export function AppShell({
               RRHH · Etapa 1
             </div>
           </div>
+        </div>
+
+        {/* Filtros Globales Compactos en Sidebar (respaldo armónico para Windows antiguos / zoom alto) */}
+        <div className="space-y-1.5 border-b border-slate-200/80 bg-slate-50/60 px-3 py-2.5 dark:border-slate-800/80 dark:bg-[#0A0E18]">
+          <div className="flex items-center justify-between px-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span className="flex items-center gap-1"><Building2 className="h-3 w-3" /> Ámbito activo</span>
+            {(filters.razon_social !== 'Todas' || filters.local !== 'Todas') && (
+              <button
+                type="button"
+                onClick={() => onFiltersChange({ ...filters, razon_social: 'Todas', local: 'Todas' })}
+                className="text-[10px] font-semibold text-blue-500 hover:underline cursor-pointer"
+              >
+                Ver todo
+              </button>
+            )}
+          </div>
+          <Select
+            aria-label="Razón Social lateral"
+            value={filters.razon_social}
+            onChange={(e) => handleRazonSocialChange(e.target.value)}
+            className="h-8 w-full text-xs"
+          >
+            <option value="Todas">Todas las Razones</option>
+            <option value="Misión">Misión (Azul)</option>
+            <option value="Il Comendatori">Il Comendatori (Naranja)</option>
+          </Select>
+          <Select
+            aria-label="Sucursal lateral"
+            value={filters.local}
+            onChange={(e) => onFiltersChange({ ...filters, local: e.target.value })}
+            className="h-8 w-full text-xs"
+          >
+            <option value="Todas">Todas las Sucursales</option>
+            {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
+              <option value="Entrada">Suc. 1 Entrada</option>
+            )}
+            {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
+              <option value="Ruta 26">Suc. 2 Ruta 26</option>
+            )}
+            {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
+              <option value="Colectora">Suc. 3 Colectora</option>
+            )}
+            {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
+              <option value="Savio">Suc. 4 Savio</option>
+            )}
+          </Select>
         </div>
 
         <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
@@ -337,8 +383,20 @@ export function AppShell({
 
       {/* Main content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Topbar en una sola línea limpia */}
-        <header className="sticky top-0 z-30 flex flex-nowrap items-center justify-between gap-2 border-b border-slate-200/80 bg-white/80 px-4 py-2.5 backdrop-blur-md lg:px-6 dark:border-slate-800/80 dark:bg-[#090C14]/80">
+        {/* Topbar blindado para Windows antiguos (fondo sólido + flex-wrap) + gesto móvil en header */}
+        <header
+          onTouchStart={(e) => {
+            (e.currentTarget as any)._touchStartY = e.touches[0]?.clientY ?? 0;
+          }}
+          onTouchEnd={(e) => {
+            const startY = (e.currentTarget as any)._touchStartY ?? 0;
+            const endY = e.changedTouches[0]?.clientY ?? 0;
+            if (startY > 0 && endY - startY > 36) {
+              onOpenCommand();
+            }
+          }}
+          className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5 lg:px-6 dark:border-slate-800 dark:bg-[#090C14]"
+        >
           <div className="flex min-w-0 items-center gap-2">
             <button
               data-tour="mobile-menu"
@@ -352,11 +410,13 @@ export function AppShell({
             <button
               data-tour="search"
               onClick={onOpenCommand}
-              className="flex h-9 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 text-xs text-slate-500 transition-colors hover:border-blue-400 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+              title="Buscar trabajador o sección (en celular también podés deslizar hacia abajo desde esta barra)"
+              className="flex h-9 shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs text-slate-600 transition-colors hover:border-blue-400 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
             >
               <Search className="h-3.5 w-3.5" />
+              <span className="md:hidden font-medium">Buscar</span>
               <span className="hidden xl:inline">Búsqueda rápida...</span>
-              <kbd className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] dark:border-slate-700 dark:bg-slate-800">
+              <kbd className="hidden md:inline-block rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] dark:border-slate-700 dark:bg-slate-800">
                 Ctrl K
               </kbd>
             </button>

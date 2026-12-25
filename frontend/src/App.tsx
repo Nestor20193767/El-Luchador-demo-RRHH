@@ -1,8 +1,10 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
 import { Toaster, toast } from 'sonner';
 import { AppShell } from './components/layout/AppShell';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { api } from './lib/api';
+import { PAGE_TRANSITION } from './lib/motion';
 import { DashboardPage } from './pages/DashboardPage';
 import { PublicRequestPage } from './pages/PublicRequestPage';
 import type { Employee, GlobalFilters, ModuleId } from './types/rrhh';
@@ -171,7 +173,7 @@ export default function App() {
   }
 
   return (
-    <>
+    <MotionConfig reducedMotion="user">
       <Toaster position="bottom-right" richColors closeButton theme={darkMode ? 'dark' : 'light'} />
       <CommandPalette
         open={commandOpen}
@@ -202,6 +204,8 @@ export default function App() {
         onSettingsOpenChange={setSettingsOpen}
       >
         <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Cargando módulo...</div>}>
+        <AnimatePresence mode="wait">
+          <motion.div key={activeModule} {...PAGE_TRANSITION}>
         {activeModule === 'dashboard' && (
           <DashboardPage filters={filters} onNavigate={setActiveModule} anonymize={anonymize} />
         )}
@@ -249,8 +253,10 @@ export default function App() {
             onOpenSettings={() => setSettingsOpen(true)}
           />
         )}
+          </motion.div>
+        </AnimatePresence>
         </Suspense>
       </AppShell>
-    </>
+    </MotionConfig>
   );
 }

@@ -104,6 +104,9 @@ export function DashboardPage({
       label: 'Dotación Activa',
       value: String(data.headcount),
       sub: `Edad prom. ${data.edad_promedio ?? '—'} años · Ant. ${data.antiguedad_promedio ?? '—'}a`,
+      tip: 'Cantidad total de trabajadores activos según los filtros seleccionados. Haz clic para abrir Legajos Digitales.',
+      target: 'employees' as ModuleId,
+      cta: 'Ver Legajos →',
       icon: Users,
       accent: 'text-blue-600 bg-blue-500/10 dark:text-blue-400',
     },
@@ -111,6 +114,9 @@ export function DashboardPage({
       label: 'Masa Salarial Mensual',
       value: formatMillions(data.masa_salarial_mensual),
       sub: `Semanal eq. ${formatARS(data.masa_salarial_semanal)}`,
+      tip: 'Suma de los salarios mensuales de referencia del personal activo filtrado. Haz clic para ver el desglose en Salarios & Anticipos.',
+      target: 'payroll' as ModuleId,
+      cta: 'Ver Salarios →',
       icon: Wallet,
       accent: 'text-orange-600 bg-orange-500/10 dark:text-orange-400',
     },
@@ -118,6 +124,9 @@ export function DashboardPage({
       label: 'Costo laboral estimado / mes',
       value: formatMillions(data.costos_y_provisiones ? data.costos_y_provisiones.costos.costo_total_mensual : data.costo_laboral_mensual),
       sub: `SAC + patronal + plus; ART sin tasa: ${data.costos_y_provisiones?.sin_art ?? "—"} pers.`,
+      tip: 'Incluye salarios de referencia + provisión SAC (sobre bruto declarado) + contribuciones patronales estimadas. Haz clic para revisar provisiones.',
+      target: 'payroll' as ModuleId,
+      cta: 'Ver Provisiones →',
       icon: TrendingUp,
       accent: 'text-emerald-600 bg-emerald-500/10 dark:text-emerald-400',
     },
@@ -125,6 +134,9 @@ export function DashboardPage({
       label: 'Cobertura Operativa Hoy',
       value: `${data.cobertura_operativa_pct}%`,
       sub: `Confirmada ${(data as any).cobertura_confirmada_pct ?? data.cobertura_operativa_pct}% · Proyectada ${(data as any).cobertura_proyectada_pct ?? data.cobertura_operativa_pct}%`,
+      tip: 'Porcentaje de franjas horarias de hoy que alcanzan el mínimo requerido por área. Haz clic para abrir Turnos & Feriados.',
+      target: 'schedule' as ModuleId,
+      cta: 'Ir a Turnos →',
       icon: CalendarCheck2,
       accent: 'text-violet-600 bg-violet-500/10 dark:text-violet-400',
     },
@@ -469,30 +481,47 @@ export function DashboardPage({
         </div>
       </Card>
 
-      {/* KPI Grid */}
+      {/* KPI Grid (Interactivos con micro-elevación, InfoTip y acción directa) */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {kpiCards.map((kpi, idx) => {
           const Icon = kpi.icon;
           return (
             <motion.div
               key={kpi.label}
-              initial={{ opacity: 0, y: 10 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: idx * 0.05 }}
+              transition={{ delay: idx * 0.04, duration: 0.18 }}
             >
-              <Card className="p-5 hover:border-blue-500/40 transition-all">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              <Card
+                role="button"
+                tabIndex={0}
+                onClick={() => onNavigate(kpi.target)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onNavigate(kpi.target);
+                  }
+                }}
+                className="group h-full p-5 transition-all duration-150 hover:-translate-y-0.5 hover:border-blue-500/50 hover:shadow-lg active:scale-[0.99] cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     {kpi.label}
+                    <InfoTip title={kpi.label} text={kpi.tip} align={idx === 3 ? 'right' : 'left'} position="bottom" />
                   </span>
-                  <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${kpi.accent}`}>
+                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl transition-transform duration-150 group-hover:scale-105 ${kpi.accent}`}>
                     <Icon className="h-4 w-4" />
                   </div>
                 </div>
                 <div className="mt-3 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums dark:text-white">
                   {kpi.value}
                 </div>
-                <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{kpi.sub}</p>
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <span className="truncate">{kpi.sub}</span>
+                  <span className="shrink-0 font-semibold text-blue-600 opacity-80 transition-all duration-150 group-hover:translate-x-0.5 group-hover:opacity-100 dark:text-blue-400">
+                    {kpi.cta}
+                  </span>
+                </div>
               </Card>
             </motion.div>
           );
