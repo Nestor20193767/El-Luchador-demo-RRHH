@@ -249,51 +249,55 @@ export function AppShell({
           </div>
         </div>
 
-        {/* Filtros Globales Compactos en Sidebar (respaldo armónico para Windows antiguos / zoom alto) */}
-        <div className="space-y-1.5 border-b border-slate-200/80 bg-slate-50/60 px-3 py-2.5 dark:border-slate-800/80 dark:bg-[#0A0E18]">
-          <div className="flex items-center justify-between px-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            <span className="flex items-center gap-1"><Building2 className="h-3 w-3" /> Ámbito activo</span>
-            {(filters.razon_social !== 'Todas' || filters.local !== 'Todas') && (
-              <button
-                type="button"
-                onClick={() => onFiltersChange({ ...filters, razon_social: 'Todas', local: 'Todas' })}
-                className="text-[10px] font-semibold text-blue-500 hover:underline cursor-pointer"
-              >
-                Ver todo
-              </button>
-            )}
+        {/* Filtros Globales Compactos en Sidebar (colapsables para no duplicar ruido con Topbar; respaldo 100% disponible para Windows antiguos) */}
+        <details className="group border-b border-slate-200/80 bg-slate-50/60 px-3 py-2 dark:border-slate-800/80 dark:bg-[#0A0E18]">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-1 text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200">
+            <span className="flex items-center gap-1.5 truncate">
+              <Building2 className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+              <span className="truncate">
+                {filters.local !== 'Todas'
+                  ? filters.local
+                  : filters.razon_social !== 'Todas'
+                  ? filters.razon_social
+                  : 'Ámbito: Todas'}
+              </span>
+            </span>
+            <span className="shrink-0 text-[10px] font-bold text-blue-500 group-open:hidden">Filtrar</span>
+            <span className="hidden shrink-0 text-[10px] font-bold text-slate-400 group-open:inline">Ocultar</span>
+          </summary>
+          <div className="mt-2 space-y-1.5">
+            <Select
+              aria-label="Razón Social lateral"
+              value={filters.razon_social}
+              onChange={(e) => handleRazonSocialChange(e.target.value)}
+              className="h-8 w-full text-xs"
+            >
+              <option value="Todas">Todas las Razones</option>
+              <option value="Misión">Misión (Azul)</option>
+              <option value="Il Comendatori">Il Comendatori (Naranja)</option>
+            </Select>
+            <Select
+              aria-label="Sucursal lateral"
+              value={filters.local}
+              onChange={(e) => onFiltersChange({ ...filters, local: e.target.value })}
+              className="h-8 w-full text-xs"
+            >
+              <option value="Todas">Todas las Sucursales</option>
+              {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
+                <option value="Entrada">Suc. 1 Entrada</option>
+              )}
+              {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
+                <option value="Ruta 26">Suc. 2 Ruta 26</option>
+              )}
+              {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
+                <option value="Colectora">Suc. 3 Colectora</option>
+              )}
+              {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
+                <option value="Savio">Suc. 4 Savio</option>
+              )}
+            </Select>
           </div>
-          <Select
-            aria-label="Razón Social lateral"
-            value={filters.razon_social}
-            onChange={(e) => handleRazonSocialChange(e.target.value)}
-            className="h-8 w-full text-xs"
-          >
-            <option value="Todas">Todas las Razones</option>
-            <option value="Misión">Misión (Azul)</option>
-            <option value="Il Comendatori">Il Comendatori (Naranja)</option>
-          </Select>
-          <Select
-            aria-label="Sucursal lateral"
-            value={filters.local}
-            onChange={(e) => onFiltersChange({ ...filters, local: e.target.value })}
-            className="h-8 w-full text-xs"
-          >
-            <option value="Todas">Todas las Sucursales</option>
-            {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
-              <option value="Entrada">Suc. 1 Entrada</option>
-            )}
-            {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
-              <option value="Ruta 26">Suc. 2 Ruta 26</option>
-            )}
-            {(filters.razon_social === 'Todas' || filters.razon_social === 'Il Comendatori') && (
-              <option value="Colectora">Suc. 3 Colectora</option>
-            )}
-            {(filters.razon_social === 'Todas' || filters.razon_social === 'Misión') && (
-              <option value="Savio">Suc. 4 Savio</option>
-            )}
-          </Select>
-        </div>
+        </details>
 
         <nav className="flex-1 space-y-6 overflow-y-auto px-3 py-4">
           {NAV_GROUPS.map((group) => (

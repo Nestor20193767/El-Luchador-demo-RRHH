@@ -79,7 +79,7 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
           <Button size="sm" variant={showVac?'primary':'outline'} onClick={()=>setShowVac(v=>!v)}>{showVac?<Eye size={15}/>:<EyeOff size={15}/>} Vacaciones</Button>
           <Button size="sm" variant={fullDay?'primary':'outline'} onClick={()=>setFullDay(v=>!v)}><Clock size={15}/>{fullDay?'24 horas':'Horario laboral'}</Button>
           <div className="flex-1"/>
-          <Select value={pdfEmp} onChange={e=>setPdfEmp(e.target.value)} className="w-48"><option value="">PDF por áreas visibles</option>{shiftWorkers.map(s=><option key={s.employee_id} value={s.employee_id}>{s.nombre}</option>)}</Select>
+          <Select value={pdfEmp} onChange={e=>setPdfEmp(e.target.value)} className="w-full sm:w-48"><option value="">PDF por áreas visibles</option>{shiftWorkers.map(s=><option key={s.employee_id} value={s.employee_id}>{s.nombre}</option>)}</Select>
           <Button onClick={pdf} size="sm" disabled={!data||loading||activeAreas.length===0}><Download size={15}/> PDF semanal</Button>
         </div>
         <div className="flex flex-wrap gap-2 items-center"><span className="text-xs font-semibold"><Plus size={14} className="inline"/> Áreas visibles:</span><Button size="sm" variant={allAreasSelected?'primary':'outline'} aria-pressed={allAreasSelected} title={allAreasSelected?'Deseleccionar todas las áreas':'Seleccionar todas las áreas'} disabled={availableAreas.length===0} onClick={()=>setAreas(allAreasSelected?[]:null)}>Todas</Button>{availableAreas.map(a=><Button key={a} size="sm" variant={activeAreas.includes(a)?'secondary':'outline'} aria-pressed={activeAreas.includes(a)} onClick={()=>setAreas(old=>{const list=old===null?availableAreas:old;return list.includes(a)?list.filter(x=>x!==a):[...list,a]})}>{activeAreas.includes(a)?'✓ ':''}{a}</Button>)}</div>
@@ -106,9 +106,9 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
       </Card>
       {(areas===null||activeAreas.length>0)&&<PlannerCoverage data={data} filters={filters} areas={areas??undefined}/>}
       <Card className="p-4 space-y-3"><h2 className="font-bold flex items-center gap-2"><Plus size={16}/> Asignar o editar horario</h2><div className="flex gap-2 flex-wrap">
-        <Select className="w-60" value={selected?.employee_id||''} onChange={e=>{const s=visible.find(x=>x.employee_id===e.target.value&&x.fecha===(selected?.fecha||start));if(s)choose(s);else setSelected(null)}}><option value="">Seleccionar trabajador</option>{shiftWorkers.map(w=><option key={w.employee_id} value={w.employee_id}>{w.nombre}</option>)}</Select>
-        <Select className="w-36" value={selected?.fecha||start} onChange={e=>{const s=visible.find(x=>x.employee_id===selected?.employee_id&&x.fecha===e.target.value);if(s)choose(s)}}>{dates.map(d=><option key={d}>{d}</option>)}</Select>
-        <Input className="w-72" value={edit} onChange={e=>setEdit(e.target.value)} placeholder="Completo (07:30-15:30)"/>
+        <Select className="w-full sm:w-60" value={selected?.employee_id||''} onChange={e=>{const s=visible.find(x=>x.employee_id===e.target.value&&x.fecha===(selected?.fecha||start));if(s)choose(s);else setSelected(null)}}><option value="">Seleccionar trabajador</option>{shiftWorkers.map(w=><option key={w.employee_id} value={w.employee_id}>{w.nombre}</option>)}</Select>
+        <Select className="w-full sm:w-36" value={selected?.fecha||start} onChange={e=>{const s=visible.find(x=>x.employee_id===selected?.employee_id&&x.fecha===e.target.value);if(s)choose(s)}}>{dates.map(d=><option key={d}>{d}</option>)}</Select>
+        <Input className="w-full sm:w-72" value={edit} onChange={e=>setEdit(e.target.value)} placeholder="Completo (07:30-15:30)"/>
         <label className="text-xs flex items-center gap-1"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> Confirmado</label>
         <Button disabled={!selected||busy} onClick={save}>Guardar turno</Button>
       </div>{selected&&<p className="text-xs text-slate-500">{selected.nombre} · {selected.local} · {selected.fecha}</p>}</Card>

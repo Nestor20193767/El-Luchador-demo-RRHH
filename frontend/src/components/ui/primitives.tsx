@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Info, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
@@ -148,10 +149,18 @@ export function Drawer({
   subtitle?: string;
   children: React.ReactNode;
 }) {
-  return (
+  const [expandedMobile, setExpandedMobile] = useState(false);
+
+  useEffect(() => {
+    if (!open) setExpandedMobile(false);
+  }, [open]);
+
+  if (typeof document === 'undefined') return null;
+
+  return createPortal(
     <AnimatePresence>
       {open && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-6">
+        <div className="fixed inset-0 z-[80] flex items-end justify-center p-0 sm:items-center sm:p-6">
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -161,14 +170,40 @@ export function Drawer({
             className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs"
           />
           <motion.div
-            initial={{ opacity: 0, scale: 0.97, y: 24 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 20 }}
-            transition={{ duration: 0.2, ease: EASE_SMOOTH }}
-            className="relative z-10 flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-700/80 dark:bg-[#0E1320]"
+            initial={{ opacity: 0, y: 36, scale: 0.98 }}
+            animate={{
+              opacity: 1,
+              y: 0,
+              scale: 1,
+            }}
+            exit={{ opacity: 0, y: 36, scale: 0.98 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+            className={cn(
+              'relative z-10 flex w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border border-slate-200 bg-white shadow-2xl transition-[height,max-height] duration-300 ease-out sm:h-auto sm:max-h-[90vh] sm:rounded-2xl dark:border-slate-700/80 dark:bg-[#0E1320]',
+              expandedMobile ? 'h-[94dvh] max-h-[94dvh]' : 'h-[78dvh] max-h-[78dvh]'
+            )}
           >
-            <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-slate-300 sm:hidden dark:bg-slate-700" />
-            <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6 dark:border-slate-800">
+            {/* Manija táctil con gesto drag="y" para expandir (94vh) / contraer (78vh) / cerrar en móvil */}
+            <motion.div
+              drag="y"
+              dragConstraints={{ top: 0, bottom: 0 }}
+              dragElastic={0.25}
+              onDragEnd={(_, info) => {
+                if (info.offset.y < -45) {
+                  setExpandedMobile(true);
+                } else if (info.offset.y > 70) {
+                  if (expandedMobile) setExpandedMobile(false);
+                  else onClose();
+                }
+              }}
+              onClick={() => setExpandedMobile((v) => !v)}
+              className="flex cursor-grab flex-col items-center py-2.5 sm:hidden active:cursor-grabbing"
+              title="Arrastra hacia arriba para expandir o hacia abajo para cerrar"
+            >
+              <div className="h-1.5 w-11 rounded-full bg-slate-300 dark:bg-slate-600" />
+            </motion.div>
+
+            <div className="flex items-start justify-between border-b border-slate-200 px-5 pb-3.5 pt-1 sm:px-6 sm:py-4 dark:border-slate-800">
               <div className="min-w-0 pr-4">
                 <h2 className="truncate text-lg font-bold tracking-tight text-slate-900 dark:text-white">
                   {title}
@@ -181,23 +216,24 @@ export function Drawer({
               </div>
               <button
                 onClick={onClose}
+                aria-label="Cerrar"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-5 sm:p-6">{children}</div>
+            <div className="flex-1 overflow-y-auto overscroll-contain p-5 sm:p-6">{children}</div>
           </motion.div>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   );
 }
 
 export function InfoTip({
   title,
   text,
-  align = 'center',
   position = 'top',
   onOpenChange,
   className,
@@ -210,17 +246,43 @@ export function InfoTip({
   className?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number; placeBottom: boolean } | null>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+
+  const computeCoords = () => {
+    const el = btnRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 12;
+    const tipWidth = vw < 640 ? Math.min(vw - margin * 2, 340) : 288;
+    const left =
+      vw < 640
+        ? Math.max(margin, (vw - tipWidth) / 2)
+        : Math.max(margin, Math.min(rect.left + rect.width / 2 - tipWidth / 2, vw - tipWidth - margin));
+    const preferBottom = position === 'bottom' || rect.top < 140;
+    const placeBottom = preferBottom && rect.bottom + 140 < vh ? true : rect.top < 140;
+    const top = placeBottom ? rect.bottom + 10 : Math.max(margin, rect.top - 10);
+    setCoords({ top, left, width: tipWidth, placeBottom });
+  };
+
   const toggleOpen = (next: boolean) => {
+    if (next) computeCoords();
     setOpen(next);
     onOpenChange?.(next);
   };
-  const alignClass =
-    align === 'left'
-      ? 'left-0'
-      : align === 'right'
-      ? 'right-0'
-      : 'left-1/2 -translate-x-1/2';
-  const posClass = position === 'bottom' ? 'top-full mt-2.5' : 'bottom-full mb-2.5';
+
+  useEffect(() => {
+    if (!open) return;
+    const onScrollOrResize = () => computeCoords();
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [open]);
 
   return (
     <span
@@ -235,6 +297,7 @@ export function InfoTip({
       }}
     >
       <button
+        ref={btnRef}
         type="button"
         aria-label={title || 'Más información'}
         onClick={(e) => {
@@ -247,31 +310,102 @@ export function InfoTip({
       >
         <Info className="h-3.5 w-3.5" />
       </button>
-      <AnimatePresence>
-        {open && (
-          <motion.span
-            role="tooltip"
-            {...POPOVER_MOTION}
-            className={cn(
-              'absolute z-[95] w-64 sm:w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-blue-400/35 bg-[#172033] p-3 text-left text-xs font-normal normal-case tracking-normal leading-relaxed text-slate-100 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.85)] ring-1 ring-blue-500/20',
-              alignClass,
-              posClass
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {open && coords && (
+              <motion.div
+                role="tooltip"
+                {...POPOVER_MOTION}
+                style={{
+                  position: 'fixed',
+                  top: coords.top,
+                  left: coords.left,
+                  width: coords.width,
+                  transform: coords.placeBottom ? 'none' : 'translateY(-100%)',
+                }}
+                className="pointer-events-none z-[120] rounded-xl border border-blue-400/40 bg-[#172033] p-3 text-left text-xs font-normal normal-case tracking-normal leading-relaxed text-slate-100 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.85)] ring-1 ring-blue-500/25"
+              >
+                {title && <div className="mb-1 font-bold text-blue-300">{title}</div>}
+                <div className="text-slate-200">{text}</div>
+              </motion.div>
             )}
-          >
-            {title && (
-              <span className="mb-1 block font-bold text-blue-300">{title}</span>
-            )}
-            <span className="block text-slate-200">{text}</span>
-          </motion.span>
+          </AnimatePresence>,
+          document.body
         )}
-      </AnimatePresence>
     </span>
   );
 }
 
 /**
+ * Tooltip rico en React Portal (reemplaza title="..." nativo de Windows/navegador).
+ */
+export function RichTooltip({
+  content,
+  children,
+  className,
+}: {
+  content: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; width: number; placeBottom: boolean } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const updatePos = () => {
+    const el = wrapRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 12;
+    const width = Math.min(310, vw - margin * 2);
+    const left = Math.max(margin, Math.min(rect.left + rect.width / 2 - width / 2, vw - width - margin));
+    const placeBottom = rect.top < 170 && rect.bottom + 170 < vh;
+    const top = placeBottom ? rect.bottom + 10 : Math.max(margin, rect.top - 10);
+    setCoords({ top, left, width, placeBottom });
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className={className}
+      onMouseEnter={() => {
+        updatePos();
+        setOpen(true);
+      }}
+      onMouseLeave={() => setOpen(false)}
+    >
+      {children}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {open && coords && (
+              <motion.div
+                {...POPOVER_MOTION}
+                style={{
+                  position: 'fixed',
+                  top: coords.top,
+                  left: coords.left,
+                  width: coords.width,
+                  transform: coords.placeBottom ? 'none' : 'translateY(-100%)',
+                }}
+                className="pointer-events-none z-[115] rounded-2xl border border-blue-400/35 bg-[#172033] p-3 text-left text-xs text-slate-100 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.9)] ring-1 ring-blue-500/20"
+              >
+                {content}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
+    </div>
+  );
+}
+
+/**
  * Panel flotante Nivel 3 (Desktop: popover elevado con flecha y sombra profunda;
- * Mobile < 640px: Bottom Sheet deslizante con backdrop y botón cerrar).
+ * Mobile < 640px: Bottom Sheet en document.body con gesto drag="y" para cerrar).
  */
 export function ElevatedPopover({
   open,
@@ -291,49 +425,63 @@ export function ElevatedPopover({
   children: React.ReactNode;
 }) {
   return (
-    <AnimatePresence>
-      {open && (
-        <>
-          {/* Mobile backdrop (< 640px) */}
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.15 }}
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose();
-            }}
-            className="fixed inset-0 z-[70] bg-slate-950/65 backdrop-blur-xs sm:hidden"
-          />
-
-          {/* Mobile Bottom Sheet (< 640px) */}
-          <motion.div
-            {...BOTTOM_SHEET_MOTION}
-            onClick={(e) => e.stopPropagation()}
-            className="fixed inset-x-0 bottom-0 z-[80] max-h-[80vh] overflow-y-auto rounded-t-3xl border-t border-blue-400/30 bg-white p-4 shadow-2xl sm:hidden dark:bg-[#172033]"
-          >
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
-            {(title || subtitle) && (
-              <div className="mb-3 flex items-start justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-700/80">
-                <div>
-                  {title && <div className="text-sm font-bold text-slate-900 dark:text-white">{title}</div>}
-                  {subtitle && <div className="text-[11px] text-slate-500 dark:text-slate-400">{subtitle}</div>}
-                </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label="Cerrar"
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+    <>
+      {/* Mobile Bottom Sheet montado en document.body (siempre anclado al viewport real) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {open && (
+              <div className="sm:hidden">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.15 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClose();
+                  }}
+                  className="fixed inset-0 z-[85] bg-slate-950/70 backdrop-blur-xs"
+                />
+                <motion.div
+                  {...BOTTOM_SHEET_MOTION}
+                  drag="y"
+                  dragConstraints={{ top: 0, bottom: 0 }}
+                  dragElastic={0.25}
+                  onDragEnd={(_, info) => {
+                    if (info.offset.y > 65) onClose();
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="fixed inset-x-0 bottom-0 z-[90] max-h-[75dvh] overflow-y-auto overscroll-contain rounded-t-3xl border-t border-blue-400/30 bg-white p-4 shadow-2xl dark:bg-[#172033]"
                 >
-                  <X className="h-4 w-4" />
-                </button>
+                  <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-600" />
+                  {(title || subtitle) && (
+                    <div className="mb-3 flex items-start justify-between gap-2 border-b border-slate-200 pb-2.5 dark:border-slate-700/80">
+                      <div>
+                        {title && <div className="text-sm font-bold text-slate-900 dark:text-white">{title}</div>}
+                        {subtitle && <div className="text-[11px] text-slate-500 dark:text-slate-400">{subtitle}</div>}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        aria-label="Cerrar"
+                        className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
+                  {children}
+                </motion.div>
               </div>
             )}
-            {children}
-          </motion.div>
+          </AnimatePresence>,
+          document.body
+        )}
 
-          {/* Desktop Floating Panel Nivel 3 (>= 640px) */}
+      {/* Desktop Floating Panel Nivel 3 (>= 640px) */}
+      <AnimatePresence>
+        {open && (
           <motion.div
             {...POPOVER_MOTION}
             onClick={(e) => e.stopPropagation()}
@@ -344,7 +492,6 @@ export function ElevatedPopover({
             )}
           >
             <div className="relative rounded-2xl border border-blue-400/35 bg-white p-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.55)] ring-1 ring-blue-500/20 dark:bg-[#172033] dark:shadow-[0_24px_64px_-12px_rgba(0,0,0,0.9)]">
-              {/* Flecha superior (caret) */}
               <div
                 className={cn(
                   'absolute -top-1.5 h-3 w-3 rotate-45 border-l border-t border-blue-400/35 bg-white dark:bg-[#172033]',
@@ -362,8 +509,8 @@ export function ElevatedPopover({
               {children}
             </div>
           </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+        )}
+      </AnimatePresence>
+    </>
   );
 }

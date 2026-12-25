@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { AlertTriangle, ArrowRight, Check, CreditCard } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
+import { SPRING_TAB } from '../lib/motion';
 import { formatARS, formatDateAR } from '../lib/utils';
 import type { AdvanceItem, GlobalFilters, ModuleId } from '../types/rrhh';
 import { Badge, Button, Card } from '../components/ui/primitives';
@@ -54,9 +55,32 @@ export function PayrollPage({
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Button variant={view==='costos'?'primary':'outline'} onClick={()=>setView('costos')}>Costos y provisiones</Button>
-        <Button variant={view==='seguimiento'?'primary':'outline'} onClick={()=>setView('seguimiento')}>Seguimiento de ahorro</Button>
+      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-900/70">
+        {([
+          { id: 'costos', label: 'Costos y provisiones' },
+          { id: 'seguimiento', label: 'Seguimiento de ahorro' },
+        ] as const).map((t) => {
+          const active = view === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setView(t.id)}
+              className={`relative rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                active ? 'text-white' : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              {active && (
+                <motion.span
+                  layoutId="payroll-tab-pill"
+                  transition={SPRING_TAB}
+                  className="absolute inset-0 rounded-lg bg-blue-600 shadow-xs"
+                />
+              )}
+              <span className="relative z-10">{t.label}</span>
+            </button>
+          );
+        })}
       </div>
       {view==='seguimiento'?<ProvisionTrackingPanel filters={filters}/>:<>
       <LaborProvisionsPanel filters={filters} />
