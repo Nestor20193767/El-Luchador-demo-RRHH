@@ -14,8 +14,8 @@ No hay conexión con Mercado Pago, transferencia bancaria, automatización de co
 
 ## Conceptos
 
-- SAC: importe mensual del motor (1/12 del salario de referencia, aproximadamente 8,33%). Control semestral.
-- Contribuciones patronales: provisión sobre salario, SAC y plus disponible calculada por el motor, con tasas de referencia por empleador. Control mensual.
+- SAC: importe mensual del motor (1/12 de la base remunerativa declarada, aproximadamente 8,33%; bruto sin desglose o salario total como referencia provisional). Control semestral.
+- Contribuciones patronales: provisión sobre base remunerativa declarada o referencia provisional, SAC y plus correspondiente calculada por el motor, con tasas de referencia por empleador. Control mensual.
 - Vacaciones: objetivo de liquidez del pago vacacional bruto completo dividido entre 12. No sumar además el plus ni interpretar la reserva como costo incremental. Ciclo presupuestario octubre–septiembre.
 - ART: solo para los valores conocidos; seguimiento mensual separado de contribuciones.
 
@@ -61,3 +61,59 @@ Desde frontend:
 npm run build
 ```
 Reinicia el backend y abre la pestaña. Guarda respaldo del SQLite antes de aplicar cambios. No versionar el archivo de base, sus backups, movimientos o datos privados.
+
+
+## Separación de bases de reserva (motor v2)
+
+- Se conserva el sueldo mensual total informado (`mensual_ars`).
+- Cuando existe desglose del recibo, la referencia SAC y patronal usa
+  `salario_remunerativo_recibo_ars`; el bruto y el período del recibo permanecen
+  visibles. Si falta desglose se utiliza el bruto del recibo como aproximación.
+  Sin recibo se usa el sueldo total como escenario provisional. Esto no implica
+  que las remuneraciones no declaradas estén exentas de obligaciones.
+- SAC mensual = base / 12. Patronal mensual estimada = tasa configurada ×
+  (base + SAC + plus vacacional mensual calculado sobre esa base). ART, cuando
+  se informa, usa la misma base como aproximación: verificar la base y póliza
+  reales. No es liquidación de F.931; validar conceptos no remunerativos,
+  componentes y tasas con el contador. El SAC NR histórico no se proyecta
+  automáticamente a períodos futuros.
+- Plus de caja = (sueldo total / 25 − sueldo total / 30) × días / 12.
+  Liquidez vacacional = sueldo total / 25 × días / 12. La liquidez no se suma
+  al costo incremental. La antigüedad reconocida del recibo tiene prioridad;
+  se conserva la fecha de ingreso registrada, y se mantiene la revisión de
+  reingresos y servicios computables.
+- Reserva adicional = SAC + patronal + ART informada + plus de caja.
+  Costo mensual = sueldo total + reserva adicional. Se presenta por separado
+  el escenario si todo el sueldo informado fuese remunerativo: no sumar ambas
+  filas ni tomar la referencia documental como límite de obligaciones.
+- Las metas capturadas y sus movimientos permanecen intactos. El motor solo
+  cambia las referencias en vivo. Cualquier nueva versión de una meta ya fijada
+  requiere revisión y confirmación explícita. Sin conexión de Mercado Pago.
+
+
+## Calendario de pagos semanales (motor v3)
+
+El día inicial es **viernes**, confirmado por el usuario. Se configura la
+frecuencia semanal/mensual y el día por sucursal en Salarios y Anticipos,
+Provisiones de personal. Cada legajo puede heredar la frecuencia o elegir
+semanal/mensual. Se guarda la configuración en el estado operativo existente.
+
+- Sueldo semanal: primero importe explícito `semanal_ars`, después la columna
+  `semanal_real_ars` del Excel y, si falta, sueldo de ficha `mensual_ars / 4`.
+  La fuente se muestra por trabajador. No se modifica el sueldo de ficha.
+- Caja mensual = importe semanal × cantidad real de fechas programadas.
+  Para mensual fijo se mantiene el sueldo de ficha. Enero y febrero pueden
+  tener distinto número de pagos; el total anual se calcula por las fechas
+  del año (52 o 53 pagos semanales), no multiplicando este mes por 12.
+- Las bases declaradas mensuales del recibo no se multiplican por 5/4.
+  Si no hay recibo, SAC y patronal se estiman provisionalmente sobre la caja
+  proyectada del mes; también se muestra el escenario alternativo de sueldo
+  total. La proyección semestral suma los seis meses correspondientes.
+- Vacaciones como referencia de caja: promedio mensual del sueldo anual
+  proyectado, valor por día bajo la hipótesis 25/30 y reparto de la provisión
+  anual proporcional a las fechas de pago programadas. La base legal en
+  personal semanal/jornalizado debe confirmarse con el contador.
+- No se anticipan ni trasladan automáticamente feriados, no se prorratean
+  altas/bajas, licencias, ni se reconstruyen sueldos históricos. Los pagos
+  son programados, no transferencias confirmadas. No cambia ninguna meta
+  congelada ni movimiento de reserva; se recalcula la referencia en vivo.

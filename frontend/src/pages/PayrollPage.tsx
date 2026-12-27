@@ -7,6 +7,7 @@ import { formatARS, formatDateAR } from '../lib/utils';
 import type { AdvanceItem, GlobalFilters, ModuleId } from '../types/rrhh';
 import { Badge, Button, Card } from '../components/ui/primitives';
 import { LaborProvisionsPanel } from '../components/LaborProvisionsPanel';
+import { SacBudgetPanel } from '../components/SacBudgetPanel';
 import { ProvisionTrackingPanel } from '../components/ProvisionTrackingPanel';
 
 export function PayrollPage({
@@ -16,7 +17,7 @@ export function PayrollPage({
   filters: GlobalFilters;
   onNavigate: (m: ModuleId) => void;
 }) {
-  const [view,setView]=useState<'costos'|'seguimiento'>('costos');
+  const [view,setView]=useState<'costos'|'seguimiento'|'sac'>('costos');
   const [advances, setAdvances] = useState<AdvanceItem[]>([]);
 
   const load = () => {
@@ -56,9 +57,10 @@ export function PayrollPage({
 
       <div className="flex flex-wrap gap-2">
         <Button variant={view==='costos'?'primary':'outline'} onClick={()=>setView('costos')}>Costos y provisiones</Button>
+        <Button variant={view==='sac'?'primary':'outline'} onClick={()=>setView('sac')}>Aguinaldo (SAC)</Button>
         <Button variant={view==='seguimiento'?'primary':'outline'} onClick={()=>setView('seguimiento')}>Seguimiento de ahorro</Button>
       </div>
-      {view==='seguimiento'?<ProvisionTrackingPanel filters={filters}/>:<>
+      {view==='sac'?<SacBudgetPanel filters={filters}/>:view==='seguimiento'?<ProvisionTrackingPanel filters={filters}/>:<>
       <LaborProvisionsPanel filters={filters} />
 
       <Card className="p-5">

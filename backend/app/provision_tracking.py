@@ -92,6 +92,13 @@ def reference_for(rows, concept, rates):
     values = [r["provisiones"][concept]["mensual"] for r in rows]
     known = sum(value is not None for value in values)
     value = summary["provisiones"][concept]["mensual"]
+    calendars=[]
+    for row in rows:
+        cal=row.get("costo",{}).get("calendario_pago")
+        if cal:
+            item={k:cal[k] for k in ("frecuencia","dia_pago","cantidad_pagos","mes")}
+            if item not in calendars:calendars.append(item)
+
     return {
         "centavos": cents(value) if value is not None else None,
         "trabajadores": len(rows),
@@ -102,7 +109,11 @@ def reference_for(rows, concept, rates):
         "sin_dias_vacaciones": summary["sin_dias_vacaciones"],
         "sin_empleador": summary["sin_empleador"],
         "tasas": rates,
-        "metodo": "Motor de costos vigente; 1/12 SAC, salarios de referencia y tasas configuradas. No es nómina histórica.",
+        "calendarios_pago": calendars,
+        "con_base_remunerativa": summary["con_base_remunerativa"],
+        "con_bruto_sin_desglose": summary["con_bruto_sin_desglose"],
+        "con_base_total_provisional": summary["con_base_total_provisional"],
+        "metodo": "Motor v4: SAC de caja dinámico (mayor mes computable estimado del semestre / 2 / 6); calendario de pagos, registros y extras. Patronal/ART conservan su referencia declarada o provisional y SAC/plus teórico sobre esa base. Plus/liquidez sobre promedio anual del sueldo total, distribuidos por pagos programados. No es nómina histórica.",
     }
 
 

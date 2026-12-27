@@ -24,6 +24,18 @@ class VacationTests(unittest.TestCase):
         self.assertIsNone(entitlement({"fecha_ingreso":"2000-01-01","fecha_reingreso_1":"2020-01-01"},2027)["dias_lct"])
         self.assertEqual(entitlement({"fecha_ingreso":"2028-01-01"},2027)["dias_lct"],0)
 
+    def test_documented_seniority_separate_from_hire(self):
+        e={"fecha_ingreso":"2024-11-01","fecha_ingreso_recibo":"2024-11-01",
+           "fecha_antiguedad_recibo":"2021-11-01","fecha_ingreso_planilla_sac":"2021-11-01"}
+        right=entitlement(e,2026)
+        self.assertEqual(right["dias_lct"],21)
+        self.assertEqual(right["fecha_ingreso"],"2024-11-01")
+        self.assertEqual(right["fecha_base_antiguedad"],"2021-11-01")
+        self.assertEqual(right["fuente_antiguedad"],"fecha_antiguedad_recibo")
+        self.assertEqual(e["fecha_ingreso"],"2024-11-01")
+        e["fecha_reingreso_1"]="2025-01-01"
+        self.assertIsNone(entitlement(e,2026)["dias_lct"])
+
     def test_validated_days(self):
         e={"fecha_ingreso":"2027-07-01","vacation_eligibility":{"2027":{"dias_computables":100,"dias_habiles":260}}}
         self.assertEqual(entitlement(e,2027)["dias_lct"],5)

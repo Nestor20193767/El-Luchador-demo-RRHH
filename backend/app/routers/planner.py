@@ -672,7 +672,7 @@ def confirm_branch_week(payload: ConfirmBranchPayload):
 
 
 @router.get("/cleaning")
-def get_cleaning(start:str, incluir_simulados:bool=False, feriados_cerrados:bool=True, manana:str="08:00", tarde:str="14:00"):
+def get_cleaning(start:str, incluir_simulados:bool=True, feriados_cerrados:bool=True, manana:str="08:00", tarde:str="14:00"):
     from app.cleaning import cleaning_week
     from app.planner_engine import mins
     try:a,b=mins(manana),mins(tarde)
@@ -683,7 +683,7 @@ def get_cleaning(start:str, incluir_simulados:bool=False, feriados_cerrados:bool
 
 
 @router.get("/cleaning/pdf")
-def export_cleaning(start:str, local:str|None=None, razon_social:str|None=None, tipo:str|None=None, incluir_simulados:bool=False, feriados_cerrados:bool=True, manana:str="08:00", tarde:str="14:00"):
+def export_cleaning(start:str, local:str|None=None, razon_social:str|None=None, tipo:str|None=None, incluir_simulados:bool=True, feriados_cerrados:bool=True, manana:str="08:00", tarde:str="14:00"):
     from fpdf import FPDF
     result=get_cleaning(start,incluir_simulados,feriados_cerrados,manana,tarde)
     pdf=FPDF(orientation="L",format="A4");pdf.set_margins(10,10,10);pdf.set_auto_page_break(False)
@@ -701,6 +701,10 @@ def export_cleaning(start:str, local:str|None=None, razon_social:str|None=None, 
         pdf.cell(277,10,clean(f"{sheet['local']}  |  {sheet['razon_social']}"),new_x="LMARGIN",new_y="NEXT")
         pdf.set_font("Helvetica","",11)
         pdf.cell(277,8,clean(f"Semana: {result['dates'][0]} al {result['dates'][-1]}"),new_x="LMARGIN",new_y="NEXT")
+        if not sheet.get("aplica",True):
+            pdf.set_font("Helvetica","B",13)
+            pdf.multi_cell(277,8,clean(sheet.get("mensaje") or "Área no registrada en esta sucursal."))
+            continue
         pdf.set_fill_color(225,232,239);pdf.set_draw_color(75,85,99);pdf.set_font("Helvetica","B",10)
         widths=[16,29,22,48,46,22,48,46]
         for w,head in zip(widths,["Fecha","Día","Mañana","Empleado","Firma","Tarde","Empleado","Firma"]):
@@ -717,10 +721,10 @@ def export_cleaning(start:str, local:str|None=None, razon_social:str|None=None, 
                 else:
                     pdf.cell(22,h,hhmm(c["hora"]),border=1,align="C")
                     x=pdf.get_x();pdf.rect(x,y,48,h);pdf.set_xy(x+1,y+2)
-                    pdf.multi_cell(46,4,clean((c["nombre"] or "Pendiente")+("\nSIMULADO" if c["simulado"] else "")))
+                    pdf.multi_cell(46,4,clean((c["nombre"] or "Pendiente")+("\nPROPUESTA" if c["simulado"] else "")))
                     pdf.set_xy(x+48,y);pdf.cell(46,h,"",border=1)
             pdf.set_xy(10,y+h)
         pdf.ln(4);pdf.set_font("Helvetica","",9)
-        pdf.multi_cell(277,4,"Firmar una vez realizada la limpieza. Pendiente: falta responsable confirmado. Simulado: requiere validación antes de imprimir para uso operativo.")
+        pdf.multi_cell(277,4,"Firmar una vez realizada la limpieza. Pendiente: no hay responsable disponible. PROPUESTA: turno sin confirmar; validar presencia antes de usar.")
     if not added:raise HTTPException(404,"No hay planillas para esa selección.")
     return Response(bytes(pdf.output()),media_type="application/pdf",headers={"Content-Disposition":f'attachment; filename="Limpieza_{result["dates"][0]}.pdf"'})

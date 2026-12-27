@@ -1,9 +1,27 @@
+import type { SacBudgetEmployee } from './sacBudget';
+export type PaymentRules=Record<string,{frecuencia:'semanal'|'mensual';dia_pago:number}>;
+export interface PaymentCalendar {
+  mes:string;
+  frecuencia:'semanal'|'mensual';
+  dia_pago:number|null;
+  dia_nombre:string;
+  fechas_pago:string[];
+  cantidad_pagos:number;
+  pagos_anio:number;
+  fuente_importe?:string;
+  semanal_ars?:number|null;
+  mensual_ficha_ars?:number|null;
+  mensual_proyectado_ars?:number|null;
+  anual_proyectado_ars?:number|null;
+  promedio_mensual_ars?:number|null;
+}
 export interface CostoLaboral {
   bruto: number | null;
   cargas_patronales: number | null;
   art: number | null;
   provision_sac: number | null;
   cargas_sac: number | null;
+  cargas_plus?: number | null;
   costo_total_mensual: number | null;
   costo_total_anual: number | null;
   empleador_calculo?: string | null;
@@ -19,6 +37,23 @@ export interface CostoLaboral {
   dias_vacaciones_referencia?: number | null;
   reserva_adicional_mensual?: number | null;
   advertencias?: string[];
+  base_sac_ars?: number | null;
+  base_patronal_ars?: number | null;
+  base_plus_patronal_mensual_ars?: number | null;
+  bruto_declarado_ars?: number | null;
+  remunerativo_declarado_ars?: number | null;
+  fuente_base_sac?: string;
+  fuente_base_patronal?: string;
+  periodo_base_declarada?: string | null;
+  sac_nr_historico_2026_s2_ars?: number | null;
+  fecha_base_antiguedad?: string | null;
+  fuente_antiguedad?: string | null;
+  escenario_total?: Record<string, number | null>;
+  calendario_pago?: PaymentCalendar;
+  sac_plan?: Omit<SacBudgetEmployee,'employee_id'|'nombre'|'local'|'razon_social'>;
+  provision_sac_semestral?:number|null;
+  salario_anual_proyectado_ars?:number|null;
+  salario_semanal_ars?:number|null;
 }
 
 export interface Employee {
@@ -58,6 +93,9 @@ export interface Employee {
   mensual_ars: number | null;
   mensual_real_ars: number | null;
   semanal_real_ars: number | null;
+  semanal_excel_ars?: number | null;
+  semanal_ars?:number|null;
+  frecuencia_pago?:'heredar'|'semanal'|'mensual';
   aguinaldo_junio: number | null;
   aguinaldo_diciembre: number | null;
   costo_laboral: CostoLaboral;
@@ -77,6 +115,8 @@ export interface KpiResponse {
   antiguedad_promedio: number | null;
   masa_salarial_mensual: number;
   masa_salarial_semanal: number;
+  mes_proyeccion_nomina?:string;
+  calendarios_pago?:Record<string,PaymentCalendar>;
   costo_laboral_mensual: number;
   costo_laboral_anual: number;
   provision_sac_semestral: number;
@@ -99,6 +139,7 @@ export interface KpiResponse {
     masa_mensual: number;
     costo_total_mensual: number;
     provision_sac_mensual?: number;
+    provision_sac_semestral?:number;
   }[];
   por_unidad: {
     unidad: string;
@@ -169,6 +210,8 @@ export interface VacationBalance {
   antiguedad_texto: string;
   anio: number;
   fecha_corte: string;
+  fecha_base_antiguedad?: string | null;
+  fuente_antiguedad?: string | null;
   fecha_ingreso: string | null;
   criterio: string;
   dias_escala: number | null;
@@ -261,6 +304,14 @@ export type ProvisionKey = 'sac' | 'cargas_sociales' | 'art' | 'plus_vacacional'
 export type Provisions = Record<ProvisionKey, Record<ProvisionPeriod, number | null>>;
 export interface LaborSummary {
   trabajadores: number;
+  con_base_remunerativa?: number;
+  con_recibo_registrado?: number;
+  con_patronal_documentada?: number;
+  patronal_documentada?: Record<ProvisionPeriod, number | null>;
+  patronal_provisional?: Record<ProvisionPeriod, number | null>;
+  con_bruto_sin_desglose?: number;
+  con_base_total_provisional?: number;
+  escenario_total?: Record<string, number | null>;
   sin_salario: number;
   sin_art: number;
   sin_dias_vacaciones: number;
@@ -283,6 +334,8 @@ export interface LaborProvisionRow {
 export interface LaborProvisionsResponse {
   mes: string;
   dias_mes: number;
+  payment_rules:PaymentRules;
+  calendarios_pago:Record<string,PaymentCalendar>;
   rates: LaborRates;
   sac_pct: number;
   items: LaborProvisionRow[];

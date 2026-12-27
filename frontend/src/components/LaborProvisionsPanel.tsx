@@ -3,34 +3,29 @@ import { BellRing, Calculator, CalendarDays, PiggyBank, Wallet } from 'lucide-re
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 
-import type { GlobalFilters, LaborProvisionsResponse, LaborRates, ProvisionKey, ProvisionPeriod } from '../types/rrhh';
+import type { GlobalFilters, LaborProvisionsResponse, LaborRates, PaymentRules, ProvisionKey, ProvisionPeriod } from '../types/rrhh';
 import { Badge, Button, Card, InfoTip } from './ui/primitives';
+import { BranchProvisionCards, ReceiptCoverage, hasMonthlyReceipt, periodLabel, provisionARS } from './BranchProvisionCards';
 
 function currentMonthAR() {
   const parts = new Intl.DateTimeFormat('en-CA', {timeZone: 'America/Argentina/Buenos_Aires', year:'numeric', month:'2-digit'}).formatToParts(new Date());
   return parts.find(p=>p.type==='year')?.value+'-'+parts.find(p=>p.type==='month')?.value;
 }
-const BRANCH_COMPANY: Record<string, string> = {
-  Entrada: 'Misión',
-  Savio: 'Misión',
-  'Ruta 26': 'Il Comendatori',
-  Colectora: 'Il Comendatori',
-};
 const concepts: {key:ProvisionKey;label:string;detail:string;tipTitle:string;tipText:string;tag?:{label:string;variant:'success'|'warning'|'primary'|'outline'}}[] = [
   {
     key:'sac',
     label:'Aguinaldo (SAC)',
-    detail:'1/12 del salario de referencia (8,33%)',
+    detail:'50% del mayor mes estimado del semestre / 6',
     tipTitle:'¿Cuánto apartar solo para el Aguinaldo?',
-    tipText:'Es 1/12 de la masa salarial mensual (8,33%). Si ahorrás este monto cada día durante 6 meses, llegás exacto al medio aguinaldo de Junio o Diciembre. Usá esta fila para la reserva de Aguinaldo en Mercado Pago.',
-    tag:{label:'Usar para Aguinaldo (MP)',variant:'success'},
+    tipText:'Meta de caja dinámica: mitad del mayor mes computable estimado del semestre, dividida por seis. Usa el calendario de pagos, remuneraciones registradas y extras. La pestaña Aguinaldo muestra también la referencia fija guardada en SQL.',
+    tag:{label:'Referencia SAC',variant:'success'},
   },
   {
     key:'cargas_sociales',
     label:'Contribuciones patronales',
-    detail:'Sobre salario, SAC y plus estimado',
+    detail:'Tasa × base mensual + previsión de cargas sobre SAC y plus de esa base',
     tipTitle:'Contribuciones Patronales (F.931 / AFIP)',
-    tipText:'Porcentaje patronal provisional (24% o 26,4%) aplicado sobre salario + SAC. No se paga en mano al empleado: corresponde a cargas sociales (confirmar base formal con el contador).',
+    tipText:'Tasa configurada (24% o 26,4%) sobre remunerativo declarado, SAC y plus correspondiente; si falta el desglose se indica la referencia provisional. No sustituye el F.931 ni excluye obligaciones sobre remuneraciones reales.',
   },
   {
     key:'art',
@@ -51,8 +46,8 @@ const concepts: {key:ProvisionKey;label:string;detail:string;tipTitle:string;tip
     label:'Total adicional al salario (Reserva adicional)',
     detail:'Suma de los cuatro conceptos anteriores disponibles',
     tipTitle:'¿Qué es "Reserva adicional"?',
-    tipText:'Es la SUMA de todo lo extra por encima del sueldo base: SAC + Contribuciones patronales + ART (si hay tasa) + Plus vacacional. No es solo aguinaldo: hoy suma SAC + Patronal.',
-    tag:{label:'Suma SAC + Cargas',variant:'warning'},
+    tipText:'Es la SUMA de todo lo extra por encima del sueldo base: SAC + Contribuciones patronales + ART (si hay tasa) + Plus vacacional. No es solo aguinaldo. La liquidez vacacional se muestra aparte y no se suma nuevamente.',
+    tag:{label:'Total adicional',variant:'warning'},
   },
   {
     key:'vacaciones_liquidez',
@@ -63,16 +58,17 @@ const concepts: {key:ProvisionKey;label:string;detail:string;tipTitle:string;tip
   },
 ];
 const periods: ProvisionPeriod[]=['diario','semanal','mensual'];
-const labelPeriod: Record<ProvisionPeriod,string>={diario:'Día',semanal:'Semana (7 días)',mensual:'Mes'};
+const labelPeriod: Record<ProvisionPeriod,string>={diario:'Día corrido',semanal:'Semana (7 días)',mensual:'Mes'};
 const control='rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white';
 function formatARS(n:number|null|undefined){return n==null?'—':new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:2}).format(n);}
-function factor(x:number|null|undefined){ return x==null?'—':x.toFixed(4).replace('.',','); }
 
 export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
   const [month,setMonth]=useState(currentMonthAR);
-  const [period,setPeriod]=useState<ProvisionPeriod>('mensual');
+  const [period,setPeriod]=useState<ProvisionPeriod>('diario');
   const [data,setData]=useState<LaborProvisionsResponse|null>(null);
   const [rates,setRates]=useState<LaborRates>({});
+  const [paymentRules,setPaymentRules]=useState<PaymentRules>({});
+  const [savingCalendar,setSavingCalendar]=useState(false);
   const [search,setSearch]=useState('');
   const [legalFilter,setLegalFilter]=useState('Todas');
   const [loading,setLoading]=useState(true);
@@ -90,7 +86,8 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
       if(active){
         setData(r);
         setRates(r.rates);
-        const filteredAl=(alRes?.items||[]).filter((a:any)=>/sac|aguinaldo|mercado pago|reserva|salario/i.test(`${a.titulo||''} ${a.categoria||''} ${a.descripcion||''}`));
+        setPaymentRules(r.payment_rules||{});
+        const filteredAl=(alRes?.items||[]).filter((a:any)=>/sac|aguinaldo|reserva|salario/i.test(`${a.titulo||''} ${a.categoria||''} ${a.descripcion||''}`));
         setSacAlerts(filteredAl);
       }
     }).catch(e=>{if(active){setData(null);setError(e.message||'No se pudieron consultar las provisiones');}}).finally(()=>{if(active)setLoading(false);});
@@ -105,9 +102,16 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
     catch(e:any){toast.error(e.message||'No se guardaron las tasas');}
     finally{setSaving(false);}
   };
+  const saveCalendar=async()=>{
+    setSavingCalendar(true);
+    try{
+      await api.updatePaymentCalendar(paymentRules);
+      toast.success('Calendario de pagos guardado');setRevision(v=>v+1);
+    }catch(e:any){toast.error(e.message||'No se pudo guardar el calendario');}
+    finally{setSavingCalendar(false);}
+  };
   const result=data?.resumen;
   const rows=data?.items.filter(r=>!search||[r.nombre,r.local,r.employee_id,r.unidad_negocio,r.empleador_calculo].some(v=>String(v??'').toLowerCase().includes(search.toLowerCase())))||[];
-  const groups=data?.por_sucursal||[];
   return <div className="space-y-4">
     <Card className="p-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -126,6 +130,21 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
         </label>
         </div>
       </div>
+      <div className="mt-4 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div><h3 className="font-bold">Calendario de pagos de sueldo</h3>
+            <p className="text-xs text-slate-500">Viernes como día inicial confirmado. Cuenta pagos del mes, sin trasladar feriados. Los importes del recibo se mantienen separados.</p></div>
+          <Button disabled={savingCalendar||loading||Object.keys(paymentRules).length!==4} onClick={saveCalendar}>{savingCalendar?'Guardando…':'Guardar calendario'}</Button>
+        </div>
+        <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          {Object.entries(paymentRules).map(([loc,r])=><div key={loc} className="rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+            <b className="text-sm">{loc}</b>
+            <label className="mt-2 block text-xs text-slate-500">Frecuencia<select className={control+' mt-1 w-full'} value={r.frecuencia} onChange={e=>setPaymentRules(p=>({...p,[loc]:{...p[loc],frecuencia:e.target.value as 'semanal'|'mensual'}}))}><option value="semanal">Semanal</option><option value="mensual">Mensual fijo</option></select></label>
+            <label className="mt-2 block text-xs text-slate-500">Día de pago<select disabled={r.frecuencia==='mensual'} className={control+' mt-1 w-full'} value={r.dia_pago} onChange={e=>setPaymentRules(p=>({...p,[loc]:{...p[loc],dia_pago:Number(e.target.value)}}))}>{['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'].map((d,i)=><option key={d} value={i}>{d}</option>)}</select></label>
+            {data?.calendarios_pago?.[loc]&&<p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Calendario vigente: <b>{data.calendarios_pago[loc].cantidad_pagos} pagos</b>{data.calendarios_pago[loc].fechas_pago.length>0&&<span> · {data.calendarios_pago[loc].fechas_pago.map(d=>d.slice(8)).join(', ')}</span>}</p>}
+          </div>)}
+        </div>
+      </div>
       <div className="mt-4 grid gap-3 md:grid-cols-2">
         {Object.entries(rates).map(([entity,rate])=><div key={entity} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
           <div className="flex items-center justify-between"><h3 className="font-bold">{entity}</h3><Badge variant="warning">Provisional</Badge></div>
@@ -140,7 +159,7 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
                 value={rate.art_pct??''} onChange={e=>changeRate(entity,'art_pct',e.target.value===''?null:Number(e.target.value))}/>
             </label>
           </div>
-          <p className="mt-2 text-xs text-slate-500">SAC 8,33% · Factor base {factor((1+1/12)*(1+rate.patronal_pct/100+(rate.art_pct??0)/100))}{rate.art_pct==null?' (sin ART)':''}; sin plus.</p>
+          <p className="mt-2 text-xs text-slate-500">Tasa de referencia para estimación; no incluye ART si no se informa.</p>
         </div>)}
       </div>
       {Object.keys(rates).length>0&&<div className="mt-3 flex flex-wrap items-center justify-between gap-2">
@@ -169,19 +188,19 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
       <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] px-4 py-3 text-xs">
         <PiggyBank className="h-5 w-5 shrink-0 text-emerald-500"/>
         <p className="flex-1 text-slate-700 dark:text-slate-200">
-          <strong className="text-emerald-700 dark:text-emerald-300">¿Solo querés calcular cuánto ahorrar por día en Mercado Pago para el Aguinaldo?</strong>{' '}
-          Guiate únicamente por el valor destacado en verde <strong className="text-emerald-700 dark:text-emerald-300">Aguinaldo (SAC)</strong> de cada sucursal. La línea <strong>Reserva adicional</strong> suma además las <em>Contribuciones patronales</em> (pasa el cursor por los íconos <span className="font-bold text-blue-500">ⓘ</span> para ver cada fórmula).
+          <strong className="text-emerald-700 dark:text-emerald-300">Qué guardar cada día:</strong>{' '}
+          Aguinaldo en verde y cargas patronales en azul son objetivos distintos. La reserva adicional ya contiene ambos, más ART informada y plus vacacional. No volver a sumarlos.
         </p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {[
           {
-            title:'Salario mensual de referencia',
+            title:'Sueldos a pagar en el mes',
             value:result.costos.bruto,
-            detail:'Suma de sueldos mensuales cargados',
+            detail:'Calendario de pagos de cada legajo',
             tipTitle:'Masa Salarial Mensual',
-            tipText:'Suma de los sueldos mensuales de referencia de todos los trabajadores activos incluidos en el filtro actual.',
+            tipText:'Suma de pagos programados de los trabajadores activos incluidos en el filtro. No es liquidación histórica ni remuneración devengada.',
             align:'left' as const,
           },
           {
@@ -189,8 +208,16 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
             value:result.provisiones.sac.diario,
             detail:`Solo aguinaldo · ${formatARS(result.provisiones.sac.mensual)} / mes (${data.dias_mes}d)`,
             tipTitle:'Ahorro diario solo para Aguinaldo (SAC)',
-            tipText:`Es el 8,33% mensual (${formatARS(result.provisiones.sac.mensual)}) dividido los ${data.dias_mes} días corridos del mes. Acumulado 6 meses cubre el medio aguinaldo completo de todas las sucursales filtradas.`,
+            tipText:`Referencia SAC mensual (${formatARS(result.provisiones.sac.mensual)}) / ${data.dias_mes} días corridos. El ahorro real necesario puede variar por ajustes semestrales.`,
             highlight:true,
+            align:'center' as const,
+          },
+          {
+            title:'Cargas patronales / día',
+            value:result.provisiones.cargas_sociales.diario,
+            detail:`Estimación · ${formatARS(result.provisiones.cargas_sociales.mensual)} / mes`,
+            tipTitle:'Ahorro diario para contribuciones patronales',
+            tipText:'Importe estimado a partir de bases documentadas y provisionales, separado del aguinaldo.',
             align:'center' as const,
           },
           {
@@ -198,7 +225,7 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
             value:result.provisiones.reserva_adicional.diario,
             detail:`SAC + Patronal + ART + Plus (${data.dias_mes}d)`,
             tipTitle:'¿Qué incluye Reserva adicional / día?',
-            tipText:'No es solo aguinaldo: suma Aguinaldo (SAC) + Contribuciones patronales (24% prov.) + ART informada + Plus vacacional, dividido los días corridos del mes.',
+            tipText:'No es solo aguinaldo: suma Aguinaldo (SAC) + Contribuciones patronales (tasa configurada) + ART informada + Plus vacacional, dividido los días corridos del mes.',
             align:'center' as const,
           },
           {
@@ -219,7 +246,7 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
         </Card>)}
       </div>
       <Card className="p-4 text-xs text-amber-700 dark:text-amber-300">
-        <b>Estimación parcial:</b> {result.sin_salario} sin salario positivo · {result.sin_art} sin tasa ART · {result.sin_dias_vacaciones} sin días de vacaciones de referencia · {result.sin_empleador} sin empleador identificado. No se presumen valores faltantes ni se excluyen legalmente obligaciones por un estado registral. El período elegido distribuye la referencia actual, no reconstruye sueldos históricos.
+        <b>Estimación parcial:</b> {result.sin_salario} sin salario positivo · {result.sin_art} sin tasa ART · {result.sin_dias_vacaciones} sin días de vacaciones de referencia · {result.sin_empleador} sin empleador identificado. Base remunerativa documentada: {result.con_base_remunerativa??0} · bruto sin desglose: {result.con_bruto_sin_desglose??0} · sueldo total provisional: {result.con_base_total_provisional??0}. No se excluyen obligaciones por el estado registral. El período elegido distribuye la referencia actual, no reconstruye sueldos históricos.
       </Card>
       <Card className="p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -227,7 +254,7 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
             <Wallet className="h-4 w-4 text-blue-500"/> Objetivo de provisión por concepto
             <InfoTip
               title="Cómo leer esta tabla"
-              text={`Cada fila separa un concepto distinto. La columna "Día" divide el monto mensual por ${data.dias_mes} días corridos del mes elegido. Si querés ahorrar solo para Aguinaldo en Mercado Pago, mirá la primera fila resaltada en verde.`}
+              text={`Cada fila separa un concepto distinto. La columna "Día" divide el monto mensual por ${data.dias_mes} días corridos del mes elegido. Si querés separar solo el aguinaldo, mirá la primera fila en verde.`}
               align="left"
               position="bottom"
             />
@@ -252,15 +279,28 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
             </tr>;
           })}</tbody>
         </table></div>
-        <p className="mt-3 text-xs text-slate-500">Día = mensual / {data.dias_mes}. Semana = 7 días del mes seleccionado. El objetivo de liquidez vacacional se basa en los días de referencia de la ficha y 12 meses de ahorro; solo el plus y sus cargas aumentan el costo laboral.</p>
+        <p className="mt-3 text-xs text-slate-500">Día = mensual / {data.dias_mes}. Semana = 7 días del mes seleccionado. La liquidez vacacional se estima con el promedio mensual anual y se reparte por pagos programados; solo el plus y sus cargas aumentan el costo laboral.</p>
       </Card>
+      <details className="rounded-xl border border-slate-200 p-3 text-xs dark:border-slate-800">
+        <summary className="cursor-pointer font-semibold">Cómo se calculan las bases de las cargas patronales</summary>
+        <p className="mt-2 text-slate-500">La vista principal usa el remunerativo de recibo cuando se conoce; si falta desglose, usa el bruto como aproximación, y si no hay base de recibo usa el sueldo previsto como referencia provisional. La antigua comparación consideraba todo el sueldo informado como remunerativo para estimar un escenario alternativo: se retira de la vista y no se suma. Las bases pendientes deben validarse con el contador.</p>
+      </details>
       <Card className="p-5">
         <h3 className="font-bold">Resumen por empleador legal</h3>
         <div className="mt-3 grid gap-3 md:grid-cols-2">
           {data.por_empleador.map(g=><div key={g.empleador} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-            <p className="font-semibold">{g.empleador} · {g.trabajadores} trabajadores</p>
-            <p className="text-xs text-slate-500">Masa mensual: {formatARS(g.costos.bruto)} · Costo estimado: {formatARS(g.costos.costo_total_mensual)}</p>
-            <p className="mt-1 text-sm font-bold text-blue-600 dark:text-blue-400">Reserva mensual: {formatARS(g.provisiones.reserva_adicional.mensual)}</p>
+            <p className="font-semibold">{g.empleador} · {g.trabajadores} trabajadores asignados</p>
+            <ReceiptCoverage summary={g}/>
+            <p className="mt-2 text-xs">Con base remunerativa de recibo: <b>{g.con_patronal_documentada??'—'}</b></p>
+            <p className="text-xs text-slate-500">Sólo se cuenta como recibo registrado si hay un importe mensual de recibo y período identificado; no certifica la situación registral.</p>
+            <p className="mt-2 text-sm font-bold text-blue-600 dark:text-blue-400">Patronal estimada / mes: {formatARS(g.provisiones.cargas_sociales.mensual)}</p>
+            <p className="text-xs text-slate-500">Pagos del mes: {formatARS(g.costos.bruto)} · Costo estimado: {formatARS(g.costos.costo_total_mensual)}</p>
+            <p className="mt-1 text-sm font-bold text-blue-600 dark:text-blue-400">Reserva adicional mensual: {formatARS(g.provisiones.reserva_adicional.mensual)}</p>
+            <details className="mt-2 text-xs">
+              <summary className="cursor-pointer text-blue-600 dark:text-blue-400">Ver trabajadores con recibo mensual registrado</summary>
+              <ul className="mt-2 space-y-1">{data.items.filter(r=>(r.empleador_calculo||'Sin identificar')===g.empleador&&hasMonthlyReceipt(r.costo)).map(r=><li key={r.employee_id}>{r.nombre} · {r.costo.periodo_base_declarada}</li>)}</ul>
+              {!g.con_recibo_registrado&&<p className="text-slate-500">No se encontraron importes de recibo mensual con período identificado en este grupo.</p>}
+            </details>
           </div>)}
         </div>
       </Card>
@@ -268,10 +308,10 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 font-bold">
-              <CalendarDays className="h-4 w-4 text-blue-500"/> Provisiones por sucursal y trabajador
+              <CalendarDays className="h-4 w-4 text-blue-500"/> Provisiones por sucursal
               <InfoTip
                 title="Tarjetas diferenciadas por sucursal"
-                text="Cada tarjeta corresponde a una sucursal específica (Azul = Misión, Naranja = Il Comendatori). La caja verde siempre te muestra cuánto ahorrar POR DÍA para el aguinaldo de ESA sucursal."
+                text="Cada tarjeta muestra la suma por sucursal. Verde: SAC. Azul: cargas patronales estimadas. Los importes se expresan en el período seleccionado."
                 align="left"
                 position="bottom"
               />
@@ -291,88 +331,81 @@ export function LaborProvisionsPanel({filters}:{filters:GlobalFilters}) {
             ))}
           </div>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {groups.map(g=>{
-            const companyName=BRANCH_COMPANY[g.local]||'Sucursal';
-            const isMision=companyName==='Misión';
-            const sacMes=g.provisiones.sac.mensual;
-            const sacDia=g.provisiones.sac.diario;
-            const sacDia26=sacMes!=null?sacMes/26:null;
-            const sacSemestral=sacMes!=null?sacMes*6:null;
-            return <div
-              key={g.local}
-              className={'rounded-2xl border bg-white p-3.5 shadow-sm dark:bg-[#0F172A] border-t-4 '+(isMision?'border-slate-200 border-t-blue-500 dark:border-slate-800 dark:border-t-blue-500':'border-slate-200 border-t-orange-500 dark:border-slate-800 dark:border-t-orange-500')}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white">{g.local}</p>
-                  <p className="text-[11px] text-slate-500">{g.trabajadores} trabajadores · Vista: {labelPeriod[period]}</p>
-                </div>
-                <Badge variant={isMision?'primary':'warning'} className="text-[10px]">{companyName}</Badge>
-              </div>
-
-              {/* Caja destacada SIEMPRE visible: Ahorro diario Aguinaldo (SAC) */}
-              <div className="mt-3 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] p-2.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[11px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
-                    Ahorro diario SAC (MP)
-                  </span>
-                  <InfoTip
-                    title={`Aguinaldo (SAC) · ${g.local}`}
-                    text={`Para juntar el medio aguinaldo de ${g.local} (${formatARS(sacSemestral)} cada 6 meses), guardá ${formatARS(sacDia)} por día corrido (${data.dias_mes} días en este mes). Si solo separás 26 días operativos al mes, son ${formatARS(sacDia26)} / día.`}
-                    align="right"
-                  />
-                </div>
-                <p className="mt-0.5 font-mono text-lg font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                  {formatARS(sacDia)} <span className="text-xs font-semibold">/ día</span>
-                </p>
-                <p className="text-[10px] text-emerald-700/80 dark:text-emerald-300/80">
-                  26 días oper.: {formatARS(sacDia26)}/día · 6 meses: {formatARS(sacSemestral)}
-                </p>
-              </div>
-
-              {/* Desglose según período elegido (Día / Semana / Mes) */}
-              <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-2.5 text-xs dark:border-slate-800">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1 text-slate-500">
-                    SAC ({labelPeriod[period]})
-                    <InfoTip title="Solo Aguinaldo (SAC)" text="Equivale a 1/12 del sueldo mensual de esta sucursal. No incluye cargas sociales." align="left"/>
-                  </span>
-                  <b className="font-mono text-slate-900 dark:text-white">{formatARS(g.provisiones.sac[period])}</b>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1 text-slate-500">
-                    Patronal ({labelPeriod[period]})
-                    <InfoTip title="Contribuciones patronales" text="Cargas sociales estimadas (24% provisional sobre sueldo + SAC). Confirmar base imponible con contador." align="left"/>
-                  </span>
-                  <b className="font-mono text-slate-700 dark:text-slate-300">{formatARS(g.provisiones.cargas_sociales[period])}</b>
-                </div>
-                <div className="flex items-center justify-between gap-2 border-t border-dashed border-slate-200 pt-1.5 dark:border-slate-800">
-                  <span className="flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
-                    Reserva adicional
-                    <InfoTip title="¿Qué es Reserva adicional?" text={`Suma TODO lo extra al sueldo de ${g.local}: SAC (${formatARS(g.provisiones.sac[period])}) + Patronal (${formatARS(g.provisiones.cargas_sociales[period])}) + ART + Plus. No usar si solo querés apartar aguinaldo.`} align="left"/>
-                  </span>
-                  <b className="font-mono text-amber-700 dark:text-amber-300">{formatARS(g.provisiones.reserva_adicional[period])}</b>
-                </div>
-              </div>
-            </div>;
-          })}
+        <div className="mt-4"><BranchProvisionCards data={data} period={period}/></div>
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <div><h4 className="text-base font-bold">Detalle por trabajador</h4><p className="text-xs text-slate-500">Sueldos y bases siempre mensuales o por pago; las dos columnas de ahorro siguen el período seleccionado.</p></div>
+          <label className="text-xs text-slate-500">Buscar trabajador <input className={control+' ml-2'} value={search} onChange={e=>setSearch(e.target.value)}/></label>
+          <span className="text-xs text-slate-500">{rows.length} de {data.items.length}</span>
         </div>
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2"><label className="text-xs text-slate-500">Buscar trabajador o sucursal <input className={control+' ml-2'} value={search} onChange={e=>setSearch(e.target.value)}/></label><span className="text-xs text-slate-500">{rows.length} de {data.items.length}</span></div>
-        <div className="mt-3 overflow-x-auto"><table className="min-w-[1150px] w-full text-left text-xs">
-          <thead className="text-slate-500"><tr>{['Trabajador / sucursal','Empleador / tasa','Salario mes','Factor base / total','SAC','Patronal','ART','Plus vac.','Liquidez vac.','Reserva adicional','Costo mensual'].map(x=><th key={x} className="p-2">{x}</th>)}</tr></thead>
-          <tbody>{rows.map(r=><tr key={r.employee_id} className="border-t border-slate-200 dark:border-slate-800">
-            <td className="p-2"><div className="font-semibold">{r.nombre}</div><div className="text-slate-500">{r.local} · {r.unidad_negocio}</div>
-              <div className="text-slate-500">{r.situacion_registral==='Pendiente de confirmar'&&r.clasificacion_registral_excel?r.clasificacion_registral_excel+' (Excel provisional)':r.situacion_registral}</div>
-              {r.costo.advertencias?.length?<div className="text-amber-600 dark:text-amber-400" title={r.costo.advertencias.join(' · ')}>Datos pendientes</div>:null}</td>
-            <td className="p-2">{r.empleador_calculo||'Sin identificar'}<div className="text-slate-500">Patronal {r.costo.patronal_pct??'—'}% · ART {r.costo.art_pct??'—'}%</div></td>
-            <td className="p-2 font-mono">{formatARS(r.costo.bruto)}</td><td className="p-2 font-mono">{factor(r.costo.factor_base)} / {factor(r.costo.factor_total)}</td>
-            {(['sac','cargas_sociales','art','plus_vacacional','vacaciones_liquidez','reserva_adicional'] as ProvisionKey[]).map(k=><td key={k} className="p-2 font-mono">{formatARS(r.provisiones[k][period])}</td>)}
-            <td className="p-2 font-mono font-bold">{formatARS(r.costo.costo_total_mensual)}</td>
-          </tr>)}</tbody>
+        <div className="mt-3 overflow-x-auto"><table className="min-w-[1050px] w-full text-left text-xs">
+          <thead className="text-slate-500"><tr>{['Trabajador','Pago semanal','Pagos del mes','Sueldo previsto del mes','Mayor mes estimado (base SAC)','SAC a reservar / '+periodLabel[period],'Base patronal mensual','Patronal a reservar / '+periodLabel[period]].map(x=><th key={x} className="p-2 align-bottom">{x}</th>)}</tr></thead>
+          <tbody>{rows.map(r=>{
+            const c=r.costo,p=c.calendario_pago,sac=c.sac_plan;
+            const receipt=hasMonthlyReceipt(c);
+            const documented=receipt&&c.fuente_base_patronal==='remunerativo_declarado';
+            const baseLabel=documented?'Remunerativo de recibo':c.fuente_base_patronal==='bruto_declarado_sin_desglose'?'Bruto sin desglose · provisional':'Base provisional';
+            const best=sac?.meses.find(m=>m.mes===sac.mes_mayor);
+            const selected=sac?.meses.find(m=>m.mes===data.mes);
+            return <React.Fragment key={r.employee_id}>
+              <tr className="border-t border-slate-200 align-top dark:border-slate-800">
+                <td className="p-2"><div className="font-semibold">{r.nombre}</div><div className="text-slate-500">{r.local} · {r.empleador_calculo||'Sin empleador identificado'}</div><div className={receipt?'text-emerald-600 dark:text-emerald-300':'text-amber-700 dark:text-amber-300'}>{receipt?'Recibo mensual registrado':'Sin recibo mensual confirmado'}</div></td>
+                <td className="p-2 font-semibold tabular-nums">{provisionARS(p?.semanal_ars)}{p?.fuente_importe==='mensual_dividido_4'&&<p className="font-normal text-slate-500">Estimado (ficha / 4)</p>}</td>
+                <td className="p-2"><b>{p?.cantidad_pagos??'—'} {p?.frecuencia==='semanal'?'pagos':'pago'}</b>{p?.frecuencia==='semanal'&&<p className="text-slate-500">{p.dia_nombre}</p>}</td>
+                <td className="p-2 font-semibold tabular-nums">{provisionARS(c.bruto)}<p className="font-normal text-slate-500">{data.mes}</p></td>
+                <td className="p-2 font-semibold tabular-nums">{provisionARS(c.base_sac_ars)}<p className="font-normal text-slate-500">{sac?.mes_mayor??'—'}{best?' · '+best.estado.toLowerCase():''}</p></td>
+                <td className="p-2 font-bold tabular-nums text-emerald-700 dark:text-emerald-300">{provisionARS(r.provisiones.sac[period])}<p className="font-normal">Por {periodLabel[period]}</p></td>
+                <td className="p-2 font-semibold tabular-nums">{provisionARS(c.base_patronal_ars)}<p className={'font-normal '+(documented?'text-slate-500':'text-amber-700 dark:text-amber-300')}>{baseLabel}{c.periodo_base_declarada?' · '+c.periodo_base_declarada:''}</p></td>
+                <td className="p-2 font-bold tabular-nums text-blue-700 dark:text-blue-300">{provisionARS(r.provisiones.cargas_sociales[period])}<p className="font-normal">Por {periodLabel[period]}{c.patronal_pct!=null?' · '+c.patronal_pct+'%':''}</p>{!documented&&<p className="font-normal text-amber-700 dark:text-amber-300">Provisional</p>}</td>
+              </tr>
+              <tr><td colSpan={8} className="px-2 pb-2">
+                <details className="rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+                  <summary className="cursor-pointer font-medium text-blue-600 dark:text-blue-400">Ver cálculo y desglose de {r.nombre}</summary>
+                  <div className="mt-3 grid gap-4 lg:grid-cols-2">
+                    <div className="space-y-2">
+                      <h5 className="font-bold">Sueldo y aguinaldo</h5>
+                      <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5">
+                        {p?.frecuencia==='semanal'&&p.semanal_ars!=null&&<>
+                          <dt>Mes con 4 pagos (semanal × 4)</dt><dd className="text-right tabular-nums">{provisionARS(p.semanal_ars*4)}</dd>
+                          <dt>Mes con 5 pagos (semanal × 5)</dt><dd className="text-right tabular-nums">{provisionARS(p.semanal_ars*5)}</dd>
+                        </>}
+                        <dt>Fechas previstas de pago ({data.mes})</dt><dd className="text-right">{p?.fechas_pago?.map(d=>d.slice(8)+'/'+d.slice(5,7)).join(', ')||'—'}</dd>
+                        <dt>Sueldo previsto de este mes</dt><dd className="text-right font-semibold tabular-nums">{provisionARS(c.bruto)}</dd>
+                        <dt>Remuneración registrada del mes {selected?' · '+selected.estado.toLowerCase():''}</dt><dd className="text-right tabular-nums">{provisionARS(selected?.real_ars)}</dd>
+                        <dt>Mayor mes computable estimado ({sac?.mes_mayor??'—'})</dt><dd className="text-right tabular-nums">{provisionARS(c.base_sac_ars)}</dd>
+                        <dt>SAC objetivo del semestre (50% del mayor mes)</dt><dd className="text-right font-semibold tabular-nums">{provisionARS(c.provision_sac_semestral)}</dd>
+                        <dt>Provisión mensual SAC (meta / 6)</dt><dd className="text-right tabular-nums">{provisionARS(r.provisiones.sac.mensual)}</dd>
+                        <dt>Meses cerrados del semestre</dt><dd className="text-right">{sac?.meses_cerrados??'—'} / 6</dd>
+                      </dl>
+                      <p className="text-slate-500">El mayor mes puede ser distinto al mes seleccionado. Los cierres registrados prevalecen; meses sin cierre son estimaciones. Consultá la vista fija en Aguinaldo.</p>
+                    </div>
+                    <div className="space-y-2">
+                      <h5 className="font-bold">Base y componentes patronales · mes</h5>
+                      <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5">
+                        <dt>Bruto mensual de recibo ({c.periodo_base_declarada||'sin período'})</dt><dd className="text-right tabular-nums">{provisionARS(c.bruto_declarado_ars)}</dd>
+                        <dt>Remunerativo de recibo</dt><dd className="text-right tabular-nums">{provisionARS(c.remunerativo_declarado_ars)}</dd>
+                        <dt>Base usada ({baseLabel})</dt><dd className="text-right tabular-nums">{provisionARS(c.base_patronal_ars)}</dd>
+                        <dt>Contribución sobre sueldo (tasa {c.patronal_pct??'—'}%)</dt><dd className="text-right tabular-nums">{provisionARS(c.cargas_patronales)}</dd>
+                        <dt>Previsión de contribución sobre SAC de esa base</dt><dd className="text-right tabular-nums">{provisionARS(c.cargas_sac)}</dd>
+                        <dt>Previsión de contribución sobre plus</dt><dd className="text-right tabular-nums">{provisionARS(c.cargas_plus)}</dd>
+                        <dt>Total patronal estimado al mes</dt><dd className="text-right font-bold tabular-nums">{provisionARS(r.provisiones.cargas_sociales.mensual)}</dd>
+                        <dt>Fecha de antigüedad / vacaciones</dt><dd className="text-right">{c.fecha_base_antiguedad||'Sin registrar'} · {c.dias_vacaciones_referencia??'—'} días</dd>
+                      </dl>
+                      {!documented&&<p className="text-amber-700 dark:text-amber-300">La base requiere validación. No se presume que la falta de recibo elimina contribuciones.</p>}
+                    </div>
+                  </div>
+                  <table className="mt-3 w-full text-left text-xs">
+                    <thead className="text-slate-500"><tr><th className="p-2">Concepto</th>{periods.map(p=><th key={p} className="p-2 text-right">{labelPeriod[p]}</th>)}</tr></thead>
+                    <tbody>{concepts.map(k=><tr key={k.key} className="border-t border-slate-200 dark:border-slate-800"><td className="p-2">{k.label}</td>{periods.map(p=><td key={p} className="p-2 text-right tabular-nums">{provisionARS(r.provisiones[k.key][p])}</td>)}</tr>)}</tbody>
+                  </table>
+                  <p className="mt-1 font-bold">Costo mensual estimado (sueldo previsto + reserva adicional): {provisionARS(c.costo_total_mensual)}</p>
+                  <p className="mt-1 text-slate-500">Importes pendientes (—) no equivalen a cero. La liquidez vacacional no se suma nuevamente al costo.</p>
+                </details>
+              </td></tr>
+            </React.Fragment>;
+          })}</tbody>
         </table>{!rows.length&&<p className="p-4 text-sm text-slate-500">No hay trabajadores que coincidan.</p>}</div>
       </Card>
-      <Card className="p-4 text-xs text-slate-500">No conectado a Mercado Pago. Los objetivos de ahorro no reflejan depósitos ni saldos reales. Se utiliza el salario mensual de referencia y el porcentaje de SAC presupuestado; la liquidación y eventuales ajustes semestrales requieren datos efectivos de nómina.</Card>
+      <Card className="p-4 text-xs text-slate-500">No conectado a Mercado Pago. Los objetivos de ahorro no reflejan depósitos ni saldos reales. Las bases documentadas y provisionales están identificadas. Los importes pendientes no son cero. La liquidación, conceptos no remunerativos, ART y F.931 requieren validación contable.</Card>
     </>}
   </div>;
 }

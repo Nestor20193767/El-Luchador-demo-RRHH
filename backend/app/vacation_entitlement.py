@@ -18,8 +18,17 @@ def is_vacation(value):
 def entitlement(employee, year):
     """LCT arts. 150–153, calendar-year reference. No invented service days."""
     cutoff = date(year, 12, 31)
-    hire = parse_date(employee.get("fecha_ingreso"))
-    base = {"anio": year, "fecha_corte": cutoff.isoformat(), "fecha_ingreso": hire.isoformat() if hire else None,
+    ingreso = parse_date(employee.get("fecha_ingreso"))
+    # Recognized seniority on the receipt is a separate documentary fact.
+    # Do not overwrite the effective hiring date or infer service from months.
+    hire, source = None, None
+    for field in ("fecha_antiguedad_recibo", "fecha_ingreso_planilla_sac", "fecha_ingreso_recibo", "fecha_ingreso"):
+        value = parse_date(employee.get(field))
+        if value is not None:
+            hire, source = value, field
+            break
+    base = {"anio": year, "fecha_corte": cutoff.isoformat(), "fecha_ingreso": ingreso.isoformat() if ingreso else None,
+            "fecha_base_antiguedad": hire.isoformat() if hire else None, "fuente_antiguedad": source,
             "dias_escala": None, "dias_lct": None, "antiguedad_texto": "Sin registrar",
             "criterio": "Falta fecha de ingreso"}
     if not hire:
@@ -31,7 +40,7 @@ def entitlement(employee, year):
     days = 35 if hire < date(year-20, 12, 31) else 28 if hire < date(year-10, 12, 31) else 21 if hire < date(year-5, 12, 31) else 14
     months = (cutoff.year-hire.year)*12 + cutoff.month-hire.month
     years, months = divmod(months, 12)
-    base.update(dias_escala=days, antiguedad_texto=f"{years}a {months}m {cutoff.day-hire.day}d", criterio="Estimación: validar servicios computables")
+    base.update(dias_escala=days, antiguedad_texto=f"{years}a {months}m {cutoff.day-hire.day}d", criterio="Estimación: validar servicios computables" + ("; antigüedad documental" if source != "fecha_ingreso" else ""))
     if any(employee.get(k) for k in ("fecha_reingreso", "fecha_reingreso_1", "fecha_reingreso_2")):
         return {**base, "dias_escala": None, "criterio": "Reingreso: conciliar servicios previos"}
     if employee.get("estado_laboral") == "Desvinculado":

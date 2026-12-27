@@ -28,7 +28,7 @@ from app.models import (
     VacationCreate,
 )
 from app.repository import ExcelEmployeeRepository
-from app.labor_costs import configured_rates, validate_rates, employee_cost, eligible, provision_row, summarize, calculate
+from app.labor_costs import configured_rates, validate_rates, employee_cost, eligible, provision_row, summarize
 from app.schedule_templates import (
     DEFAULT_BRANCH_RULES,
     DEFAULT_LABOR_PARAMS,
@@ -36,7 +36,9 @@ from app.schedule_templates import (
 )
 from app.state import RuntimeStateStore
 from app.vacation_entitlement import entitlement, calendar_balance, legal_balance, interval_days, is_vacation
+from app.payroll_calendar import configured_payment_rules, validate_payment_rules, branch_calendar, payroll_projection
 from app.worker_profiles_seed import enrich_employee_with_pdf
+from app.sac_budget import monthly_sac_budget, validate_month_record
 
 router = APIRouter(prefix="/api/v1", tags=["RRHH"])
 
@@ -52,6 +54,8 @@ def get_all_employees() -> list[dict[str, Any]]:
     with_overrides = store.apply_employee_overrides(raw)
     enriched: list[dict[str, Any]] = []
     rates = configured_rates(store.data.get("labor_cost_rates"))
+    payment_rules = configured_payment_rules(store.data.get("payment_calendar"))
+    today = hoy_ar()
     for e in with_overrides:
         item = enrich_employee_with_pdf(e)
         item.setdefault("situacion_registral", "Pendiente de confirmar")
@@ -122,10 +126,12 @@ def get_all_employees() -> list[dict[str, Any]]:
             else "Pendiente"
         )
         item.setdefault("estado_validacion", default_val)
-        vacation = entitlement(item, hoy_ar().year)
+        vacation = entitlement(item, today.year)
         item["dias_vacaciones_lct"] = vacation["dias_lct"]
         item["criterio_vacaciones_lct"] = vacation["criterio"]
-        item["costo_laboral"] = employee_cost(item, rates)
+        item["fecha_base_antiguedad"] = vacation["fecha_base_antiguedad"]
+        item["fuente_antiguedad"] = vacation["fuente_antiguedad"]
+        item["costo_laboral"] = employee_cost(item, rates, today.year, today.month, payment_rules, _sac_history(item["id"]))
         item["costo_laboral_mensual_ars"] = item["costo_laboral"]["costo_total_mensual"]
         enriched.append(item)
     return enriched
@@ -703,12 +709,13 @@ def get_kpis(
         loc = e["local"]
         entry = by_local.setdefault(
             loc,
-            {"local": loc, "razon_social": e["razon_social"], "headcount": 0, "masa_mensual": 0.0, "costo_total_mensual": 0.0, "provision_sac_mensual": 0.0},
+            {"local": loc, "razon_social": e["razon_social"], "headcount": 0, "masa_mensual": 0.0, "costo_total_mensual": 0.0, "provision_sac_mensual": 0.0, "provision_sac_semestral": 0.0},
         )
         entry["headcount"] += 1
         entry["masa_mensual"] += e["costo_laboral"]["bruto"] or 0.0
         entry["costo_total_mensual"] += e["costo_laboral"]["costo_total_mensual"] or 0.0
         entry["provision_sac_mensual"] += e["costo_laboral"]["provision_sac"] or 0.0
+        entry["provision_sac_semestral"] += e["costo_laboral"].get("provision_sac_semestral") or 0.0
 
     # Por unidad
     by_unit: dict[str, dict[str, Any]] = {}
@@ -833,17 +840,12 @@ def get_kpis(
         b = reg_buckets.setdefault(etiqueta, {"situacion": etiqueta, "headcount": 0, "masa_mensual": 0.0})
         b["headcount"] += 1
         b["masa_mensual"] = round(b["masa_mensual"] + m, 2)
-        rec = e.get("salario_recibo_ars")
-        if sr == "Formal (En blanco)" and m > 0:
-            base = m
-        elif sr == "Mixto (Recibo + Adicional)" and isinstance(rec, (int, float)) and not isinstance(rec, bool) and 0 < rec <= m:
-            base = rec
-        else:
-            base = None
+        cost = e["costo_laboral"]
+        rec = cost.get("bruto_declarado_ars")
+        base = rec if isinstance(rec, (int, float)) and rec > 0 else None
         if base is not None:
             masa_blanco += base
-            rate = e["costo_laboral"]["patronal_pct"]
-            cargas_blanco += calculate(base, rate)["cargas_patronales"] or 0.0
+            cargas_blanco += cost.get("cargas_patronales") or 0.0
             if sr == "Mixto (Recibo + Adicional)":
                 masa_no_reg += max(0.0, m - base)
         elif sr == "Informal (En negro)":
@@ -914,7 +916,9 @@ def get_kpis(
         "edad_promedio": round(sum(edades) / len(edades), 1) if edades else None,
         "antiguedad_promedio": round(sum(antiguedades) / len(antiguedades), 1) if antiguedades else None,
         "masa_salarial_mensual": masa_mensual,
-        "masa_salarial_semanal": round(masa_mensual * 12.0 / 52.0, 2),
+        "masa_salarial_semanal": cost_summary["costos"].get("salario_semanal_ars") or 0.0,
+        "mes_proyeccion_nomina": hoy.strftime("%Y-%m"),
+        "calendarios_pago": {b: branch_calendar(r, hoy.year, hoy.month) for b,r in configured_payment_rules(store.data.get("payment_calendar")).items()},
         "masa_en_blanco": round(masa_blanco, 2),
         "masa_no_registrada": round(masa_no_reg, 2),
         "cargas_sociales_blanco": round(cargas_blanco, 2),
@@ -923,7 +927,7 @@ def get_kpis(
         "costo_laboral_mensual": costo_mensual_total,
         "costo_laboral_anual": cost_summary["costos"]["costo_total_anual"] or 0.0,
         "provision_sac_mensual": cost_summary["costos"]["provision_sac"],
-        "provision_sac_semestral": round((cost_summary["costos"]["provision_sac"] or 0) * 6, 2),
+        "provision_sac_semestral": cost_summary["costos"].get("provision_sac_semestral") or 0.0,
         "anticipos_en_circulacion": round(anticipos_activos, 2),
         "vacaciones_pendientes": vacaciones_pendientes,
         "vacaciones_aprobadas": vacaciones_aprobadas,
@@ -1141,7 +1145,8 @@ def list_vacations(local: Optional[str] = None, anio: Optional[int] = Query(None
         # Calendar projection is not a confirmed legal balance for unassigned records.
         projected = max(0, days-cal["dias_aprobados"]) if days is not None else None
         legal = max(0, days-assigned) if days is not None else None
-        jornal, total, plus = calcular_plus_vacacional(e.get("mensual_ars"), days) if days is not None else (None, None, None)
+        pay_plan = payroll_projection(e, year, hoy_ar().month, configured_payment_rules(store.data.get("payment_calendar")))
+        jornal, total, plus = calcular_plus_vacacional(pay_plan["promedio_mensual_ars"], days) if days is not None else (None, None, None)
         saldos.append({
             "employee_id": e["id"], "nombre": e.get("nombre_oficial") or e["nombre"],
             "local": e["local"], "unidad_negocio": e["unidad_negocio"],
@@ -2215,6 +2220,7 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         "fecha_reingreso_2",
         "mensual_ars",
         "semanal_ars",
+        "frecuencia_pago",
         "situacion_registral",
         "modalidad_contratacion",
         "salario_recibo_ars",
@@ -2235,6 +2241,7 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         "letra_balanza",
     ]
     enum_options: dict[str, set[str]] = {
+        "frecuencia_pago": {"heredar","semanal","mensual"},
         "situacion_registral": {
             "Pendiente de confirmar",
             "Formal (En blanco)",
@@ -2303,7 +2310,14 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
             elif k == "actividades_responsabilidades" and isinstance(val, str):
                 updates[k] = [line.strip() for line in val.splitlines() if line.strip()]
             elif k in ("mensual_ars", "semanal_ars", "salario_recibo_ars", "salario_informal_ars"):
-                updates[k] = float(val) if val not in ("", None) else None
+                import math
+                try:
+                    num = float(val) if val not in ("", None) else None
+                except (TypeError,ValueError):
+                    raise HTTPException(400, f"Importe inválido para {k}.")
+                if num is not None and (isinstance(val,bool) or not math.isfinite(num) or num<0):
+                    raise HTTPException(400, f"Importe inválido para {k}.")
+                updates[k] = num
             else:
                 updates[k] = val
 
@@ -2354,10 +2368,17 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         usuario=str(payload.get("usuario") or "Administrador"),
         rol=str(payload.get("rol_usuario") or "Gerente de Recursos Humanos"),
     )
-    if abs(new_mensual - old_mensual) >= 1.0:
+    if abs(new_mensual - old_mensual) >= 1.0 or any(k in updates and updates[k]!=emp.get(k) for k in ("semanal_ars","frecuencia_pago","salario_recibo_ars")):
         import uuid
         target_loc = updates.get("local") or emp.get("local") or "Entrada"
-        delta_sac_diario = round(((new_mensual - old_mensual) * 0.5) / 180.0, 2)
+        from calendar import monthrange
+        today=hoy_ar()
+        rate_config=configured_rates(store.data.get("labor_cost_rates"))
+        payment_config=configured_payment_rules(store.data.get("payment_calendar"))
+        before=emp["costo_laboral"].get("provision_sac")
+        updated_emp={**emp,**{k:v for k,v in updates.items() if v is not None}}
+        after=employee_cost(updated_emp,rate_config,today.year,today.month,payment_config,_sac_history(updated_emp["id"])).get("provision_sac")
+        delta_sac_diario=round(((after or 0)-(before or 0))/monthrange(today.year,today.month)[1],2)
         signo = "+" if delta_sac_diario >= 0 else ""
         store.data.setdefault("custom_alerts", []).insert(
             0,
@@ -2456,6 +2477,69 @@ def save_labor_cost_rates(payload: dict[str, Any]):
     return labor_cost_rates()
 
 
+@router.get("/settings/payment-calendar")
+def get_payment_calendar():
+    return {"rules": configured_payment_rules(store.data.get("payment_calendar"))}
+
+
+@router.put("/settings/payment-calendar")
+def save_payment_calendar(payload: dict[str, Any]):
+    try:
+        rules = validate_payment_rules(payload.get("rules"))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    store.data["payment_calendar"] = rules
+    store.log_audit(usuario=str(payload.get("usuario") or "Administrador"),
+                    modulo="Costos laborales", accion="Actualizó calendario de pagos",
+                    detalle="Calendario de proyección por sucursal; no se modifican pagos ni metas fijadas.")
+    store.save()
+    return get_payment_calendar()
+
+
+def _sac_history(employee_id):
+    return store.data.get("sac_monthly_history", {}).get(employee_id, {})
+
+
+@router.get("/sac-budget")
+def get_sac_budget(mes: Optional[str] = None, razon_social: Optional[str] = None,
+                   local: Optional[str] = None, unidad: Optional[str] = None):
+    try:
+        month = date.fromisoformat(mes + "-01") if mes else hoy_ar().replace(day=1)
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Usa un mes AAAA-MM.")
+    rules = configured_payment_rules(store.data.get("payment_calendar"))
+    items = []
+    for e in filter_employees(get_all_employees(), razon_social, None, unidad):
+        # Monetary totals only on base branch, independent of additional workplaces.
+        if not eligible(e) or (local and local != "Todas" and e.get("local") != local):
+            continue
+        b = monthly_sac_budget(e, month.year, month.month, rules, _sac_history(e["id"]))
+        items.append({"employee_id": e["id"], "nombre": e.get("nombre_oficial") or e["nombre"],
+                      "local": e.get("local"), "razon_social": e.get("razon_social"), **b})
+    return {"mes": month.strftime("%Y-%m"), "hoy": hoy_ar().isoformat(), "items": items,
+            "referencias_sql": sum(str(i.get("fuente_fijo", "")).startswith("SQL") for i in items)}
+
+
+@router.put("/sac-budget/{employee_id}/months/{mes}")
+def put_sac_month(employee_id: str, mes: str, payload: dict[str, Any]):
+    e = next((e for e in get_all_employees() if e["id"] == employee_id), None)
+    if not e or not eligible(e):
+        raise HTTPException(404, "Trabajador no encontrado o no activo.")
+    try:
+        record = validate_month_record(mes, payload, hoy_ar())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    current = store.data.setdefault("sac_monthly_history", {}).setdefault(employee_id, {})
+    previous = current.get(mes)
+    current[mes] = record
+    store.add_audit(usuario=str(payload.get("usuario") or "Administrador"),
+                    rol=str(payload.get("rol") or "Gerente de Recursos Humanos"),
+                    accion="CORREGIR_REMUNERACION_SAC" if previous else "REGISTRAR_REMUNERACION_SAC",
+                    entidad="Aguinaldo / SAC", detalle=f"{employee_id} {mes}: anterior={previous}; nuevo={record}")
+    store.save()
+    return {"ok": True, "registro": record}
+
+
 @router.get("/labor-provisions")
 def labor_provisions(
     mes: Optional[str] = None, razon_social: Optional[str] = None,
@@ -2468,9 +2552,14 @@ def labor_provisions(
         raise HTTPException(400, "Mes inválido. Usa AAAA-MM.")
     emps = [e for e in filter_employees(get_all_employees(), razon_social, local, unidad, None, situacion_registral) if eligible(e)]
     rates = configured_rates(store.data.get("labor_cost_rates"))
-    rows = [provision_row({**e, "costo_laboral": employee_cost(
-        {**e, "dias_vacaciones_lct": entitlement(e, month.year)["dias_lct"]}, rates)}, month.year, month.month)
-        for e in emps]
+    payment_rules = configured_payment_rules(store.data.get("payment_calendar"))
+    rows = []
+    for e in emps:
+        right = entitlement(e, month.year)
+        current = {**e, "dias_vacaciones_lct": right["dias_lct"],
+                   "fecha_base_antiguedad": right["fecha_base_antiguedad"],
+                   "fuente_antiguedad": right["fuente_antiguedad"]}
+        rows.append(provision_row({**current, "costo_laboral": employee_cost(current, rates, month.year, month.month, payment_rules,_sac_history(current["id"]))}, month.year, month.month))
     if empleador_legal and empleador_legal != "Todas":
         if empleador_legal not in (*configured_rates(), "Sin identificar"):
             raise HTTPException(400, "Empleador legal inválido.")
@@ -2478,6 +2567,8 @@ def labor_provisions(
     from calendar import monthrange
     return {
         "mes": month.strftime("%Y-%m"), "dias_mes": monthrange(month.year, month.month)[1],
+        "payment_rules":payment_rules,
+        "calendarios_pago":{b:branch_calendar(r,month.year,month.month) for b,r in payment_rules.items()},
         "rates": configured_rates(store.data.get("labor_cost_rates")),
         "sac_pct": 100 / 12, "items": rows, "resumen": summarize(rows),
         "por_sucursal": [{"local": loc, **summarize([r for r in rows if r["local"] == loc])}
@@ -2486,7 +2577,7 @@ def labor_provisions(
                            **summarize([r for r in rows if r["empleador_calculo"] == key])}
                           for key in list(configured_rates(store.data.get("labor_cost_rates"))) + [None]
                           if any(r["empleador_calculo"] == key for r in rows)],
-        "metodologia": "Proyección con salario mensual de referencia vigente supuesto bruto; mes seleccionado solo distribuye importes por días corridos. No representa liquidación legal ni ahorros efectivamente realizados.",
+        "metodologia": "Proyección de caja según fechas semanales del mes y calendario de sucursal. SAC de caja sobre el mayor mes proyectado del semestre (vista fija disponible en Aguinaldo). Patronal y ART sobre remunerativo declarado cuando existe; bruto sin desglose o salario total como referencia provisional cuando falta. Plus y liquidez sobre promedio anual del sueldo total, distribuidos por pagos programados. Escenario total separado, no sumable. Validar conceptos no remunerativos, ART y F.931. El mes distribuye importes por días corridos; no reconstruye nómina ni ahorros reales.",
     }
 
 
@@ -2616,10 +2707,14 @@ def get_employee_insights(employee_id: str, role: str = "Administrador General")
     valor_hora = round(mensual / horas_base_mes, 2) if mensual > 0 and horas_base_mes > 0 else 0.0
     hora_extra_50 = round(valor_hora * 1.5, 2)
     hora_extra_100 = round(valor_hora * 2.0, 2)
-    costo_diario = round(costo_tot / 30.0, 2) if costo_tot > 0 else 0.0
-    aporte_sac_diario = round((mensual * 0.5) / 180.0, 2) if mensual > 0 else 0.0
-    cargas_mensual = float((emp.get("costo_laboral") or {}).get("cargas_patronales") or 0.0)
-    aporte_cargas_diario = round(cargas_mensual / 30.0, 2) if cargas_mensual > 0 else 0.0
+    from calendar import monthrange
+    current_cost=emp.get("costo_laboral") or {}
+    today=hoy_ar()
+    month_days=monthrange(today.year,today.month)[1]
+    costo_diario = round(costo_tot / month_days, 2) if costo_tot > 0 else 0.0
+    aporte_sac_diario = round(float(current_cost.get("provision_sac") or 0)/month_days,2)
+    cargas_mensual = float(current_cost.get("provision_cargas_sociales") or 0.0)
+    aporte_cargas_diario = round(cargas_mensual / month_days,2)
 
     # Historial unificado
     timeline: list[dict[str, Any]] = []

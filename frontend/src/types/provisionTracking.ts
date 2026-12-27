@@ -11,6 +11,9 @@ export interface TrackingReference {
   sin_empleador: number;
   tasas: Record<string,{patronal_pct:number;art_pct:number|null}>;
   metodo: string;
+  con_base_remunerativa?: number;
+  con_bruto_sin_desglose?: number;
+  con_base_total_provisional?: number;
 }
 export interface TrackingTarget {
   local:string;

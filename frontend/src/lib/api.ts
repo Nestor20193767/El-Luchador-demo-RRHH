@@ -1,3 +1,4 @@
+import type { SacBudgetResponse, SacMonthInput } from '../types/sacBudget';
 import type { TrackingResponse, CaptureTargetInput, RegisterMovementInput, TrackingConcept } from '../types/provisionTracking';
 import type { VacationPlanInput, VacationPlanResult } from '../types/vacationPlan';
 import type { DocumentationResponse, DocumentControlInput } from '../types/documentation';
@@ -10,6 +11,7 @@ import type {
   GlobalFilters,
   KpiResponse,
   LaborProvisionsResponse,
+  PaymentRules,
   LaborRates,
   ScheduleResponse,
   VacationBalance,
@@ -369,8 +371,13 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ rules, usuario }),
     }),
-  getLaborProvisions: (f: Partial<GlobalFilters>, mes?: string, empleador_legal?: string) =>
-    request<LaborProvisionsResponse>(`/api/v1/labor-provisions${buildQuery({ razon_social:f.razon_social, local:f.local, unidad:f.unidad, mes, empleador_legal })}`),
+  getSacBudget: (f:Partial<GlobalFilters>,mes:string) => request<SacBudgetResponse>(`/api/v1/sac-budget${buildQuery({mes,razon_social:f.razon_social,local:f.local,unidad:f.unidad})}`),
+  saveSacMonth: (id:string,mes:string,payload:SacMonthInput & {rol:string}) =>
+    request<{ok:boolean}>(`/api/v1/sac-budget/${encodeURIComponent(id)}/months/${encodeURIComponent(mes)}`,{method:'PUT',body:JSON.stringify(payload)}),
+  getLaborProvisions: (f: Partial<GlobalFilters> & { situacion_registral?: string }, mes?: string, empleador_legal?: string) =>
+    request<LaborProvisionsResponse>(`/api/v1/labor-provisions${buildQuery({ razon_social:f.razon_social, local:f.local, unidad:f.unidad, situacion_registral:f.situacion_registral, mes, empleador_legal })}`),
+  updatePaymentCalendar: (rules:PaymentRules, usuario?:string) =>
+    request<{rules:PaymentRules}>('/api/v1/settings/payment-calendar',{method:'PUT',body:JSON.stringify({rules,usuario})}),
   updateLaborCostRates: (rates: LaborRates, usuario?: string) =>
     request<{rates: LaborRates; sac_pct: number; provisional: boolean}>('/api/v1/settings/labor-costs', {
       method: 'PUT', body: JSON.stringify({rates, usuario}),

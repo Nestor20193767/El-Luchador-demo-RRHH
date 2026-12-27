@@ -25,6 +25,7 @@ import type { DocumentControl } from '../types/documentation';
 import type { Employee, GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
 import { EmployeeInsightsTab } from '../components/EmployeeInsightsTab';
+import { EmployeeLaborSummary } from '../components/EmployeeLaborSummary';
 
 type ModalTab = 'personales' | 'insights' | 'perfil' | 'laborales' | 'salud' | 'documentos' | 'uniformes' | 'historial';
 
@@ -109,6 +110,8 @@ export function EmployeesPage({
     rol: '',
     fecha_ingreso: '',
     mensual_ars: '',
+    semanal_ars: '',
+    frecuencia_pago:'heredar',
     situacion_registral: 'Pendiente de confirmar',
     modalidad_contratacion: 'Sin registrar',
     salario_recibo_ars: '',
@@ -246,6 +249,8 @@ export function EmployeesPage({
         rol: selected.rol || '',
         fecha_ingreso: selected.fecha_ingreso || '',
         mensual_ars: selected.mensual_ars != null ? String(selected.mensual_ars) : '',
+        semanal_ars:selected.semanal_ars&&selected.semanal_ars>0?String(selected.semanal_ars):'',
+        frecuencia_pago:selected.frecuencia_pago||'heredar',
         situacion_registral: sAny.situacion_registral || 'Pendiente de confirmar',
         modalidad_contratacion: sAny.modalidad_contratacion || 'Sin registrar',
         salario_recibo_ars: sAny.salario_recibo_ars != null ? String(sAny.salario_recibo_ars) : '',
@@ -463,7 +468,7 @@ export function EmployeesPage({
                   </div>
                   <div className="shrink-0 text-right">
                     <div className="font-mono text-xs font-bold text-slate-900 dark:text-white">
-                      {formatARS(emp.mensual_ars)}
+                      {formatARS(emp.costo_laboral?.bruto??emp.mensual_ars)}
                     </div>
                     <Badge variant="success" className="mt-1 text-[10px]">
                       {emp.dias_vacaciones_lct ?? '—'}d LCT
@@ -538,7 +543,7 @@ export function EmployeesPage({
                         <Badge variant="success">{emp.dias_vacaciones_lct ?? '—'} días</Badge>
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
-                        {formatARS(emp.mensual_ars)}
+                        {formatARS(emp.costo_laboral?.bruto??emp.mensual_ars)}
                       </td>
                     </tr>
                   ))}
@@ -1133,6 +1138,16 @@ export function EmployeesPage({
                       </div>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
+<label className="text-xs text-slate-500">Sueldo semanal explícito (ARS)
+                      <Input className="mt-1 w-full" type="number" min="0" step="0.01" value={profileForm.semanal_ars} onChange={e=>setProfileForm({...profileForm,semanal_ars:e.target.value})} placeholder="Vacío: semanal Excel o mensual / 4"/>
+                    </label>
+                    <label className="text-xs text-slate-500">Frecuencia de pago
+                      <Select className="mt-1 w-full" value={profileForm.frecuencia_pago} onChange={e=>setProfileForm({...profileForm,frecuencia_pago:e.target.value})}>
+                        <option value="heredar">Según sucursal</option><option value="semanal">Semanal</option><option value="mensual">Mensual fijo</option>
+                      </Select>
+                    </label>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block text-[11px] font-medium text-slate-500">
                           Salario en Recibo / En Blanco (ARS)
@@ -1216,6 +1231,8 @@ export function EmployeesPage({
                           rol: profileForm.rol,
                           fecha_ingreso: profileForm.fecha_ingreso || null,
                           mensual_ars: profileForm.mensual_ars,
+                          ...(profileForm.semanal_ars!==''?{semanal_ars:profileForm.semanal_ars}:selected.semanal_ars!=null?{semanal_ars:0}:{}),
+                          frecuencia_pago:profileForm.frecuencia_pago,
                           situacion_registral: profileForm.situacion_registral,
                           modalidad_contratacion: profileForm.modalidad_contratacion,
                           salario_recibo_ars: profileForm.salario_recibo_ars,
@@ -1224,7 +1241,7 @@ export function EmployeesPage({
                           estado_validacion: profileForm.estado_validacion,
                           rol_usuario: filters.role,
                         });
-                        toast.success('Datos laborales y situación registral guardados en Azure SQL');
+                        toast.success('Datos laborales y situación registral guardados');
                         load();
                         onDataChanged?.();
                       } catch (err: any) {
@@ -1274,32 +1291,7 @@ export function EmployeesPage({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-                  <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
-                    <FileText className="h-4 w-4 text-blue-500" /> Resumen Remuneración & Costo Laboral
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                    <div className="text-slate-500">Mensual Referencia:</div>
-                    <div className="text-right font-mono font-semibold">{formatARS(selected.mensual_ars)}</div>
-                    <div className="text-slate-500">Costo mensual estimado:</div>
-                    <div className="text-right font-mono font-bold text-blue-600 dark:text-blue-400">
-                      {formatARS(selected.costo_laboral.costo_total_mensual)}
-                    </div>
-                    <div className="text-slate-500">Empleador de cálculo:</div>
-                    <div className="text-right">{selected.costo_laboral.empleador_calculo || 'Sin identificar'}</div>
-                    <div className="text-slate-500">Tasa patronal / ART:</div>
-                    <div className="text-right">{selected.costo_laboral.patronal_pct ?? '—'}% / {selected.costo_laboral.art_pct == null ? 'Sin informar' : selected.costo_laboral.art_pct + '%'}</div>
-                    <div className="text-slate-500">Factor base / con plus:</div>
-                    <div className="text-right font-mono">{selected.costo_laboral.factor_base?.toFixed(4) ?? '—'} / {selected.costo_laboral.factor_total?.toFixed(4) ?? '—'}</div>
-                    <div className="text-slate-500">Provisión SAC (8,33%):</div>
-                    <div className="text-right">{formatARS(selected.costo_laboral.provision_sac)}</div>
-                    <div className="text-slate-500">Provisión cargas patronales:</div>
-                    <div className="text-right">{formatARS(selected.costo_laboral.provision_cargas_sociales)}</div>
-                    <div className="text-slate-500">Provisión plus vacacional:</div>
-                    <div className="text-right">{formatARS(selected.costo_laboral.provision_plus_vacacional)}</div>
-                    <div className="col-span-2 text-amber-600 dark:text-amber-400">Estimación sobre referencia salarial, no liquidación fiscal. {selected.costo_laboral.advertencias?.join(' · ')}</div>
-                  </div>
-                </div>
+                <EmployeeLaborSummary employee={selected}/>
 
                 <div className="flex justify-end">
                   <Button onClick={() => handleSave(false)} disabled={saving}>
