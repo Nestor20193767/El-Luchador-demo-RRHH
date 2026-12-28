@@ -51,6 +51,121 @@ def list_reconciliations(path, cutoff):
         return [dict(r) for r in db.execute(f"SELECT * FROM {TABLE} WHERE fecha<=? ORDER BY fecha DESC, creado_en DESC, rowid DESC",(cutoff.isoformat(),))]
 
 
+def save_reconciliation_sql(local, concept, payload, today):
+    """Equivalente SQLAlchemy para Azure SQL (y SQLite sin ruta directa)."""
+    from app.database import Base, ConciliacionProvisionSQL, ProvisionMovimientoSQL, SessionLocal, engine
+
+    Base.metadata.create_all(bind=engine)
+    identifier = valid_id(payload.get("id"))
+    day = valid_date(payload.get("fecha"), today)
+    external = cents(payload.get("saldo_externo_ars"))
+    expected = payload.get("saldo_sistema_centavos")
+    if type(expected) is not int or expected < 0:
+        raise ValueError("Recarga el saldo del sistema antes de conciliar.")
+    reason = note(payload.get("nota"))
+
+    db = SessionLocal()
+    try:
+        prior = db.query(ConciliacionProvisionSQL).filter_by(id=identifier).first()
+        if prior:
+            if (
+                prior.local,
+                prior.concepto,
+                prior.fecha,
+                prior.saldo_externo_centavos,
+                prior.saldo_sistema_centavos,
+                prior.nota,
+            ) == (local, concept, day, external, expected, reason):
+                return {
+                    "id": prior.id,
+                    "local": prior.local,
+                    "concepto": prior.concepto,
+                    "fecha": prior.fecha,
+                    "saldo_externo_centavos": prior.saldo_externo_centavos,
+                    "saldo_sistema_centavos": prior.saldo_sistema_centavos,
+                    "diferencia_centavos": prior.diferencia_centavos,
+                    "nota": prior.nota,
+                    "creado_en": prior.creado_en,
+                }
+            raise Conflict("El identificador ya pertenece a otra conciliación.")
+
+        mov_rows = (
+            db.query(ProvisionMovimientoSQL)
+            .filter(
+                ProvisionMovimientoSQL.local == local,
+                ProvisionMovimientoSQL.concepto == concept,
+                ProvisionMovimientoSQL.fecha <= day,
+            )
+            .all()
+        )
+        movements = [
+            {
+                "id": m.id,
+                "local": m.local,
+                "concepto": m.concepto,
+                "fecha": m.fecha,
+                "tipo": m.tipo,
+                "centavos": m.centavos,
+                "nota": m.nota,
+                "creado_en": m.creado_en,
+                "reversa_de": m.reversa_de,
+            }
+            for m in mov_rows
+        ]
+        ledger = sum(t["ahorro"] - t["pago"] - t["retiro"] for t in daily_movements(movements).values())
+        if ledger != expected:
+            raise Conflict("El saldo del sistema cambió. Actualiza el seguimiento y vuelve a conciliar.")
+        item = {
+            "id": identifier,
+            "local": local,
+            "concepto": concept,
+            "fecha": day,
+            "saldo_externo_centavos": external,
+            "saldo_sistema_centavos": ledger,
+            "diferencia_centavos": external - ledger,
+            "nota": reason,
+            "creado_en": now(),
+        }
+        db.add(ConciliacionProvisionSQL(**item))
+        db.commit()
+        return item
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def list_reconciliations_sql(cutoff):
+    from app.database import Base, ConciliacionProvisionSQL, SessionLocal, engine
+
+    Base.metadata.create_all(bind=engine)
+    db = SessionLocal()
+    try:
+        rows = (
+            db.query(ConciliacionProvisionSQL)
+            .filter(ConciliacionProvisionSQL.fecha <= cutoff.isoformat())
+            .order_by(ConciliacionProvisionSQL.fecha.desc(), ConciliacionProvisionSQL.creado_en.desc())
+            .all()
+        )
+        return [
+            {
+                "id": r.id,
+                "local": r.local,
+                "concepto": r.concepto,
+                "fecha": r.fecha,
+                "saldo_externo_centavos": r.saldo_externo_centavos,
+                "saldo_sistema_centavos": r.saldo_sistema_centavos,
+                "diferencia_centavos": r.diferencia_centavos,
+                "nota": r.nota,
+                "creado_en": r.creado_en,
+            }
+            for r in rows
+        ]
+    finally:
+        db.close()
+
+
 def vacation_schedule(employees, records, cutoff, rules):
     """Approved future periods with no payment confirmation; budget only."""
     from datetime import date, timedelta

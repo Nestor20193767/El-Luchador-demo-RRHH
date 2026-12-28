@@ -7,7 +7,7 @@ import {api} from '../lib/api';
 import {formatARS,formatMillions} from '../lib/utils';
 import type {GlobalFilters,KpiResponse,ModuleId} from '../types/rrhh';
 import type {PlannerWeek} from '../types/planner';
-import {Button,Card,InfoTip,Select,Skeleton} from '../components/ui/primitives';
+import {Badge,Button,Card,InfoTip,Select,Skeleton} from '../components/ui/primitives';
 import {mondayISO,matches} from '../components/PlannerCoverage';
 import {groupCoverage,percent,summarizeCoverage} from '../lib/coverageMetrics';
 import {DashboardProvisionCards} from '../components/BranchProvisionCards';
@@ -77,7 +77,7 @@ function CoverageExecutive({plan,error,filters,onNavigate}:{plan:PlannerWeek|nul
   </Card>;
 }
 
-export function DashboardPage({filters,onNavigate}:{
+export function DashboardPage({filters,onNavigate,anonymize=false}:{
  filters:GlobalFilters;onNavigate:(m:ModuleId)=>void;anonymize?:boolean;
 }){
  const [data,setData]=useState<ExtendedKpis|null>(null);
@@ -119,10 +119,94 @@ export function DashboardPage({filters,onNavigate}:{
      <CoverageExecutive plan={plan} error={error.plan} filters={filters} onNavigate={()=>onNavigate('schedule')}/>
    </div>
    {data&&!!data.por_unidad.length&&<Card className="p-4"><div className="flex flex-wrap justify-between gap-2"><h3 className="text-sm font-bold">Dotación por unidad de negocio</h3><Button size="sm" variant="outline" onClick={()=>onNavigate('employees')}>Ver personal →</Button></div><div className="mt-3 grid gap-x-5 gap-y-2 sm:grid-cols-2 xl:grid-cols-3">{[...data.por_unidad].sort((a,b)=>b.headcount-a.headcount).map(r=><div key={r.unidad}><div className="flex justify-between gap-2 text-xs"><span>{r.unidad}</span><b>{r.headcount}</b></div><div className="mt-1 h-1.5 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-blue-500" style={{width:(data.headcount?100*r.headcount/data.headcount:0)+'%'}}/></div></div>)}</div></Card>}
-   {data&&<Card className="p-4 flex flex-wrap gap-4 items-center justify-between">
-     <div><b className="text-sm">Otras novedades</b><p className="text-xs text-slate-500">{data.cumpleanos_mes?.length??'—'} cumpleaños este mes · {data.sin_fecha_nacimiento??'—'} sin fecha de nacimiento · anticipos {formatARS(data.anticipos_en_circulacion)}</p></div>
-     <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={()=>onNavigate('monitor')}>Documentación y habilitaciones →</Button><Button size="sm" variant="outline" onClick={()=>onNavigate('requests')}>Solicitudes →</Button></div>
-   </Card>}
+   {/* Widget Cumpleaños del Mes (con emoji 🎂) */}
+   {data&&(()=>{
+     const birthdays:any[]=(data.cumpleanos_mes||[]) as any[];
+     const sinFn:number=data.sin_fecha_nacimiento||0;
+     const mesActual=new Intl.DateTimeFormat('es-AR',{month:'long'}).format(new Date());
+     const mesLabel=mesActual.charAt(0).toUpperCase()+mesActual.slice(1);
+     return (
+       <Card className="p-4 sm:p-5 border-violet-500/25 bg-gradient-to-r from-violet-500/[0.04] via-transparent to-pink-500/[0.04]">
+         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+           <div className="flex items-center gap-2.5">
+             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-lg">
+               🎂
+             </div>
+             <div>
+               <h3 className="flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                 <span>🎂 Cumpleaños de {mesLabel} ({birthdays.length})</span>
+                 <InfoTip
+                   title="Agenda de Cumpleaños del Mes"
+                   text="Muestra automáticamente a los trabajadores activos que cumplen años este mes según su fecha de nacimiento cargada en Legajos Digitales."
+                   align="left"
+                   position="bottom"
+                 />
+               </h3>
+               <p className="text-xs text-slate-500">
+                 Para no olvidarte de saludar a nadie del equipo
+                 {sinFn>0?` · ${sinFn} trabajador${sinFn===1?'':'es'} sin fecha cargada`:''}
+                 {` · Anticipos en circulación: ${formatARS(data.anticipos_en_circulacion)}`}
+               </p>
+             </div>
+           </div>
+           <div className="flex flex-wrap gap-2">
+             <Button size="sm" variant="outline" onClick={()=>onNavigate('employees')}>Completar fechas →</Button>
+             <Button size="sm" variant="outline" onClick={()=>onNavigate('monitor')}>Documentación →</Button>
+             <Button size="sm" variant="outline" onClick={()=>onNavigate('requests')}>Solicitudes →</Button>
+           </div>
+         </div>
+
+         {birthdays.length===0?(
+           <div className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800">
+             No hay cumpleaños registrados para {mesActual} en los filtros seleccionados.
+             {sinFn>0&&' Carga las fechas de nacimiento en Legajos Digitales → Personales para que aparezcan aquí.'}
+           </div>
+         ):(
+           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+             {birthdays.map((b)=>{
+               const proximo=!b.es_hoy&&b.dias_faltantes>0&&b.dias_faltantes<=7;
+               return (
+                 <button
+                   key={b.id}
+                   type="button"
+                   onClick={()=>onNavigate('employees')}
+                   className={`w-full text-left rounded-xl border p-3 text-xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${
+                     b.es_hoy
+                       ?'border-pink-500/50 bg-pink-500/10'
+                       :proximo
+                       ?'border-violet-500/40 bg-violet-500/[0.06]'
+                       :'border-slate-200 bg-white/80 dark:border-slate-800 dark:bg-slate-900/60'
+                   }`}
+                 >
+                   <div className="flex items-center justify-between gap-2">
+                     <span className="font-mono text-sm font-extrabold text-violet-600 dark:text-violet-400">
+                       🎂 {String(b.dia).padStart(2,'0')}/{String(b.mes).padStart(2,'0')}
+                     </span>
+                     {b.es_hoy?(
+                       <Badge variant="danger" className="animate-pulse">🎉 ¡HOY!</Badge>
+                     ):proximo?(
+                       <Badge variant="primary">En {b.dias_faltantes}d</Badge>
+                     ):b.dias_faltantes<0?(
+                       <Badge variant="outline">Pasó</Badge>
+                     ):(
+                       <Badge variant="outline">En {b.dias_faltantes}d</Badge>
+                     )}
+                   </div>
+                   <div className="mt-1.5 font-bold text-slate-900 dark:text-white">
+                     {anonymize?`Trabajador ${b.id}`:b.nombre}
+                     {!anonymize&&b.apodo?` (“${b.apodo}”)`:''}
+                   </div>
+                   <div className="mt-0.5 text-[11px] text-slate-500">
+                     {b.local} · {b.razon_social}{b.edad_que_cumple?` · Cumple ${b.edad_que_cumple}`:''}
+                   </div>
+                 </button>
+               );
+             })}
+           </div>
+         )}
+       </Card>
+     );
+   })()}
    <div className="space-y-3">
      <div className="flex flex-wrap justify-between items-end gap-2"><div><h2 className="text-lg font-bold">Indicadores financieros</h2><p className="text-xs text-slate-500">La selección registral afecta únicamente esta sección.</p></div><div className="flex flex-wrap gap-2">{canSeeRegistral&&<Select value={regFilter} onChange={e=>setRegFilter(e.target.value)}>
        <option value="Todas">Todas las situaciones registrales</option><option value="Formal (En blanco)">En blanco registrado</option><option value="Blanco (provisional Excel)">Blanco (Excel)</option><option value="Informal (En negro)">En negro registrado</option><option value="Negro (provisional Excel)">Negro (Excel)</option><option value="Mixto (Recibo + Adicional)">Mixto</option><option value="Pendiente de confirmar">Pendiente</option>

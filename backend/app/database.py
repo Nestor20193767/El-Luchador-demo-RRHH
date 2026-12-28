@@ -192,6 +192,35 @@ class ProvisionMovimientoSQL(Base):
     reversa_de = Column(String(64), nullable=True, unique=True)
 
 
+class ConciliacionProvisionSQL(Base):
+    """Conciliaciones manuales con saldo externo (Mercado Pago), compatible con SQLite y Azure SQL."""
+    __tablename__ = "rrhh_provision_conciliaciones"
+
+    id = Column(String(64), primary_key=True)
+    local = Column(String(80), nullable=False, index=True)
+    concepto = Column(String(40), nullable=False, index=True)
+    fecha = Column(String(20), nullable=False, index=True)
+    saldo_externo_centavos = Column(Integer, nullable=False)
+    saldo_sistema_centavos = Column(Integer, nullable=False)
+    diferencia_centavos = Column(Integer, nullable=False)
+    nota = Column(Text, nullable=False)
+    creado_en = Column(String(40), nullable=False)
+
+
+class HoraExtraPlanSQL(Base):
+    """Planificación de intervalos y decisiones de horas extra (compatible con SQLite y Azure SQL)."""
+    __tablename__ = "rrhh_horas_extra_plan"
+
+    overtime_id = Column(Integer, primary_key=True)
+    request_id = Column(String(64), nullable=False, unique=True, index=True)
+    inicio = Column(Integer, nullable=False)
+    fin = Column(Integer, nullable=False)
+    solicitante = Column(String(120), nullable=False)
+    revisor = Column(String(120), nullable=True)
+    decision_en = Column(String(40), nullable=True)
+    motivo_decision = Column(Text, nullable=True)
+
+
 connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
 engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True, future=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

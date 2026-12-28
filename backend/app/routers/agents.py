@@ -104,14 +104,14 @@ PLATFORM_MANUAL: list[dict[str, Any]] = [
         ),
     },
     {
-        "keywords": ["turno", "horario", "feriado", "disenador", "diseñador", "alta demanda", "traslado", "ausencia", "ausentismo", "hora extra", "horas extra", "ticket", "excel", "pdf", "domingo", "viernes"],
+        "keywords": ["turno", "horario", "feriado", "disenador", "diseñador", "alta demanda", "traslado", "ausencia", "ausentismo", "hora extra", "horas extra", "ticket", "excel", "pdf", "domingo", "viernes", "padron", "limpieza"],
         "module_id": "schedule",
-        "label": "Ir a Turnos & Feriados",
+        "label": "Ir a Planificación horaria",
         "steps": (
-            "1. Abre 'Turnos & Feriados' en el menú lateral.\n"
-            "2. En 'Calendario' ves los horarios semanales reales, cobertura simultánea por franja, traslados entre sucursales de la misma Razón Social y exportación a PDF.\n"
-            "3. En 'Diseñador Semana & Feriados' eliges presets (Normal, Con Feriado, Alta Demanda), haces clic en cualquier día para abrir su ventana emergente (Cerrado, Medio día, Alta demanda) y puedes generar Tickets de Horas Extra.\n"
-            "4. En 'Ausentismo' y 'Horas extra' registras eventos reales y su impacto económico."
+            "1. Abre 'Planificación horaria' en el menú lateral.\n"
+            "2. En 'Calendario' ves los horarios semanales reales, cobertura simultánea por franja, traslados validados (bloquea conflictos con vacaciones/horas extra) y exportación a PDF.\n"
+            "3. En 'Diseñador Semana & Feriados' revisas el padrón operativo, configuras modalidad por día (Normal, Cerrado, Medio día con franja exacta o Alta demanda) y generas propuestas automáticas.\n"
+            "4. En 'Horas extra' solicitas, previsualizas descanso de 12h/solapamientos y apruebas franjas exactas que se suman a la cobertura; en 'Limpieza' gestionas la rotación por sucursal."
         ),
     },
     {
@@ -135,13 +135,13 @@ PLATFORM_MANUAL: list[dict[str, Any]] = [
         ),
     },
     {
-        "keywords": ["salario", "sueldo", "masa salarial", "aguinaldo", "sac", "nomina", "mercado pago", "reserva", "ahorro", "reserva adicional", "patronal", "bruto"],
+        "keywords": ["salario", "sueldo", "masa salarial", "aguinaldo", "sac", "nomina", "mercado pago", "reserva", "ahorro", "reserva adicional", "patronal", "bruto", "conciliacion", "doble vista", "calendario de pagos"],
         "module_id": "payroll",
         "label": "Ir a Salarios & Anticipos",
         "steps": (
-            "1. Abre 'Salarios & Anticipos' en el menú lateral. El Aguinaldo (SAC) se calcula sobre el sueldo bruto declarado en recibo cuando está cargado (y sobre el salario de referencia si aún no tiene recibo).\n"
-            "2. En 'Costos y provisiones': usa la línea verde 'Aguinaldo (SAC)' para saber cuánto ahorrar por día en Mercado Pago por sucursal (Azul = Misión, Naranja = Il Comendatori). La línea 'Reserva adicional' suma SAC + Contribuciones patronales + ART + Plus vacacional (no usar si solo quieres aguinaldo).\n"
-            "3. En 'Seguimiento de ahorro': define las fechas oficiales de pago SAC (Junio y Diciembre), fija metas mensuales, revisa la tarjeta verde 'Por ahorrar hoy' y usa '+ Cargar ahorro de hoy' para registrar tus depósitos diarios."
+            "1. Abre 'Salarios & Anticipos' en el menú lateral.\n"
+            "2. En 'Costos y provisiones': revisa la proyección de nómina según el calendario de pagos semanales (4 o 5 semanas por mes), contribuciones patronales por razón social y el panel 'Aguinaldo (SAC)' en doble vista (Fijo vs. Dinámico con extras mensuales).\n"
+            "3. En 'Seguimiento de ahorro': define fechas oficiales SAC (Junio/Diciembre), fija metas mensuales, revisa el plan ajustado diario, registra depósitos/pagos y guarda comparaciones en 'Conciliación manual con Mercado Pago' (además de ver vacaciones aprobadas de los próximos 365 días)."
         ),
     },
     {

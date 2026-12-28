@@ -226,3 +226,177 @@ def decide(db,item_id,status,reviewer,reason,ack,review=None):
     db.execute("UPDATE horas_extra SET estado=? WHERE id=?",(status,item_id))
     db.execute(f"UPDATE {TABLE} SET revisor=?,decision_en=?,motivo_decision=? WHERE overtime_id=?",
                (reviewer,datetime.now().isoformat(timespec="seconds"),reason,item_id))
+
+
+# --- Equivalentes SQLAlchemy para Azure SQL (y cualquier motor configurado en DATABASE_URL) ---
+
+def _ensure_sql_tables():
+    from app.database import Base, engine
+    Base.metadata.create_all(bind=engine)
+
+
+def entries_sql(employee_id=None, start=None, end=None):
+    from app.database import HoraExtraPlanSQL, HoraExtraSQL, SessionLocal
+
+    _ensure_sql_tables()
+    db = SessionLocal()
+    try:
+        q = db.query(HoraExtraSQL, HoraExtraPlanSQL).outerjoin(
+            HoraExtraPlanSQL, HoraExtraPlanSQL.overtime_id == HoraExtraSQL.id
+        )
+        if employee_id is not None:
+            q = q.filter(HoraExtraSQL.employee_id == employee_id)
+        if start is not None:
+            q = q.filter(HoraExtraSQL.fecha >= start)
+        if end is not None:
+            q = q.filter(HoraExtraSQL.fecha <= end)
+        q = q.order_by(HoraExtraSQL.fecha.asc(), HoraExtraSQL.id.asc())
+        out = []
+        for h, p in q.all():
+            out.append(
+                {
+                    "id": h.id,
+                    "employee_id": h.employee_id,
+                    "nombre": h.nombre,
+                    "razon_social": h.razon_social,
+                    "local": h.local,
+                    "unidad_negocio": h.unidad_negocio,
+                    "fecha": h.fecha,
+                    "mes": h.mes,
+                    "horas": h.horas,
+                    "recargo_pct": h.recargo_pct,
+                    "valor_hora_base": h.valor_hora_base,
+                    "valor_hora_extra": h.valor_hora_extra,
+                    "costo_total_ars": h.costo_total_ars,
+                    "justificacion": h.justificacion,
+                    "estado": h.estado,
+                    "creado_en": h.creado_en.isoformat() if hasattr(h.creado_en, "isoformat") and h.creado_en else str(h.creado_en or ""),
+                    "inicio": p.inicio if p else None,
+                    "fin": p.fin if p else None,
+                    "request_id": p.request_id if p else None,
+                    "solicitante": p.solicitante if p else None,
+                    "revisor": p.revisor if p else None,
+                    "decision_en": p.decision_en if p else None,
+                    "motivo_decision": p.motivo_decision if p else None,
+                }
+            )
+        return out
+    finally:
+        db.close()
+
+
+def planned_id_sql(item_id):
+    from app.database import HoraExtraPlanSQL, SessionLocal
+
+    _ensure_sql_tables()
+    db = SessionLocal()
+    try:
+        return db.query(HoraExtraPlanSQL).filter_by(overtime_id=item_id).first() is not None
+    finally:
+        db.close()
+
+
+def insert_request_sql(request_id, employee, day, a, b, note, requester, review, recargo, base):
+    from app.database import HoraExtraPlanSQL, HoraExtraSQL, SessionLocal
+
+    _ensure_sql_tables()
+    request_id = str(uuid.UUID(request_id))
+    db = SessionLocal()
+    try:
+        prior = db.query(HoraExtraPlanSQL).filter_by(request_id=request_id).first()
+        if prior:
+            h = db.query(HoraExtraSQL).filter_by(id=prior.overtime_id).first()
+            if h and (h.fecha, prior.inicio, prior.fin, h.justificacion, prior.solicitante) == (
+                day.isoformat(),
+                a,
+                b,
+                note,
+                requester,
+            ):
+                return h.id
+            raise ValueError("El identificador ya corresponde a otra solicitud.")
+        if not review["puede_solicitar"]:
+            raise ValueError("La solicitud tiene conflictos. Revisa la previsualización.")
+        hours = round((b - a) / 60, 2)
+        vh = round(base * (1.5 if recargo == 50 else 2), 2)
+        rec = HoraExtraSQL(
+            employee_id=employee["id"],
+            nombre=employee.get("nombre") or employee["id"],
+            razon_social=employee.get("razon_social", ""),
+            local=review["local"],
+            unidad_negocio=employee.get("unidad_negocio", ""),
+            fecha=day.isoformat(),
+            mes=day.strftime("%Y-%m"),
+            horas=hours,
+            recargo_pct=recargo,
+            valor_hora_base=base,
+            valor_hora_extra=vh,
+            costo_total_ars=round(vh * (b - a) / 60, 2),
+            justificacion=note,
+            estado="Pendiente",
+        )
+        db.add(rec)
+        db.flush()
+        db.add(
+            HoraExtraPlanSQL(
+                overtime_id=rec.id,
+                request_id=request_id,
+                inicio=a,
+                fin=b,
+                solicitante=requester,
+            )
+        )
+        db.commit()
+        return rec.id
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+def decide_sql(item_id, status, reviewer, reason, ack, review=None):
+    from app.database import HoraExtraPlanSQL, HoraExtraSQL, SessionLocal
+
+    _ensure_sql_tables()
+    db = SessionLocal()
+    try:
+        h = db.query(HoraExtraSQL).filter_by(id=item_id).first()
+        if not h:
+            raise ValueError("Solicitud no encontrada.")
+        if status not in ("Aprobada", "Rechazada"):
+            raise ValueError("Estado inválido.")
+        if h.estado != "Pendiente":
+            raise ValueError("La solicitud ya fue resuelta.")
+        p = db.query(HoraExtraPlanSQL).filter_by(overtime_id=item_id).first()
+        if not p:
+            if status == "Aprobada":
+                raise ValueError("Registro antiguo sin intervalo; recházalo y crea una solicitud con horario exacto.")
+            h.estado = status
+            h.justificacion = (h.justificacion or "") + f" | Rechazo registrado por {reviewer}: {reason}"
+            db.commit()
+            return
+        if status == "Aprobada":
+            if not review or not review["puede_aprobar"]:
+                raise ValueError("No se puede aprobar: hay conflictos de jornada o descanso. Revisa el horario vigente.")
+            if review["alertas"] and not ack:
+                raise ValueError("Confirma la revisión de las advertencias antes de aprobar.")
+            if h.local != review["local"]:
+                raise ValueError("Cambió la sucursal programada. Rechaza y vuelve a solicitar.")
+            if "valor_hora_base" in review:
+                base = review["valor_hora_base"]
+                rate = review["recargo_pct"]
+                h.recargo_pct = rate
+                h.valor_hora_base = base
+                h.valor_hora_extra = round(base * (1.5 if rate == 50 else 2), 2)
+                h.costo_total_ars = review["costo_estimado_ars"] or 0
+        h.estado = status
+        p.revisor = reviewer
+        p.decision_en = datetime.now().isoformat(timespec="seconds")
+        p.motivo_decision = reason
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()

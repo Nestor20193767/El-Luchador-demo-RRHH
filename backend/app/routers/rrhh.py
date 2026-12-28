@@ -2097,6 +2097,57 @@ def import_definitive_state(payload: dict[str, Any]):
                 vac_map[str(v["id"])] = v
     store.data["vacations"] = list(vac_map.values())
 
+    # Merge claves operativas adicionales (planner_templates, site_expirations, absences, etc.)
+    if isinstance(payload.get("planner_templates"), dict):
+        store.data["planner_templates"] = {
+            **(store.data.get("planner_templates") or {}),
+            **payload["planner_templates"],
+        }
+    if isinstance(payload.get("planner_unfilled_positions"), list):
+        store.data["planner_unfilled_positions"] = payload["planner_unfilled_positions"]
+    if isinstance(payload.get("site_expirations"), list):
+        store.data["site_expirations"] = payload["site_expirations"]
+    if isinstance(payload.get("planner_absences"), list):
+        store.data["planner_absences"] = payload["planner_absences"]
+
+    # Upsert libretas_sanitarias SQL si vienen en el JSON
+    libretas_upserted = 0
+    libretas_in = payload.get("libretas_sanitarias") or []
+    if isinstance(libretas_in, list) and libretas_in:
+        from app.database import LibretaSanitariaSQL
+        db_l = SessionLocal()
+        try:
+            for lb in libretas_in:
+                eid = str(lb.get("employee_id") or "").strip()
+                if not eid:
+                    continue
+                row = db_l.query(LibretaSanitariaSQL).filter_by(employee_id=eid).first()
+                if row:
+                    row.nombre = str(lb.get("nombre") or row.nombre or "")
+                    row.razon_social = str(lb.get("razon_social") or row.razon_social or "")
+                    row.local = str(lb.get("local") or row.local or "")
+                    row.unidad_negocio = str(lb.get("unidad_negocio") or row.unidad_negocio or "")
+                    row.fecha_emision = lb.get("fecha_emision")
+                    row.fecha_vencimiento = lb.get("fecha_vencimiento")
+                    row.es_simulacion = int(lb.get("es_simulacion") or 0)
+                else:
+                    db_l.add(
+                        LibretaSanitariaSQL(
+                            employee_id=eid,
+                            nombre=str(lb.get("nombre") or ""),
+                            razon_social=str(lb.get("razon_social") or ""),
+                            local=str(lb.get("local") or ""),
+                            unidad_negocio=str(lb.get("unidad_negocio") or ""),
+                            fecha_emision=lb.get("fecha_emision"),
+                            fecha_vencimiento=lb.get("fecha_vencimiento"),
+                            es_simulacion=int(lb.get("es_simulacion") or 0),
+                        )
+                    )
+                libretas_upserted += 1
+            db_l.commit()
+        finally:
+            db_l.close()
+
     # Guardar metadata de liquidaciones y provisiones SAC si viene en el JSON
     for extra_key in ("periodo_recibos", "periodo_sac", "notas_importacion", "liquidaciones_sac_2026_S2", "provisiones_sac_referencia"):
         if extra_key in payload:
@@ -2111,7 +2162,10 @@ def import_definitive_state(payload: dict[str, Any]):
             f"Sync definitivo: {upserted_sql} empleados SQL, "
             f"{len(store.data['hired_employees'])} hired, "
             f"{len(cur_ov)} overrides, "
-            f"{len(store.data['vacations'])} vacaciones."
+            f"{len(store.data['vacations'])} vacaciones, "
+            f"{len(store.data.get('planner_templates') or {})} templates, "
+            f"{len(store.data.get('site_expirations') or [])} site_expirations, "
+            f"{libretas_upserted} libretas."
         ),
     )
     store.save()
@@ -2121,6 +2175,11 @@ def import_definitive_state(payload: dict[str, Any]):
         "hired_total": len(store.data["hired_employees"]),
         "overrides_total": len(cur_ov),
         "vacations_total": len(store.data["vacations"]),
+        "planner_templates_total": len(store.data.get("planner_templates") or {}),
+        "planner_unfilled_total": len(store.data.get("planner_unfilled_positions") or []),
+        "site_expirations_total": len(store.data.get("site_expirations") or []),
+        "planner_absences_total": len(store.data.get("planner_absences") or []),
+        "libretas_upserted": libretas_upserted,
     }
 
 
@@ -2653,8 +2712,8 @@ def provision_tracking(mes: Optional[str] = None):
         cutoff = min(today, next_month(month) - timedelta(days=1))
         refs = _provision_references(month.strftime("%Y-%m"))
         res = read_tracking(path, month, cutoff, SUCURSALES_INFO, refs) if path else read_tracking_sql(month, cutoff, SUCURSALES_INFO, refs)
-        from app.financial_reconciliation import list_reconciliations, vacation_schedule, vacation_schedule_review
-        reconciliations=list_reconciliations(path,cutoff) if path else []
+        from app.financial_reconciliation import list_reconciliations, list_reconciliations_sql, vacation_schedule, vacation_schedule_review
+        reconciliations=list_reconciliations(path,cutoff) if path else list_reconciliations_sql(cutoff)
         sac_dates=(store.data.get("sac_official_dates") or {}).get(str(month.year),{})
         vacations=vacation_schedule(get_all_employees(),store.data.get("vacations",[]),today,
                     configured_payment_rules(store.data.get("payment_calendar"))) if cutoff==today else {}
@@ -2671,15 +2730,15 @@ def provision_tracking(mes: Optional[str] = None):
 
 @router.post("/provision-tracking/conciliaciones")
 def provision_reconciliation(payload: dict[str, Any]):
-    from app.financial_reconciliation import save_reconciliation
+    from app.financial_reconciliation import save_reconciliation, save_reconciliation_sql
     from app.provision_registry import valid_scope
     path=_provision_database_path()
-    if path is None:
-        raise HTTPException(503, "La conciliación manual requiere la base SQLite local existente.")
     def run():
         local,concept=payload.get("local"),payload.get("concepto")
         valid_scope(local,concept,SUCURSALES_INFO)
-        return save_reconciliation(path,local,concept,payload,hoy_ar())
+        if path is not None:
+            return save_reconciliation(path,local,concept,payload,hoy_ar())
+        return save_reconciliation_sql(local,concept,payload,hoy_ar())
     return _provision_operation(run)
 
 

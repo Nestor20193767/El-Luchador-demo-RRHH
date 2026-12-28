@@ -30,20 +30,22 @@ def parse_date(s: str) -> date:
 
 
 def with_approved_overtime(state, dates):
-    """Read the existing SQLite ledger once per planning scenario, never persist this overlay."""
+    """Read approved overtime ledger (SQLite local or Azure SQL) once per planning scenario."""
     from app.routers.overtime_planning import local_path
-    from app.overtime_planning import connect, entries
+    from app.overtime_planning import connect, entries, entries_sql
     import sqlite3
     scenario={**state,"_planner_approved_overtime":[],"_planner_overtime_error":None}
+    start_iso, end_iso = min(dates).isoformat(), max(dates).isoformat()
     path=local_path(False)
-    if path is None:
-        return scenario
     try:
-        with connect(path) as db:
-            scenario["_planner_approved_overtime"]=[r for r in entries(db,start=min(dates).isoformat(),end=max(dates).isoformat())
-                                                    if r.get("estado")=="Aprobada"]
-    except (ValueError,sqlite3.Error):
-        scenario["_planner_overtime_error"]="No se pudo leer el registro local de horas extra. La cobertura no incluye ese refuerzo; revisa la base."
+        if path is not None:
+            with connect(path) as db:
+                rows = entries(db,start=start_iso,end=end_iso)
+        else:
+            rows = entries_sql(start=start_iso,end=end_iso)
+        scenario["_planner_approved_overtime"]=[r for r in rows if r.get("estado")=="Aprobada"]
+    except (ValueError,sqlite3.Error,Exception):
+        scenario["_planner_overtime_error"]="No se pudo leer el registro de horas extra. La cobertura no incluye ese refuerzo; revisa la base."
     return scenario
 
 
@@ -111,9 +113,7 @@ class RosterReview(BaseModel):
 
 @router.post("/auto/roster")
 def review_roster(payload:RosterReview):
-    from app.database import DATABASE_URL,save_sql_state
-    if not DATABASE_URL.startswith("sqlite"):
-        raise HTTPException(403,"Revisión del padrón habilitada solo en local.")
+    from app.database import save_sql_state
     if payload.action not in ("confirmar","excluir","restablecer") or not payload.motivo.strip():
         raise HTTPException(400,"Indica una decisión y motivo.")
     with _AUTO_LOCK:
@@ -135,8 +135,13 @@ def review_roster(payload:RosterReview):
         except Exception as exc:
             raise HTTPException(503,"No se pudo guardar la revisión del padrón.") from exc
         rrhh.store.data.update(candidate)
-        rrhh.store.log_audit(usuario=payload.usuario,modulo="Turnos & Feriados",accion="Revisó padrón operativo",
-                             detalle=f"{payload.local} · {payload.action} · {len(selected)} registros · {payload.motivo.strip()}")
+        rrhh.store.add_audit(
+            usuario=payload.usuario,
+            rol="Administrador General",
+            accion="REVISION_PADRON_OPERATIVO",
+            entidad=payload.local,
+            detalle=f"{payload.local} · {payload.action} · {len(selected)} registros · {payload.motivo.strip()}",
+        )
         rrhh.store.save()
         return {"ok":True,"cantidad":len(selected)}
 
