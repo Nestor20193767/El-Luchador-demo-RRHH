@@ -3,7 +3,7 @@ import {Cell,Pie,PieChart,ResponsiveContainer,Tooltip} from 'recharts';
 import {api} from '../lib/api';
 import type {GlobalFilters} from '../types/rrhh';
 import type {LegajoQuality,LegajoQualityRow} from '../types/legajoQuality';
-import {Badge,Button,Card} from './ui/primitives';
+import {Badge,Button,Card,InfoTip,RichTooltip} from './ui/primitives';
 
 export type LegajoFilter = string;
 const colors=['#2563eb','#f59e0b','#10b981','#f43f5e','#8b5cf6','#06b6d4','#f97316','#64748b','#ec4899','#84cc16','#6366f1','#14b8a6','#a855f7'];
@@ -40,8 +40,8 @@ export function matchesLegajoFilter(row:LegajoQualityRow|undefined,excluded:bool
   if(filter==='completo'||filter==='pendiente')return row.estado===filter;
   return row.pendientes.some(i=>i.categoria===filter);
 }
-export function LegajoQualityPanel({data,error,retry,filter,onFilter,onNavigate,compact=false}:{
- data:LegajoQuality|null;error:boolean;retry:()=>void;filter?:LegajoFilter;onFilter?:(v:LegajoFilter)=>void;onNavigate?:()=>void;compact?:boolean;
+export function LegajoQualityPanel({data,error,retry,filter,onFilter,onNavigate,compact=false,employeeNames}:{
+ data:LegajoQuality|null;error:boolean;retry:()=>void;filter?:LegajoFilter;onFilter?:(v:LegajoFilter)=>void;onNavigate?:()=>void;compact?:boolean;employeeNames?:Record<string,string>;
 }){
   const metrics=data?[
     {key:'Todos',title:'Trabajadores evaluados',value:data.total,color:'text-blue-600 dark:text-blue-400'},
@@ -74,13 +74,56 @@ export function LegajoQualityPanel({data,error,retry,filter,onFilter,onNavigate,
         {[[data.completos,'#10b981'],[data.pendientes,'#f59e0b'],[data.sin_verificar,'#64748b']].map(([n,c])=>Number(n)>0&&<div key={String(c)} style={{flex:Number(n),backgroundColor:String(c)}}/>)}
       </div>:<>
         <div className="grid items-center gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]">
-          <div><h3 className="font-semibold text-sm">Tipos de pendientes</h3>
-            {data.observaciones>0?<div className="relative h-56"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={data.categorias} nameKey="label" dataKey="items" innerRadius="59%" outerRadius="85%" paddingAngle={2}>{data.categorias.map((c,i)=><Cell key={c.key} fill={colors[i%colors.length]} stroke="transparent"/>)}</Pie><Tooltip formatter={(v:number)=>[v,'Observaciones']}/></PieChart></ResponsiveContainer><div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center"><b className="text-2xl">{data.observaciones}</b><span className="text-xs text-slate-500">observaciones</span></div></div>:<p className="p-5 text-sm text-slate-500">{data.documentos_disponibles?'No hay observaciones en el alcance seleccionado.':'No hay observaciones verificadas.'}</p>}
+          <div>
+            <h3 className="flex items-center gap-1.5 font-semibold text-sm">
+              Tipos de pendientes
+              <InfoTip
+                title="¿Qué significan estos porcentajes?"
+                text="Cada porcentaje representa qué parte del total de observaciones administrativas corresponde a ese tema (una misma persona puede tener más de un dato pendiente). Pasa el cursor o toca cualquier categoría para ver quiénes están afectados y qué les falta."
+                align="left"
+                position="bottom"
+              />
+            </h3>
+            {data.observaciones>0?<div className="relative h-56"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={data.categorias} nameKey="label" dataKey="items" innerRadius="59%" outerRadius="85%" paddingAngle={2} onClick={(entry:any)=>entry?.key&&onFilter?.(filter===entry.key?'Todos':entry.key)}>{data.categorias.map((c,i)=><Cell key={c.key} fill={colors[i%colors.length]} stroke="transparent" className="cursor-pointer"/>)}</Pie><Tooltip content={({active,payload}:any)=>{
+              if(!active||!payload?.length)return null;
+              const cat=payload[0].payload;
+              const affected=data.items.filter(r=>r.pendientes.some(p=>p.categoria===cat.key));
+              const details=Array.from(new Set(affected.flatMap(r=>r.pendientes.filter(p=>p.categoria===cat.key).map(p=>p.detalle))));
+              return <div className="max-w-[260px] rounded-xl border border-blue-400/35 bg-[#172033] p-2.5 text-xs text-slate-100 shadow-2xl">
+                <div className="font-bold text-blue-300">{cat.label} · {percent(cat.items,data.observaciones)}</div>
+                <div className="mt-0.5 text-[11px] text-slate-300">{cat.items} observaciones en {cat.trabajadores} trabajador{cat.trabajadores===1?'':'es'}</div>
+                {details.length>0&&<div className="mt-1 text-[10px] text-amber-300">{details.slice(0,2).join(' · ')}</div>}
+                {affected.length>0&&<div className="mt-1.5 border-t border-slate-700 pt-1 text-[10px] text-slate-300">
+                  {affected.slice(0,4).map(r=>employeeNames?.[r.employee_id]||r.employee_id).join(', ')}
+                  {affected.length>4?` + ${affected.length-4} más`:''}
+                </div>}
+              </div>;
+            }}/></PieChart></ResponsiveContainer><div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center"><b className="text-2xl">{data.observaciones}</b><span className="text-xs text-slate-500">observaciones</span></div></div>:<p className="p-5 text-sm text-slate-500">{data.documentos_disponibles?'No hay observaciones en el alcance seleccionado.':'No hay observaciones verificadas.'}</p>}
           </div>
-          <div className="space-y-1"><p className="text-xs text-slate-500">Seleccioná una categoría para ver las personas afectadas. Una persona puede tener varios pendientes; el porcentaje es sobre observaciones, no sobre empleados.</p>
-            {data.categorias.map((c,i)=><button key={c.key} type="button" onClick={()=>onFilter?.(filter===c.key?'Todos':c.key)} className={'grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg px-2 py-2 text-left text-xs border '+(filter===c.key?'border-blue-500 bg-blue-500/5':'border-transparent hover:bg-slate-100 dark:hover:bg-slate-800')}>
-              <span className="flex items-center gap-2"><i className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor:colors[i%colors.length]}}/>{c.label}</span><span className="text-slate-500">{c.trabajadores} pers.</span><b className="tabular-nums">{c.items} · {percent(c.items,data.observaciones)}</b>
-            </button>)}
+          <div className="space-y-1"><p className="text-xs text-slate-500">Pasa el cursor o toca una categoría para ver quiénes tienen esa observación y qué les falta (clic para filtrar la tabla).</p>
+            {data.categorias.map((c,i)=>{
+              const affected=data.items.filter(r=>r.pendientes.some(p=>p.categoria===c.key));
+              const detailCounts=affected.flatMap(r=>r.pendientes.filter(p=>p.categoria===c.key).map(p=>p.detalle)).reduce<Record<string,number>>((acc,d)=>{acc[d]=(acc[d]||0)+1;return acc;},{});
+              const tipBody=<div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white">{c.label}</span>
+                  <Badge variant="warning">{percent(c.items,data.observaciones)}</Badge>
+                </div>
+                <div className="text-[11px] text-blue-300">{c.items} observaci{c.items===1?'ón':'ones'} en {c.trabajadores} trabajador{c.trabajadores===1?'':'es'}</div>
+                <div className="space-y-0.5 text-[11px] text-amber-200">
+                  {Object.entries(detailCounts).slice(0,3).map(([d,n])=><div key={d}>• {d} ({n})</div>)}
+                </div>
+                <div className="border-t border-slate-700/80 pt-1.5 text-[11px] text-slate-300">
+                  <div className="mb-0.5 text-[10px] font-bold uppercase text-slate-400">Trabajadores afectados:</div>
+                  {affected.slice(0,6).map(r=><div key={r.employee_id} className="truncate">• {employeeNames?.[r.employee_id]||r.employee_id} <span className="text-slate-400">({r.local})</span></div>)}
+                  {affected.length>6&&<div className="text-[10px] text-slate-400">+ {affected.length-6} trabajadores más</div>}
+                </div>
+                <div className="pt-1 text-[10px] text-blue-300 border-t border-slate-700/70">Haz clic para filtrar estos trabajadores abajo</div>
+              </div>;
+              return <RichTooltip key={c.key} content={tipBody}><button type="button" onClick={()=>onFilter?.(filter===c.key?'Todos':c.key)} className={'grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg px-2 py-2 text-left text-xs border transition-colors cursor-pointer '+(filter===c.key?'border-blue-500 bg-blue-500/10':'border-transparent hover:bg-slate-100 dark:hover:bg-slate-800')}>
+                <span className="flex items-center gap-2"><i className="h-2.5 w-2.5 shrink-0 rounded-full" style={{backgroundColor:colors[i%colors.length]}}/>{c.label}</span><span className="text-slate-500">{c.trabajadores} pers.</span><b className="tabular-nums">{c.items} · {percent(c.items,data.observaciones)}</b>
+              </button></RichTooltip>;
+            })}
           </div>
         </div>
         {!!data.por_sucursal.length&&<div><h3 className="mb-2 text-sm font-bold">Estado por sucursal principal</h3><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{data.por_sucursal.map(b=><div key={b.razon_social+'|'+b.local} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">

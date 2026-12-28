@@ -73,7 +73,9 @@ _ROLE_AREAS = ["Carniceros","Cortadores","Ayudantes","Cajeros"]
 
 
 def _available_areas(branch, rules):
-    return sorted(set(UNIDADES_NEGOCIO) | set(rules[branch].get("minimos_area",{})) | set(_ROLE_AREAS))
+    custom_units = rrhh.store.data.get("custom_units") or []
+    emp_units = [e.get("unidad_negocio") for e in rrhh.get_all_employees() if e.get("unidad_negocio")]
+    return sorted(set(UNIDADES_NEGOCIO) | set(custom_units) | set(emp_units) | set(rules[branch].get("minimos_area",{})) | set(_ROLE_AREAS))
 
 
 def _auto_config(start, local):

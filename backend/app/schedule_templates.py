@@ -31,7 +31,7 @@ DEFAULT_BRANCH_RULES: dict[str, dict[str, Any]] = {
             "Verdulería": 5,
             "Cajas / Facturación": 4,
             "Fiambrería": 1,
-            "Administración": 1,
+            "Administración": 0,
         },
     },
     "Colectora": {

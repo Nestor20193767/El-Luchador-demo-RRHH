@@ -397,6 +397,18 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getDataQuality: () => request<any>('/api/v1/settings/data-quality'),
+  getDynamicCatalogs: () => request<{ unidades: string[]; roles: string[] }>('/api/v1/settings/catalogs'),
+  getMpReminderSettings: () => request<any>('/api/v1/settings/mp-reminder'),
+  updateMpReminderSettings: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/settings/mp-reminder', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  dispatchMpReminderNow: (payload: Record<string, unknown>) =>
+    request<any>('/api/v1/settings/mp-reminder/dispatch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   sendTestEmail: (usuario?: string) =>
     request<any>('/api/v1/settings/test-email', {
       method: 'POST',

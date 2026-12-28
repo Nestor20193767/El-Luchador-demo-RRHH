@@ -198,6 +198,11 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
         {data&&<span className="pb-2 text-xs text-slate-500">Al corte: {dateAR(data.corte)}</span>}
       </div>
       <p className="mt-3 text-xs text-slate-500">Se utiliza la sucursal completa, sin filtrar por área ni situación registral. Las metas son estimaciones, no liquidaciones de nómina ni saldos bancarios.</p>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.05] px-3.5 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
+        <span>
+          <b>Recordatorio automático de carga en Mercado Pago (Correo + WhatsApp):</b> puedes elegir el día, horario de Argentina y destinatarios desde <b>Configuración → Alerta MP</b> (queda trazado en Auditoría con el usuario conectado).
+        </span>
+      </div>
     </Card>
     {error&&<Card className="p-4 text-sm text-rose-600 dark:text-rose-400">{error} <Button size="sm" variant="outline" onClick={refresh}>Reintentar</Button></Card>}
     {loading&&<Card className="p-4 text-sm text-slate-500">Consultando metas y movimientos...</Card>}

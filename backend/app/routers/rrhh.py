@@ -2004,6 +2004,16 @@ def hire_employee(payload: dict[str, Any]):
         "observaciones_pdf": str(payload.get("observaciones_pdf") or "Alta registrada desde plataforma RRHH.").strip(),
     }
 
+    # 2. Catálogo dinámico de unidades y roles: registrar automáticamente nuevos valores
+    custom_units = list(store.data.get("custom_units") or [])
+    if new_emp["unidad_negocio"] and new_emp["unidad_negocio"] not in UNIDADES_NEGOCIO and new_emp["unidad_negocio"] not in custom_units:
+        custom_units.append(new_emp["unidad_negocio"])
+        store.data["custom_units"] = custom_units
+    custom_roles = list(store.data.get("custom_roles") or [])
+    if new_emp["rol"] and new_emp["rol"] not in custom_roles:
+        custom_roles.append(new_emp["rol"])
+        store.data["custom_roles"] = custom_roles
+
     hired_list = store.data.setdefault("hired_employees", [])
     hired_list.append(new_emp)
     store.add_audit(
@@ -2020,13 +2030,35 @@ def hire_employee(payload: dict[str, Any]):
 
 @router.post("/admin/import-definitive-state")
 def import_definitive_state(payload: dict[str, Any]):
-    """Sincroniza en Azure SQL los datos definitivos (empleados, hired_employees, employee_overrides, vacations)."""
+    """Sincroniza (o sobrescribe con overwrite=True) en Azure SQL los datos definitivos."""
     from app.database import EmpleadoSQL, SessionLocal
 
+    overwrite = bool(payload.get("overwrite", False))
     empleados_in = payload.get("empleados") or []
     hired_in = payload.get("hired_employees") or []
     overrides_in = payload.get("employee_overrides") or {}
     vacations_in = payload.get("vacations") or []
+
+    def _split_full_name(full_name: str) -> dict[str, str]:
+        parts = [p for p in str(full_name or "").strip().split() if p]
+        if len(parts) >= 4:
+            pn, sn, pa, sa = parts[0], " ".join(parts[1:-2]), parts[-2], parts[-1]
+        elif len(parts) == 3:
+            pn, sn, pa, sa = parts[0], parts[1], parts[2], ""
+        elif len(parts) == 2:
+            pn, sn, pa, sa = parts[0], "", parts[1], ""
+        elif len(parts) == 1:
+            pn, sn, pa, sa = parts[0], "", "", ""
+        else:
+            pn, sn, pa, sa = "", "", "", ""
+        return {
+            "primer_nombre": pn,
+            "segundo_nombre": sn,
+            "primer_apellido": pa,
+            "segundo_apellido": sa,
+            "nombres": f"{pn} {sn}".strip(),
+            "apellidos": f"{pa} {sa}".strip(),
+        }
 
     upserted_sql = 0
     if isinstance(empleados_in, list) and empleados_in:
@@ -2036,9 +2068,15 @@ def import_definitive_state(payload: dict[str, Any]):
                 eid = str(e.get("id") or "").strip()
                 if not eid:
                     continue
+                ov_match = overrides_in.get(eid) if isinstance(overrides_in, dict) else None
+                best_name = str(
+                    (ov_match.get("nombre_oficial") if isinstance(ov_match, dict) else "")
+                    or e.get("nombre")
+                    or ""
+                ).strip()
                 row = db.query(EmpleadoSQL).filter_by(id=eid).first()
                 if row:
-                    row.nombre = str(e.get("nombre") or row.nombre or "").strip()
+                    row.nombre = best_name or row.nombre or ""
                     row.dni = str(e.get("dni") or "")
                     row.razon_social = str(e.get("razon_social") or row.razon_social or "")
                     row.sucursal = str(e.get("sucursal") or row.sucursal or "")
@@ -2054,7 +2092,7 @@ def import_definitive_state(payload: dict[str, Any]):
                     db.add(
                         EmpleadoSQL(
                             id=eid,
-                            nombre=str(e.get("nombre") or "").strip(),
+                            nombre=best_name,
                             dni=str(e.get("dni") or ""),
                             razon_social=str(e.get("razon_social") or ""),
                             sucursal=str(e.get("sucursal") or ""),
@@ -2073,41 +2111,67 @@ def import_definitive_state(payload: dict[str, Any]):
         finally:
             db.close()
 
-    # Merge hired_employees por id
-    hired_map = {str(x.get("id")): x for x in store.data.get("hired_employees", []) if x.get("id")}
-    if isinstance(hired_in, list):
-        for h in hired_in:
-            if h.get("id"):
-                hired_map[str(h["id"])] = h
-    store.data["hired_employees"] = list(hired_map.values())
+    # hired_employees
+    if overwrite and isinstance(hired_in, list):
+        store.data["hired_employees"] = [h for h in hired_in if isinstance(h, dict) and h.get("id")]
+    else:
+        hired_map = {str(x.get("id")): x for x in store.data.get("hired_employees", []) if x.get("id")}
+        if isinstance(hired_in, list):
+            for h in hired_in:
+                if h.get("id"):
+                    hired_map[str(h["id"])] = h
+        store.data["hired_employees"] = list(hired_map.values())
 
-    # Merge employee_overrides por employee_id
-    cur_ov = store.data.setdefault("employee_overrides", {})
-    if isinstance(overrides_in, dict):
+    # employee_overrides (si overwrite=True reemplaza completamente y normaliza nombre desde nombre_oficial)
+    if overwrite and isinstance(overrides_in, dict):
+        new_ov: dict[str, Any] = {}
         for eid, ov in overrides_in.items():
-            if isinstance(ov, dict):
-                existing = cur_ov.get(eid) if isinstance(cur_ov.get(eid), dict) else {}
-                cur_ov[eid] = {**existing, **ov}
+            if not isinstance(ov, dict):
+                continue
+            clean = dict(ov)
+            oficial = str(clean.get("nombre_oficial") or "").strip()
+            if oficial:
+                clean["nombre"] = oficial
+                clean.update(_split_full_name(oficial))
+            new_ov[eid] = clean
+        store.data["employee_overrides"] = new_ov
+        cur_ov = new_ov
+    else:
+        cur_ov = store.data.setdefault("employee_overrides", {})
+        if isinstance(overrides_in, dict):
+            for eid, ov in overrides_in.items():
+                if isinstance(ov, dict):
+                    existing = cur_ov.get(eid) if isinstance(cur_ov.get(eid), dict) else {}
+                    merged = {**existing, **ov}
+                    oficial = str(merged.get("nombre_oficial") or "").strip()
+                    if oficial:
+                        merged["nombre"] = oficial
+                        merged.update(_split_full_name(oficial))
+                    cur_ov[eid] = merged
 
-    # Merge vacations por id
-    vac_map = {str(v.get("id")): v for v in store.data.get("vacations", []) if v.get("id")}
-    if isinstance(vacations_in, list):
-        for v in vacations_in:
-            if v.get("id"):
-                vac_map[str(v["id"])] = v
-    store.data["vacations"] = list(vac_map.values())
+    # vacations
+    if overwrite and isinstance(vacations_in, list):
+        store.data["vacations"] = [v for v in vacations_in if isinstance(v, dict) and v.get("id")]
+    else:
+        vac_map = {str(v.get("id")): v for v in store.data.get("vacations", []) if v.get("id")}
+        if isinstance(vacations_in, list):
+            for v in vacations_in:
+                if v.get("id"):
+                    vac_map[str(v["id"])] = v
+        store.data["vacations"] = list(vac_map.values())
 
-    # Merge claves operativas adicionales (planner_templates, site_expirations, absences, etc.)
+    # Merge o reemplazo de claves operativas adicionales
     if isinstance(payload.get("planner_templates"), dict):
-        store.data["planner_templates"] = {
-            **(store.data.get("planner_templates") or {}),
-            **payload["planner_templates"],
-        }
+        store.data["planner_templates"] = (
+            payload["planner_templates"]
+            if overwrite
+            else {**(store.data.get("planner_templates") or {}), **payload["planner_templates"]}
+        )
     if isinstance(payload.get("planner_unfilled_positions"), list):
         store.data["planner_unfilled_positions"] = payload["planner_unfilled_positions"]
     if isinstance(payload.get("site_expirations"), list):
         store.data["site_expirations"] = payload["site_expirations"]
-    if isinstance(payload.get("planner_absences"), list):
+    if isinstance(payload.get("planner_absences"), (list, dict)):
         store.data["planner_absences"] = payload["planner_absences"]
 
     # Upsert libretas_sanitarias SQL si vienen en el JSON
@@ -2344,21 +2408,6 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
             "Rotativo",
         },
         "local": {"Entrada", "Ruta 26", "Colectora", "Savio"},
-        "unidad_negocio": {
-            "Carnicería",
-            "Verdulería",
-            "Cajas / Facturación",
-            "Fiambrería",
-            "Salón / Reposición",
-            "Depósito / Logística",
-            "Administración / Encargado",
-            "Limpieza / Mantenimiento",
-            "Producción / Avícola",
-            "Almacén",
-            "Administración y Dirección",
-            "Mantenimiento",
-            "Reparto / Logística",
-        },
         "letra_balanza": {"", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M"},
         "estado_laboral": {"Activo", "Desvinculado", "Licencia"},
         "turno_preferido": {"", "Rotativo / Flexible", "Solo Mañana", "Solo Tarde", "Solo Cortado"},
@@ -2740,6 +2789,173 @@ def provision_reconciliation(payload: dict[str, Any]):
             return save_reconciliation(path,local,concept,payload,hoy_ar())
         return save_reconciliation_sql(local,concept,payload,hoy_ar())
     return _provision_operation(run)
+
+
+@router.get("/settings/catalogs")
+def get_dynamic_catalogs():
+    """Devuelve el catálogo vivo de unidades de negocio y puestos/roles (converge Altas, Legajos, Filtros y Planificador)."""
+    emps = get_all_employees()
+    units = list(UNIDADES_NEGOCIO)
+    for u in list(store.data.get("custom_units") or []) + [str(e.get("unidad_negocio") or "").strip() for e in emps]:
+        if u and u not in units and u.lower() not in ("sin registrar", "sin asignar", "pendiente"):
+            units.append(u)
+    base_roles = [
+        "Repartidor",
+        "Técnico de Mantenimiento",
+        "Cortador",
+        "Cajera / Cajero",
+        "Verdulero",
+        "Fiambrero",
+        "Repositor",
+        "Administrativa",
+        "Encargado de Sucursal",
+        "Operario de Producción",
+    ]
+    roles = list(base_roles)
+    for r in list(store.data.get("custom_roles") or []) + [str(e.get("rol") or "").strip() for e in emps]:
+        if r and r not in roles and r.lower() not in ("sin registrar", "sin asignar", "pendiente", "pendiente de confirmar"):
+            roles.append(r)
+    return {"unidades": units, "roles": roles}
+
+
+def _default_mp_reminder() -> dict[str, Any]:
+    return {
+        "enabled": True,
+        "frequency": "daily",  # daily | weekly
+        "day_of_week": "friday",
+        "days_of_week": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"],
+        "hour_ar": "18:00",
+        "channels": {"email": True, "whatsapp": True},
+        "whatsapp_phones": [],
+        "custom_note": "Recordatorio diario: transferir la reserva de Aguinaldo (SAC) en cada cuenta de Mercado Pago por sucursal.",
+        "last_dispatched_at": None,
+        "last_dispatched_by": None,
+        "last_recipients": [],
+    }
+
+
+@router.get("/settings/mp-reminder")
+def get_mp_reminder_settings():
+    saved = store.data.get("mp_reminder_config") or {}
+    cfg = {**_default_mp_reminder(), **saved}
+    cfg["channels"] = {**_default_mp_reminder()["channels"], **(saved.get("channels") or {})}
+    return cfg
+
+
+@router.put("/settings/mp-reminder")
+def update_mp_reminder_settings(payload: dict[str, Any]):
+    usuario = str(payload.get("usuario") or "Administrador").strip()
+    rol = str(payload.get("rol") or "Administrador General").strip()
+    cur = get_mp_reminder_settings()
+    updated = {
+        **cur,
+        "enabled": bool(payload.get("enabled", cur["enabled"])),
+        "frequency": str(payload.get("frequency") or cur["frequency"]),
+        "day_of_week": str(payload.get("day_of_week") or cur["day_of_week"]),
+        "days_of_week": payload.get("days_of_week") if isinstance(payload.get("days_of_week"), list) else cur["days_of_week"],
+        "hour_ar": str(payload.get("hour_ar") or cur["hour_ar"])[:5],
+        "channels": {
+            "email": bool((payload.get("channels") or {}).get("email", cur["channels"]["email"])),
+            "whatsapp": bool((payload.get("channels") or {}).get("whatsapp", cur["channels"]["whatsapp"])),
+        },
+        "whatsapp_phones": [
+            str(p).strip() for p in (payload.get("whatsapp_phones") if isinstance(payload.get("whatsapp_phones"), list) else cur["whatsapp_phones"]) if str(p).strip()
+        ],
+        "custom_note": str(payload.get("custom_note") if "custom_note" in payload else cur["custom_note"]).strip(),
+    }
+    store.data["mp_reminder_config"] = updated
+    store.add_audit(
+        usuario=usuario,
+        rol=rol,
+        accion="CONFIGURAR_ALERTA_MERCADO_PAGO",
+        entidad="Configuración",
+        detalle=f"Alerta MP {'activa' if updated['enabled'] else 'pausada'} · {updated['frequency']} {updated['hour_ar']} AR · Email={updated['channels']['email']} / WhatsApp={updated['channels']['whatsapp']}",
+    )
+    store.save()
+    return {"ok": True, **updated}
+
+
+@router.post("/settings/mp-reminder/dispatch")
+def dispatch_mp_reminder_now(payload: dict[str, Any]):
+    """Envía el recordatorio de ahorro Mercado Pago por Correo (ACS) + genera mensaje/enlaces WhatsApp y lo traza en Auditoría."""
+    from urllib.parse import quote
+    from app.notifications import send_email_acs
+
+    usuario = str(payload.get("usuario") or "Administrador").strip()
+    rol = str(payload.get("rol") or "Administrador General").strip()
+    cfg = get_mp_reminder_settings()
+    hoy = hoy_ar()
+
+    # Calcular ahorro diario SAC real por sucursal para el cuerpo del aviso
+    kpis = get_kpis()
+    days_m = 31 if hoy.month in (1, 3, 5, 7, 8, 10, 12) else (30 if hoy.month != 2 else 28)
+    lines = []
+    for s in kpis.get("por_sucursal") or []:
+        sac_mes = float(s.get("provision_sac_mensual") or 0)
+        sac_dia = sac_mes / days_m if days_m else 0
+        lines.append(f"- {s['local']} ({s['razon_social']}): $ {sac_dia:,.2f} / día (mensual $ {sac_mes:,.2f})")
+    resumen_txt = "\n".join(lines) or "- Sin sucursales con base calculable."
+    mensaje_wsp = (
+        f"Recordatorio Ahorro Mercado Pago (SAC) - {hoy.strftime('%d/%m/%Y')}\n"
+        f"{cfg.get('custom_note') or ''}\n\n"
+        f"Referencia diaria sugerida por sucursal:\n{resumen_txt}"
+    )
+
+    email_recipients = list(get_notification_emails()) if cfg["channels"].get("email") else []
+    email_sent = []
+    email_errors = []
+    if email_recipients:
+        html_rows = "".join(f"<li>{ln.lstrip('- ')}</li>" for ln in lines)
+        html_body = (
+            f"<h3>Recordatorio de Ahorro Diario — Mercado Pago (SAC)</h3>"
+            f"<p>{cfg.get('custom_note') or ''}</p>"
+            f"<p><strong>Fecha:</strong> {hoy.strftime('%d/%m/%Y')} · <strong>Disparado por:</strong> {usuario}</p>"
+            f"<ul>{html_rows}</ul>"
+        )
+        res = send_email_acs(
+            recipients=email_recipients,
+            subject=f"El Luchador RRHH · Recordatorio Ahorro Mercado Pago ({hoy.strftime('%d/%m/%Y')})",
+            plain_text=mensaje_wsp,
+            html_body=html_body,
+        )
+        if res.get("ok"):
+            email_sent = email_recipients
+        else:
+            email_errors.append(res.get("error") or "Error enviando correo ACS")
+
+    wsp_links = []
+    if cfg["channels"].get("whatsapp"):
+        encoded = quote(mensaje_wsp)
+        phones = cfg.get("whatsapp_phones") or []
+        if phones:
+            for ph in phones:
+                digits = "".join(ch for ch in ph if ch.isdigit())
+                if digits:
+                    wsp_links.append({"telefono": ph, "url": f"https://wa.me/{digits}?text={encoded}"})
+        else:
+            wsp_links.append({"telefono": "Manual / Grupo", "url": f"https://wa.me/?text={encoded}"})
+
+    all_recips = email_sent + [w["telefono"] for w in wsp_links]
+    cfg["last_dispatched_at"] = hoy.isoformat()
+    cfg["last_dispatched_by"] = usuario
+    cfg["last_recipients"] = all_recips
+    store.data["mp_reminder_config"] = cfg
+    store.add_audit(
+        usuario=usuario,
+        rol=rol,
+        accion="ENVIO_ALERTA_MERCADO_PAGO",
+        entidad="Salarios & Anticipos",
+        detalle=f"Enviado por {usuario} · Correos: {', '.join(email_sent) or 'ninguno'} · WhatsApp: {', '.join(w['telefono'] for w in wsp_links) or 'ninguno'}",
+    )
+    store.save()
+    return {
+        "ok": True,
+        "usuario": usuario,
+        "email_sent": email_sent,
+        "email_errors": email_errors,
+        "whatsapp_links": wsp_links,
+        "mensaje": mensaje_wsp,
+    }
 
 
 @router.post("/provision-tracking/objetivos")

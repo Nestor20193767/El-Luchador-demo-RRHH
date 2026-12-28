@@ -80,6 +80,10 @@ def minimums_for_day(rules, state, branch, day):
     for area, values in weekly.items():
         if isinstance(values, list) and len(values) == 7:
             defaults[area] = int(values[day.weekday()])
+    # Administración y Dirección no genera avisos de déficit operativo de personal
+    for area in list(defaults.keys()):
+        if "administracion" in _normalized(area):
+            defaults[area] = 0
     if day_config(state,branch,day)["mode"]=="cerrado":
         return {area:0 for area in defaults}
     return defaults

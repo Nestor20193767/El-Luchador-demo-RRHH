@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { RotateCcw, UserMinus, UserPlus, Users } from 'lucide-react';
 import { toast } from 'sonner';
@@ -32,7 +32,43 @@ export function HiringPage({
   const [local, setLocal] = useState('Entrada');
   const [sucursalesAdicionales, setSucursalesAdicionales] = useState<string[]>([]);
   const [unidad, setUnidad] = useState('Carnicería');
+  const [customUnit, setCustomUnit] = useState('');
   const [rol, setRol] = useState('');
+  const [catalogUnits, setCatalogUnits] = useState<string[]>([
+    'Carnicería',
+    'Verdulería',
+    'Cajas / Facturación',
+    'Fiambrería',
+    'Producción / Avícola',
+    'Almacén',
+    'Mantenimiento',
+    'Reparto / Logística',
+    'Administración y Dirección',
+  ]);
+  const [catalogRoles, setCatalogRoles] = useState<string[]>([
+    'Repartidor',
+    'Técnico de Mantenimiento',
+    'Cortador',
+    'Cajera / Cajero',
+    'Verdulero',
+    'Fiambrero',
+    'Repositor',
+    'Encargado de Sucursal',
+  ]);
+
+  useEffect(() => {
+    api
+      .getDynamicCatalogs()
+      .then((res) => {
+        if (Array.isArray(res.unidades) && res.unidades.length > 0) {
+          setCatalogUnits((prev) => Array.from(new Set([...prev, ...res.unidades])));
+        }
+        if (Array.isArray(res.roles) && res.roles.length > 0) {
+          setCatalogRoles((prev) => Array.from(new Set([...prev, ...res.roles])));
+        }
+      })
+      .catch(() => {});
+  }, [employees.length]);
   const [mensualArs, setMensualArs] = useState('1400000');
   const [fechaIngreso, setFechaIngreso] = useState(() => new Date().toISOString().slice(0, 10));
   const [experiencia, setExperiencia] = useState('');
@@ -111,6 +147,11 @@ export function HiringPage({
     const apellidos = `${primerApellido.trim()} ${segundoApellido.trim()}`.trim();
     const fullName = `${nombres} ${apellidos}`.trim();
     if (!fullName) return;
+    const resolvedUnit = unidad === '__NEW__' ? customUnit.trim() : unidad;
+    if (!resolvedUnit) {
+      toast.error('Ingresa el nombre de la nueva unidad de negocio');
+      return;
+    }
     setSavingAlta(true);
     try {
       const res = await api.hireEmployee({
@@ -128,7 +169,7 @@ export function HiringPage({
         celular,
         local,
         sucursales_adicionales: sucursalesAdicionales.filter((b) => b !== local),
-        unidad_negocio: unidad,
+        unidad_negocio: resolvedUnit,
         rol: rol || 'Operario',
         mensual_ars: Number(mensualArs) || 0,
         fecha_ingreso: fechaIngreso,
@@ -137,6 +178,14 @@ export function HiringPage({
         rol_usuario: filters.role,
       });
       toast.success(`Alta registrada: ${res.employee.nombre} (${res.employee.id})`);
+      if (unidad === '__NEW__' && resolvedUnit) {
+        setCatalogUnits((prev) => Array.from(new Set([...prev, resolvedUnit])));
+        setUnidad(resolvedUnit);
+        setCustomUnit('');
+      }
+      if (rol.trim()) {
+        setCatalogRoles((prev) => Array.from(new Set([...prev, rol.trim()])));
+      }
       setPrimerNombre('');
       setSegundoNombre('');
       setPrimerApellido('');
@@ -305,19 +354,25 @@ export function HiringPage({
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Unidad de Negocio</label>
                 <Select value={unidad} onChange={(e) => setUnidad(e.target.value)} className="w-full">
-                  <option value="Carnicería">Carnicería</option>
-                  <option value="Verdulería">Verdulería</option>
-                  <option value="Cajas / Facturación">Cajas / Facturación</option>
-                  <option value="Fiambrería">Fiambrería</option>
-                  <option value="Producción / Avícola">Producción / Avícola</option>
-                  <option value="Almacén">Almacén</option>
-                  <option value="Mantenimiento">Mantenimiento</option>
-                  <option value="Reparto / Logística">Reparto / Logística</option>
-                  <option value="Administración y Dirección">Administración y Dirección</option>
+                  {catalogUnits.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                  <option value="__NEW__">+ Nueva unidad de negocio...</option>
                 </Select>
+                {unidad === '__NEW__' && (
+                  <Input
+                    value={customUnit}
+                    onChange={(e) => setCustomUnit(e.target.value)}
+                    placeholder="Nombre de la nueva área (se integrará en toda la app)"
+                    className="mt-2"
+                    required
+                  />
+                )}
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-slate-500">Puesto / Rol</label>
+                <label className="mb-1 block text-xs font-medium text-slate-500">Puesto / Rol (acepta nuevos puestos)</label>
                 <Input
                   list="roles-sugeridos-alta"
                   value={rol}
@@ -325,15 +380,13 @@ export function HiringPage({
                   placeholder="Ej. Repartidor, Mantenimiento, Cortador..."
                 />
                 <datalist id="roles-sugeridos-alta">
-                  <option value="Repartidor" />
-                  <option value="Técnico de Mantenimiento" />
-                  <option value="Cortador" />
-                  <option value="Cajera / Cajero" />
-                  <option value="Verdulero" />
-                  <option value="Fiambrero" />
-                  <option value="Repositor" />
-                  <option value="Encargado de Sucursal" />
+                  {catalogRoles.map((r) => (
+                    <option key={r} value={r} />
+                  ))}
                 </datalist>
+                <p className="mt-1 text-[10px] text-slate-400">
+                  Los nuevos puestos y áreas se sincronizan automáticamente en Legajos, Filtros y Planificador.
+                </p>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Sueldo Mensual Ref. (ARS)</label>

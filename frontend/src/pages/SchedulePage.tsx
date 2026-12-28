@@ -4,7 +4,7 @@ import {toast} from 'sonner';
 import {api} from '../lib/api';
 import type {GlobalFilters,Employee} from '../types/rrhh';
 import type {PlanShift,PlannerWeek,TransferPreview} from '../types/planner';
-import {Badge,Button,Card,Input,Select} from '../components/ui/primitives';
+import {Badge,Button,Card,Input,RichTooltip,Select} from '../components/ui/primitives';
 import {CleaningPlanner} from '../components/CleaningPlanner';
 import {AutomaticPlanner} from '../components/AutomaticPlanner';
 import {AbsencesPanel} from '../components/ScheduleProductivityPanels';
@@ -71,6 +71,14 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
 
   return <div className="space-y-5">
     <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">Planificación horaria</h1><p className="text-sm text-slate-500">Jornada habitual, horas extra, diseñador de semanas, cobertura y traslados.</p></div><div className="flex gap-1 flex-wrap">{([['turnos','Jornada habitual'],['automatico','Diseñador Semana & Feriados'],['ausentismo','Ausentismo'],['horas_extra','Horas extra'],['limpieza','Limpieza']] as const).map(([id,label])=><Button key={id} size="sm" variant={tab===id?'primary':'outline'} onClick={()=>{if(id==='horas_extra')setExtraSeed(null);setTab(id)}}>{label}</Button>)}</div></div>
+    {filters.local==='Todas'&&(
+      <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/[0.08] px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+        <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500"/>
+        <span>
+          <strong>Estás viendo “Todas las Sucursales”:</strong> como cada sucursal tiene áreas y puestos distintos (ej. Fiambrería en Entrada o Producción en Colectora), para planificar horarios semanales sin cruces te recomendamos elegir una sucursal específica en el filtro superior o lateral.
+        </span>
+      </div>
+    )}
     {tab==='automatico'?<AutomaticPlanner start={start} onStart={setStart} filters={filters} branches={data?.rules||{}} onApplied={load}/>:tab==='ausentismo'?<AbsencesPanel filters={filters} employees={employees}/>:tab==='horas_extra'?<PlannedOvertimePanel filters={filters} employees={employees} start={start} onStart={setStart} initial={extraSeed}/>:tab==='limpieza'?<><Card className='p-3 flex items-center gap-2'><Button size='sm' variant='outline' onClick={()=>navigate(-7)}><ChevronLeft size={16}/></Button><Input type='date' className='w-36' value={start} onChange={e=>e.target.value&&setStart(mondayISO(e.target.value))}/><Button size='sm' variant='outline' onClick={()=>navigate(7)}><ChevronRight size={16}/></Button></Card><CleaningPlanner start={start} filters={filters}/></>:<>
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -98,8 +106,9 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
                   const ss=cellMap.get(d+'|'+a)||[];
                   const cc=viewCoverage.filter(c=>c.fecha===d&&c.inicio===a);
                   const status=cc.some(c=>c.deficit_proyectado)?'danger':cc.some(c=>c.deficit_confirmado)?'warning':'success';
+                  const deficitAreas=cc.filter(c=>c.deficit_confirmado>0);
                   return <td key={d} className="p-1.5 align-top border-l border-slate-200 dark:border-slate-800">
-                    {cc.length>0&&<div className="mb-1 flex flex-wrap gap-1"><Badge variant={status}>{cc.filter(c=>c.deficit_confirmado>0).length?cc.filter(c=>c.deficit_confirmado>0).length+' áreas a revisar':'Cobertura OK'}</Badge></div>}
+                    {cc.length>0&&<div className="mb-1 flex flex-wrap gap-1">{deficitAreas.length>0?<RichTooltip content={<div className="space-y-1.5"><div className="font-bold text-amber-300">Áreas a revisar ({d.slice(8,10)}/{d.slice(5,7)} · {hour(a)}–{hour(b)})</div>{deficitAreas.map((c,idx)=><div key={idx} className="flex items-center justify-between gap-3 text-[11px]"><span><b>{c.local}</b> · {c.area}</span><span className="font-mono text-rose-300">{c.confirmados}/{c.minimo} conf.</span></div>)}<div className="pt-1 text-[10px] text-slate-400 border-t border-slate-700/70">Confirma turnos simulados o asigna refuerzo</div></div>}><button type="button" className="cursor-help"><Badge variant={status}>{deficitAreas.length} área{deficitAreas.length>1?'s':''} a revisar</Badge></button></RichTooltip>:<Badge variant={status}>Cobertura OK</Badge>}</div>}
                     <div className="space-y-1">{ss.map(s=><button key={s.employee_id} onClick={()=>choose(s)} className={'w-full text-left rounded-md border p-1.5 hover:brightness-110 '+colors[availableAreas.indexOf(s.area)%colors.length]+(!s.confirmado?' border-dashed':'')} title={s.turno}><div className="font-semibold leading-tight">{s.nombre}</div><div className="text-[10px] opacity-80">{s.intervalos_extra_aprobados?.some(([x,y])=>x<=a&&y>=b)?'Extra aprobada':s.clase} · {s.local}</div><div className="text-[10px] text-slate-500">{s.area}{s.traslado?' · Traslado':''}</div>{!s.confirmado&&<span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">Simulado</span>}</button>)}</div>
                   </td>})}
               </tr>)}

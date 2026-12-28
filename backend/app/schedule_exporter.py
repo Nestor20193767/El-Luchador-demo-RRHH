@@ -115,6 +115,28 @@ def _write_branch_schedule_sheet(
     for col_letter in ["D", "E", "F", "G", "H", "I", "J"]:
         ws.column_dimensions[col_letter].width = 20
 
+    # Resumen explícito de Feriados de la semana y Personal en Vacaciones / Licencia
+    week_holidays = [
+        f"{DIAS_SEMANA[d.weekday()]} {d.strftime('%d/%m/%Y')}: {feriados[d.isoformat()]}"
+        for d in fechas
+        if d.isoformat() in feriados
+    ]
+    vac_rows = []
+    for emp_row in rows:
+        lic_days = [
+            f"{DIAS_SEMANA[fechas[idx].weekday()][:3]} {fechas[idx].strftime('%d/%m')} ({c['turno']})"
+            for idx, c in enumerate(emp_row["cells"])
+            if c.get("tipo") in ("licencia", "vacaciones") or "vacaci" in str(c.get("turno", "")).lower()
+        ]
+        if lic_days:
+            vac_rows.append(f"{emp_row['nombre']} ({emp_row['unidad_negocio']}): {', '.join(lic_days)}")
+
+    ws.append([])
+    ws.append(["FERIADOS DE LA SEMANA:", " · ".join(week_holidays) if week_holidays else "Sin feriados oficiales esta semana."])
+    ws.cell(row=ws.max_row, column=1).font = Font(name="Calibri", size=10, bold=True, color="B45309")
+    ws.append(["VACACIONES / LICENCIAS:", " | ".join(vac_rows) if vac_rows else "Sin personal de vacaciones o licencia en esta sucursal."])
+    ws.cell(row=ws.max_row, column=1).font = Font(name="Calibri", size=10, bold=True, color="1D4ED8")
+
 
 def _append_branch_coverage_block_xlsx(
     ws2: Any,
@@ -562,6 +584,44 @@ def build_consolidated_schedule_pdf(
             f"| {week_start.strftime('%d/%m/%Y')} al {(week_start + timedelta(days=6)).strftime('%d/%m/%Y')}"
         ),
         ln=True,
+        fill=True,
+    )
+    pdf.ln(3)
+
+    # Cuadro resumen ejecutivo para Administración: Feriados y Vacaciones de la semana
+    week_holidays = [
+        f"{DIAS_SEMANA[d.weekday()]} {d.strftime('%d/%m')}: {feriados[d.isoformat()]}"
+        for d in fechas
+        if d.isoformat() in feriados
+    ]
+    vac_summary = []
+    for b in branches_data:
+        for emp_row in b["rows"]:
+            lic_days = [
+                f"{DIAS_SEMANA[fechas[idx].weekday()][:3]} {fechas[idx].strftime('%d/%m')} ({c['turno']})"
+                for idx, c in enumerate(emp_row["cells"])
+                if c.get("tipo") in ("licencia", "vacaciones") or "vacaci" in str(c.get("turno", "")).lower()
+            ]
+            if lic_days:
+                vac_summary.append(f"{b['branch']} - {emp_row['nombre']} ({emp_row['unidad_negocio']}): {', '.join(lic_days)}")
+
+    pdf.set_fill_color(254, 243, 199)
+    pdf.set_text_color(146, 64, 14)
+    pdf.set_font("Helvetica", "B", 8.5)
+    pdf.multi_cell(
+        0,
+        5.5,
+        _pdf_safe("FERIADOS DE LA SEMANA: " + (" | ".join(week_holidays) if week_holidays else "Sin feriados oficiales esta semana.")),
+        border=1,
+        fill=True,
+    )
+    pdf.set_fill_color(239, 246, 255)
+    pdf.set_text_color(30, 58, 138)
+    pdf.multi_cell(
+        0,
+        5.5,
+        _pdf_safe("PERSONAL DE VACACIONES / LICENCIA: " + (" ; ".join(vac_summary) if vac_summary else "Sin personal de vacaciones o licencia esta semana.")),
+        border=1,
         fill=True,
     )
     pdf.ln(3)

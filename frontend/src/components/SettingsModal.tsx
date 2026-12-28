@@ -9,6 +9,7 @@ import {
   HelpCircle,
   LogOut,
   Mail,
+  MessageCircle,
   Moon,
   Plus,
   Send,
@@ -17,13 +18,14 @@ import {
   Sun,
   Trash2,
   User,
+  Wallet,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../lib/api';
 import type { GlobalFilters, ModuleId } from '../types/rrhh';
 import { Badge, Button, Drawer, Input, Select } from './ui/primitives';
 
-type SettingsTab = 'cuenta' | 'correos' | 'envio' | 'sucursales' | 'parametros' | 'calidad';
+type SettingsTab = 'cuenta' | 'correos' | 'envio' | 'mp_reminder' | 'sucursales' | 'parametros' | 'calidad';
 
 export function SettingsModal({
   open,
@@ -95,10 +97,45 @@ export function SettingsModal({
   // Calidad de datos
   const [quality, setQuality] = useState<any>(null);
 
+  // Recordatorio de carga / ahorro Mercado Pago (Correo + WhatsApp + Auditoría)
+  const [mpCfg, setMpCfg] = useState<{
+    enabled: boolean;
+    frequency: 'daily' | 'weekly';
+    days_of_week: string[];
+    hour_ar: string;
+    channels: { email: boolean; whatsapp: boolean };
+    whatsapp_phones: string[];
+    custom_note: string;
+    last_dispatched_at?: string | null;
+    last_dispatched_by?: string | null;
+    last_dispatched_recipients?: string[];
+  }>({
+    enabled: false,
+    frequency: 'daily',
+    days_of_week: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+    hour_ar: '18:00',
+    channels: { email: true, whatsapp: true },
+    whatsapp_phones: [],
+    custom_note: '',
+    last_dispatched_at: null,
+    last_dispatched_by: null,
+    last_dispatched_recipients: [],
+  });
+  const [newMpPhone, setNewMpPhone] = useState('');
+  const [savingMp, setSavingMp] = useState(false);
+  const [dispatchingMp, setDispatchingMp] = useState(false);
+  const [mpDispatchResult, setMpDispatchResult] = useState<{
+    whatsapp_links: { phone: string; wa_url: string }[];
+    emails_sent: number;
+    dispatched_at: string;
+    dispatched_by: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!open) return;
     api.getNotificationSettings().then((r) => setAdminEmails(r.emails || [])).catch(() => {});
     api.getScheduleDispatchSettings().then((r) => setSchedCfg(r)).catch(() => {});
+    api.getMpReminderSettings().then((r) => setMpCfg(r as any)).catch(() => {});
     api.getBranchRules().then(setBranchRules).catch(() => {});
     api.getLaborParams().then(setLaborParams).catch(() => {});
     api.getDataQuality().then(setQuality).catch(() => {});
@@ -121,6 +158,7 @@ export function SettingsModal({
     { id: 'cuenta', label: 'Cuenta & Tema', icon: User },
     { id: 'correos', label: 'Notificaciones', icon: Mail },
     { id: 'envio', label: 'Envío Excel 24h', icon: CalendarClock },
+    { id: 'mp_reminder', label: 'Alerta MP', icon: Wallet },
     { id: 'sucursales', label: 'Sucursales', icon: Building2 },
     { id: 'parametros', label: 'Parámetros AR', icon: Sliders },
     { id: 'calidad', label: 'Calidad Datos', icon: Database },
@@ -596,6 +634,279 @@ export function SettingsModal({
                 {savingBranches ? 'Guardando...' : 'Guardar Reglas de Sucursales'}
               </Button>
             </div>
+          </div>
+        )}
+
+        {/* 4. ALERTA MERCADO PAGO (CORREO + WHATSAPP + AUDITORÍA) */}
+        {tab === 'mp_reminder' && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Recordatorio de Carga / Ahorro en Mercado Pago (SAC &amp; Provisiones)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Programa el día y hora (Argentina) para recordar registrar el ahorro diario en Mercado Pago por Correo y WhatsApp. Cada cambio y disparo queda registrado en Auditoría con el usuario logeado y destinatarios.
+                  </div>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mpCfg.enabled}
+                    onChange={(e) => setMpCfg({ ...mpCfg, enabled: e.target.checked })}
+                  />
+                  {mpCfg.enabled ? <Badge variant="success">Activo</Badge> : <Badge variant="outline">Pausado</Badge>}
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Frecuencia</label>
+                  <Select
+                    value={mpCfg.frequency}
+                    onChange={(e) => setMpCfg({ ...mpCfg, frequency: e.target.value as 'daily' | 'weekly' })}
+                    className="w-full"
+                  >
+                    <option value="daily">Diario (días seleccionados)</option>
+                    <option value="weekly">Semanal (día específico)</option>
+                  </Select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-slate-500">Hora de aviso (Argentina)</label>
+                  <Input
+                    type="time"
+                    value={mpCfg.hour_ar}
+                    onChange={(e) => setMpCfg({ ...mpCfg, hour_ar: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-slate-500">Días de envío</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    { id: 'monday', label: 'Lun' },
+                    { id: 'tuesday', label: 'Mar' },
+                    { id: 'wednesday', label: 'Mié' },
+                    { id: 'thursday', label: 'Jue' },
+                    { id: 'friday', label: 'Vie' },
+                    { id: 'saturday', label: 'Sáb' },
+                    { id: 'sunday', label: 'Dom' },
+                  ].map((d) => {
+                    const active = (mpCfg.days_of_week || []).includes(d.id);
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() =>
+                          setMpCfg((prev) => ({
+                            ...prev,
+                            days_of_week: active
+                              ? prev.days_of_week.filter((x) => x !== d.id)
+                              : [...prev.days_of_week, d.id],
+                          }))
+                        }
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-emerald-600 text-white'
+                            : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {d.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-4 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mpCfg.channels.email}
+                    onChange={(e) =>
+                      setMpCfg({ ...mpCfg, channels: { ...mpCfg.channels, email: e.target.checked } })
+                    }
+                  />
+                  <Mail className="h-3.5 w-3.5 text-blue-500" />
+                  Enviar por Correo ({adminEmails.length} admins)
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={mpCfg.channels.whatsapp}
+                    onChange={(e) =>
+                      setMpCfg({ ...mpCfg, channels: { ...mpCfg.channels, whatsapp: e.target.checked } })
+                    }
+                  />
+                  <MessageCircle className="h-3.5 w-3.5 text-emerald-500" />
+                  Enviar por WhatsApp ({mpCfg.whatsapp_phones.length} números)
+                </label>
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-medium text-slate-500">
+                  Números de WhatsApp destinatarios (formato AR: +54 9 11 ...)
+                </label>
+                <div className="flex gap-2">
+                  <Input
+                    value={newMpPhone}
+                    onChange={(e) => setNewMpPhone(e.target.value)}
+                    placeholder="+54 9 11 5555-1234"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      const clean = newMpPhone.trim();
+                      if (!clean) return;
+                      if (!mpCfg.whatsapp_phones.includes(clean)) {
+                        setMpCfg({ ...mpCfg, whatsapp_phones: [...mpCfg.whatsapp_phones, clean] });
+                      }
+                      setNewMpPhone('');
+                    }}
+                  >
+                    <Plus className="mr-1 h-3.5 w-3.5" />
+                    Agregar
+                  </Button>
+                </div>
+                {mpCfg.whatsapp_phones.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {mpCfg.whatsapp_phones.map((phone) => (
+                      <span
+                        key={phone}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-mono dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        {phone}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMpCfg({
+                              ...mpCfg,
+                              whatsapp_phones: mpCfg.whatsapp_phones.filter((p) => p !== phone),
+                            })
+                          }
+                          className="cursor-pointer text-rose-500 hover:text-rose-600"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-500">
+                  Nota opcional en el recordatorio
+                </label>
+                <Input
+                  value={mpCfg.custom_note}
+                  onChange={(e) => setMpCfg({ ...mpCfg, custom_note: e.target.value })}
+                  placeholder="Ej. Verificar depósito diario de Ruta 26 y Entrada antes del cierre."
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={dispatchingMp}
+                  onClick={async () => {
+                    setDispatchingMp(true);
+                    try {
+                      const res = await api.dispatchMpReminderNow({
+                        usuario: auditUserLabel,
+                        rol: filters.role,
+                      });
+                      setMpDispatchResult({
+                        whatsapp_links: res.whatsapp_links || [],
+                        emails_sent: res.emails_sent || 0,
+                        dispatched_at: res.dispatched_at,
+                        dispatched_by: res.dispatched_by,
+                      });
+                      setMpCfg((prev) => ({
+                        ...prev,
+                        last_dispatched_at: res.dispatched_at,
+                        last_dispatched_by: res.dispatched_by,
+                        last_dispatched_recipients: res.recipients || [],
+                      }));
+                      toast.success(
+                        `Recordatorio MP ejecutado (${res.emails_sent} correos · ${res.whatsapp_links?.length || 0} WhatsApp) y trazado en Auditoría`
+                      );
+                    } catch (err: any) {
+                      toast.error(err?.message || 'Error al disparar el recordatorio MP');
+                    } finally {
+                      setDispatchingMp(false);
+                    }
+                  }}
+                >
+                  <Send className="mr-1.5 h-3.5 w-3.5" />
+                  {dispatchingMp ? 'Enviando...' : 'Enviar recordatorio ahora'}
+                </Button>
+                <Button
+                  type="button"
+                  disabled={savingMp}
+                  onClick={async () => {
+                    setSavingMp(true);
+                    try {
+                      const saved = await api.updateMpReminderSettings({
+                        ...mpCfg,
+                        usuario: auditUserLabel,
+                        rol: filters.role,
+                      });
+                      setMpCfg(saved as any);
+                      toast.success('Alerta Mercado Pago guardada en Azure SQL y registrada en Auditoría');
+                    } catch (err: any) {
+                      toast.error(err?.message || 'No se pudo guardar la configuración');
+                    } finally {
+                      setSavingMp(false);
+                    }
+                  }}
+                >
+                  {savingMp ? 'Guardando...' : 'Guardar Alerta MP'}
+                </Button>
+              </div>
+            </div>
+
+            {mpDispatchResult && mpDispatchResult.whatsapp_links.length > 0 && (
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-2">
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  Abrir envío directo por WhatsApp ({mpDispatchResult.whatsapp_links.length})
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {mpDispatchResult.whatsapp_links.map((item) => (
+                    <a
+                      key={item.phone}
+                      href={item.wa_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      WhatsApp {item.phone}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {mpCfg.last_dispatched_at && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
+                <div>
+                  <b>Último aviso registrado en Auditoría:</b> {mpCfg.last_dispatched_at}
+                </div>
+                <div>
+                  <b>Usuario logeado que disparó/recibió:</b> {mpCfg.last_dispatched_by || 'Sistema'}
+                </div>
+                {Array.isArray(mpCfg.last_dispatched_recipients) && mpCfg.last_dispatched_recipients.length > 0 && (
+                  <div className="mt-0.5 break-all text-[11px] text-slate-500">
+                    <b>Destinatarios:</b> {mpCfg.last_dispatched_recipients.join(' · ')}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

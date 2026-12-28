@@ -35,12 +35,26 @@ const DOC_CATEGORIES = [
   'Constancia CUIL',
   'Contrato',
   'Libreta Sanitaria',
+  'Carnet de Manipulación',
   'Licencia de conducir',
   'Habilitación',
   'Póliza ART',
+  'Obra Social',
   'Certificado Médico',
   'Recibo Firmado',
   'Otro',
+];
+
+const DEFAULT_UNITS = [
+  'Carnicería',
+  'Verdulería',
+  'Cajas / Facturación',
+  'Fiambrería',
+  'Producción / Avícola',
+  'Almacén',
+  'Mantenimiento',
+  'Reparto / Logística',
+  'Administración y Dirección',
 ];
 
 export function EmployeesPage({
@@ -151,6 +165,24 @@ export function EmployeesPage({
   const [uploadCat, setUploadCat] = useState('DNI');
   const [uploadVenc, setUploadVenc] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [quickUploadingCat, setQuickUploadingCat] = useState<string | null>(null);
+  const [quickCameraQueue, setQuickCameraQueue] = useState<Record<string, File[]>>({});
+  const [catalogUnits, setCatalogUnits] = useState<string[]>(DEFAULT_UNITS);
+  const [catalogRoles, setCatalogRoles] = useState<string[]>([]);
+
+  useEffect(() => {
+    api
+      .getDynamicCatalogs()
+      .then((res) => {
+        if (Array.isArray(res.unidades) && res.unidades.length > 0) {
+          setCatalogUnits(Array.from(new Set([...DEFAULT_UNITS, ...res.unidades])));
+        }
+        if (Array.isArray(res.roles)) {
+          setCatalogRoles(res.roles);
+        }
+      })
+      .catch(() => {});
+  }, [employees.length]);
 
   const [uniforms, setUniforms] = useState<any[]>([]);
   const [uniFecha, setUniFecha] = useState(() => new Date().toISOString().slice(0, 10));
@@ -354,6 +386,127 @@ export function EmployeesPage({
     refreshQuality();
   };
 
+  const uploadQuickFilesForCategory = async (categoria: string, files: File[]) => {
+    if (!selected || files.length === 0 || anonymize) return;
+    setQuickUploadingCat(categoria);
+    try {
+      const allImages = files.length >= 2 && files.every((f) => f.type.startsWith('image/'));
+      const toUpload: File[] = allImages
+        ? [await mergeImagesToSingleFile(files, `${categoria}_${selected.id}`)]
+        : files;
+      for (const file of toUpload) {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('categoria', categoria);
+        fd.append('rol', filters.role);
+        await api.uploadEmployeeDocument(selected.id, fd);
+      }
+      toast.success(
+        allImages
+          ? `${files.length} fotos unidas y guardadas en ${categoria}`
+          : `${toUpload.length} archivo${toUpload.length > 1 ? 's' : ''} guardado${toUpload.length > 1 ? 's' : ''} en ${categoria}`
+      );
+      setQuickCameraQueue((prev) => {
+        const next = { ...prev };
+        delete next[categoria];
+        return next;
+      });
+      loadEmployeeExtras(selected.id);
+      refreshQuality();
+    } catch (err: any) {
+      toast.error(err?.message || `No se pudo subir ${categoria}`);
+    } finally {
+      setQuickUploadingCat(null);
+    }
+  };
+
+  const renderInlineDocButtons = (categoria: string) => {
+    if (!selected || anonymize) return null;
+    const queued = quickCameraQueue[categoria] || [];
+    const existingCount = docs.filter((d) => (d.categoria || '').toLowerCase() === categoria.toLowerCase()).length;
+    const busy = quickUploadingCat === categoria;
+    return (
+      <span className="inline-flex flex-wrap items-center gap-1">
+        {existingCount > 0 && (
+          <span
+            title={`${existingCount} archivo(s) cargado(s) en ${categoria}`}
+            className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400"
+          >
+            ✓ {existingCount}
+          </span>
+        )}
+        <label
+          title={`Subir archivo(s) de ${categoria}`}
+          className={`inline-flex cursor-pointer items-center gap-1 rounded-md border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-blue-600 transition hover:bg-blue-500/20 dark:text-blue-400 ${busy ? 'pointer-events-none opacity-60' : ''}`}
+        >
+          <Paperclip className="h-2.5 w-2.5" />
+          <span>{busy ? '...' : 'Subir'}</span>
+          <input
+            type="file"
+            multiple
+            accept=".pdf,.png,.jpg,.jpeg,.webp"
+            className="hidden"
+            onChange={(e) => {
+              const picked = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (picked.length > 0) void uploadQuickFilesForCategory(categoria, picked);
+            }}
+          />
+        </label>
+        <label
+          title={`Tomar 1 o varias fotos de ${categoria} (ej. frente y dorso)`}
+          className={`inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-600 transition hover:bg-emerald-500/20 dark:text-emerald-400 ${busy ? 'pointer-events-none opacity-60' : ''}`}
+        >
+          <Camera className="h-2.5 w-2.5" />
+          <span>{queued.length > 0 ? `+Foto (${queued.length})` : 'Foto'}</span>
+          <input
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              const picked = Array.from(e.target.files || []);
+              e.target.value = '';
+              if (picked.length > 0) {
+                setQuickCameraQueue((prev) => ({
+                  ...prev,
+                  [categoria]: [...(prev[categoria] || []), ...picked],
+                }));
+              }
+            }}
+          />
+        </label>
+        {queued.length > 0 && (
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void uploadQuickFilesForCategory(categoria, queued)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              <Upload className="h-2.5 w-2.5" />
+              {queued.length > 1 ? `Unir y subir (${queued.length})` : 'Guardar foto'}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setQuickCameraQueue((prev) => {
+                  const next = { ...prev };
+                  delete next[categoria];
+                  return next;
+                })
+              }
+              className="cursor-pointer rounded px-1 text-[10px] font-bold text-slate-400 hover:text-rose-500"
+              title="Descartar fotos pendientes"
+            >
+              ×
+            </button>
+          </>
+        )}
+      </span>
+    );
+  };
+
   const handleAddHistory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected || !histDetalle.trim()) return;
@@ -412,7 +565,22 @@ export function EmployeesPage({
         </div>
       </div>
 
-      <LegajoQualityPanel data={quality.data} error={quality.error} retry={quality.retry} filter={docFilter} onFilter={v=>{setDocFilter(v);setSearch('');setUnitFilter('Todas');setStatusFilter('Todos');setRegFilter('Todos');}}/>
+      <LegajoQualityPanel
+        data={quality.data}
+        error={quality.error}
+        retry={quality.retry}
+        filter={docFilter}
+        employeeNames={Object.fromEntries(
+          employees.map((e) => [e.id, anonymize ? `Trabajador ${e.id}` : e.nombre])
+        )}
+        onFilter={(v) => {
+          setDocFilter(v);
+          setSearch('');
+          setUnitFilter('Todas');
+          setStatusFilter('Todos');
+          setRegFilter('Todos');
+        }}
+      />
       {/* Barra de filtros avanzados */}
       <Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative">
@@ -701,7 +869,10 @@ export function EmployeesPage({
 
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">DNI</label>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                      <label className="text-xs font-medium text-slate-500">DNI</label>
+                      {renderInlineDocButtons('DNI')}
+                    </div>
                     <Input
                       value={profileForm.dni}
                       onChange={(e) => setProfileForm({ ...profileForm, dni: e.target.value })}
@@ -719,7 +890,10 @@ export function EmployeesPage({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">CUIL</label>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                      <label className="text-xs font-medium text-slate-500">CUIL</label>
+                      {renderInlineDocButtons('Constancia CUIL')}
+                    </div>
                     <Input value={form.cuil} onChange={(e) => setForm({ ...form, cuil: e.target.value })} placeholder="20-XXXXXXXX-X" />
                   </div>
                 </div>
@@ -1051,23 +1225,25 @@ export function EmployeesPage({
                       onChange={(e) => setProfileForm({ ...profileForm, unidad_negocio: e.target.value })}
                       className="w-full"
                     >
-                      <option value="Carnicería">Carnicería</option>
-                      <option value="Verdulería">Verdulería</option>
-                      <option value="Cajas / Facturación">Cajas / Facturación</option>
-                      <option value="Fiambrería">Fiambrería</option>
-                      <option value="Producción / Avícola">Producción / Avícola</option>
-                      <option value="Almacén">Almacén</option>
-                      <option value="Mantenimiento">Mantenimiento</option>
-                      <option value="Reparto / Logística">Reparto / Logística</option>
-                      <option value="Administración y Dirección">Administración y Dirección</option>
+                      {Array.from(new Set([...catalogUnits, profileForm.unidad_negocio].filter(Boolean))).map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
                     </Select>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">Puesto / Rol</label>
                     <Input
+                      list="roles-catalogo-legajo"
                       value={profileForm.rol}
                       onChange={(e) => setProfileForm({ ...profileForm, rol: e.target.value })}
                     />
+                    <datalist id="roles-catalogo-legajo">
+                      {catalogRoles.map((r) => (
+                        <option key={r} value={r} />
+                      ))}
+                    </datalist>
                   </div>
                 </div>
 
@@ -1150,7 +1326,10 @@ export function EmployeesPage({
                         </Select>
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-500">Modalidad Contratación</label>
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                          <label className="text-[11px] font-medium text-slate-500">Modalidad Contratación</label>
+                          {renderInlineDocButtons('Contrato')}
+                        </div>
                         <Select
                           value={profileForm.modalidad_contratacion}
                           onChange={(e) => setProfileForm({ ...profileForm, modalidad_contratacion: e.target.value })}
@@ -1191,9 +1370,12 @@ export function EmployeesPage({
                     </label>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-slate-500">
-                          Salario en Recibo / En Blanco (ARS)
-                        </label>
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                          <label className="text-[11px] font-medium text-slate-500">
+                            Salario en Recibo / En Blanco (ARS)
+                          </label>
+                          {renderInlineDocButtons('Recibo Firmado')}
+                        </div>
                         <Input
                           type="number"
                           value={profileForm.salario_recibo_ars}
@@ -1353,7 +1535,10 @@ export function EmployeesPage({
                     <Input value={form.art_aseguradora} onChange={(e) => setForm({ ...form, art_aseguradora: e.target.value })} placeholder="Ej. Prevención ART" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Nro. Póliza ART</label>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                      <label className="text-xs font-medium text-slate-500">Nro. Póliza ART</label>
+                      {renderInlineDocButtons('Póliza ART')}
+                    </div>
                     <Input value={form.art_poliza} onChange={(e) => setForm({ ...form, art_poliza: e.target.value })} placeholder="Ej. POL-2026-001" />
                   </div>
                   <div>
@@ -1361,9 +1546,18 @@ export function EmployeesPage({
                     <Input type="date" value={form.art_vencimiento} onChange={(e) => setForm({ ...form, art_vencimiento: e.target.value })} />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-medium text-slate-500">Obra Social / Prepaga</label>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-1">
+                      <label className="text-xs font-medium text-slate-500">Obra Social / Prepaga</label>
+                      {renderInlineDocButtons('Obra Social')}
+                    </div>
                     <Input value={form.obra_social} onChange={(e) => setForm({ ...form, obra_social: e.target.value })} placeholder="Ej. OSECAC" />
                   </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900/50">
+                  <span className="font-medium text-slate-600 dark:text-slate-300">
+                    Certificados Médicos / Apto Físico / Licencias
+                  </span>
+                  {renderInlineDocButtons('Certificado Médico')}
                 </div>
 
                 {/* Simulador pago ART (10 días empleador / resto ART) */}
@@ -1409,11 +1603,14 @@ export function EmployeesPage({
             {activeTab === 'documentos' && !anonymize && (
               <div className="space-y-4">
                 {documentControls.length>0&&<div className="grid gap-2 sm:grid-cols-2">
-                  {documentControls.map(c=><div key={c.categoria_key} className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1">
+                  {documentControls.map(c=><div key={c.categoria_key} className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 text-xs space-y-1.5">
                     <div className="flex flex-wrap justify-between items-center gap-1"><b>{c.categoria}</b><Badge variant={c.estado==='Vencida'?'danger':c.estado==='Vigente'?'success':c.estado==='No requerido'?'outline':'warning'}>{c.estado}</Badge></div>
                     <p>Vencimiento: {c.fecha_vencimiento?formatDateAR(c.fecha_vencimiento):'Sin informar'}</p>
                     {c.clases&&<p>Clases: {c.clases}</p>}
-                    <p className="text-slate-500">{c.archivos} archivos · Editar datos en Documentación y habilitaciones.</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] text-slate-500">{c.archivos} archivos</span>
+                      {renderInlineDocButtons(c.categoria)}
+                    </div>
                   </div>)}
                 </div>}
                 <form onSubmit={handleUploadDoc} className="space-y-3 rounded-xl border border-dashed border-blue-500/40 bg-blue-500/5 p-4">

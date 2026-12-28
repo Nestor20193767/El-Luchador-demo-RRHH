@@ -75,10 +75,11 @@ PLATFORM_MANUAL: list[dict[str, Any]] = [
         "steps": (
             "1. Abre 'Legajos Digitales' en el menú lateral. El buscador inteligente encuentra coincidencias parciales por primer/segundo nombre, primer/segundo apellido, apodo ('cómo le dicen'), DNI o sucursal.\n"
             "2. Haz clic sobre un trabajador para abrir su ficha en 8 pestañas:\n"
-            "   - 'Personales': Primer y Segundo Nombre, Primer y Segundo Apellido, Apodo, DNI, Fecha de Nacimiento (alimenta Cumpleaños del Mes), domicilio AR en 5 campos y contacto de emergencia.\n"
-            "   - 'Laborales': Sucursal Base + chips 'Sucursales Adicionales' (Multisucursal, ej. repartidores o mantenimiento sin duplicar costos), Unidad de Negocio (incluye Mantenimiento y Reparto/Logística) y Situación Registral.\n"
-            "   - 'Documentos': botón 'Tomar foto con cámara' (cámara trasera en celular) y selección múltiple con unión automática de fotos (ej. DNI frente + dorso en 1 solo archivo).\n"
-            "   - 'Uniformes': catálogo cerrado de prendas/EPP, Talle opcional, botón '+ Agregar otra prenda' y '+ Kit Uniforme Completo' para cargar toda la entrega de una fecha en un clic.\n"
+            "   - 'Personales': Primer y Segundo Nombre, Primer y Segundo Apellido, Apodo, DNI (con botones rápidos 'Subir' y 'Foto' al lado), CUIL (con 'Subir'/'Foto'), Fecha de Nacimiento (alimenta Cumpleaños del Mes), domicilio AR y contacto de emergencia.\n"
+            "   - 'Laborales': Sucursal Base + chips 'Sucursales Adicionales' (Multisucursal), Unidad de Negocio dinámica, Puesto/Rol, Situación Registral y botones rápidos de archivo/foto junto a Contrato y Recibo de Sueldo.\n"
+            "   - 'Salud & ART': Póliza ART, Obra Social y Certificados Médicos con botones directos 'Subir' y 'Foto' (multi-foto con unión automática).\n"
+            "   - 'Documentos': cada tarjeta de control (Libreta, Carnet, Licencia, DNI) incluye sus propios botones 'Subir' y 'Foto' además del cargador general con unión automática frente+dorso.\n"
+            "   - 'Uniformes': catálogo cerrado de prendas/EPP, Talle opcional, botón '+ Agregar otra prenda' y '+ Kit Uniforme Completo'.\n"
             "   - 'Insights & Costos': costo diario/hora real, proyección SAC individual e historial."
         ),
     },
@@ -169,8 +170,9 @@ PLATFORM_MANUAL: list[dict[str, Any]] = [
             "1. Haz clic en el botón 'Configuración' (ícono de engranaje) en la esquina superior derecha.\n"
             "2. Cuenta & Tema: cambia Modo Oscuro/Claro, activa Modo Privacidad, relanza la Guía Interactiva (burbujas) o cierra sesión.\n"
             "3. Notificaciones: agrega o quita correos de administradores (Azure SQL) y envía un correo de prueba.\n"
-            "4. Envío Automático de Horarios: configura día (ej. Viernes), hora Argentina (ej. 16:00) y formato adjunto (Excel, PDF o Ambos; consolidado para admins y fila resaltada en amarillo para cada empleado).\n"
-            "5. Sucursales & Parámetros AR: ajusta horarios, mínimos por área, cargas sociales, tope de anticipos y revisa Calidad de Datos."
+            "4. Envío Automático de Horarios: configura día (ej. Viernes), hora Argentina (ej. 16:00) y formato adjunto (Excel, PDF o Ambos; consolidado para admins incluyendo Feriados y Vacaciones de la semana, y fila resaltada en amarillo para cada empleado).\n"
+            "5. Alerta MP (Mercado Pago): configura día(s), hora Argentina, envío por Correo y WhatsApp y destinatarios para recordar la carga diaria de ahorro en Mercado Pago, dejando trazabilidad en Auditoría.\n"
+            "6. Sucursales & Parámetros AR: ajusta horarios, mínimos por área, cargas sociales, tope de anticipos y revisa Calidad de Datos."
         ),
     },
     {
