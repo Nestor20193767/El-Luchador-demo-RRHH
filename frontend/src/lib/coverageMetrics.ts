@@ -36,7 +36,7 @@ export function groupCoverage(slots:CoverageSlot[]){
 }
 export type AreaCoverage = ReturnType<typeof groupCoverage>[number];
 export function mergeCoverage(slots:CoverageSlot[]):CoverageSlot[]{
-  const signature=(c:CoverageSlot)=>JSON.stringify([c.fecha,c.local,c.area,c.minimo,c.confirmados,c.proyectados,[...c.nombres].sort(),[...c.simulados].sort(),[...c.ausentes].sort()]);
+  const signature=(c:CoverageSlot)=>JSON.stringify([c.fecha,c.local,c.area,c.minimo,c.confirmados,c.proyectados,[...c.nombres].sort(),[...(c.nombres_extra||[])].sort(),[...c.simulados].sort(),[...c.ausentes].sort()]);
   const out:CoverageSlot[]=[];
   for(const c of [...slots].sort((a,b)=>a.fecha.localeCompare(b.fecha)||a.inicio-b.inicio)){
     const prev=out[out.length-1];

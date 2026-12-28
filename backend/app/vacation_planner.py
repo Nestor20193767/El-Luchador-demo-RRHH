@@ -11,6 +11,8 @@ import re
 
 from app.auto_planner import workdays, pending_leaves
 from app.planner_engine import build_plan, intervals
+from app.planner_roster import roster_snapshot
+from app.planner_availability import covers, work_ranges
 from app.vacation_entitlement import entitlement, legal_balance, is_vacation, parse_date
 
 DAY = timedelta(days=1)
@@ -125,7 +127,7 @@ def _start_allowed(eid, d, roster, holidays):
 def coverage_index(employees, dates, rules, state, base_shift, area_matches, template_lookup):
     """Build actual slot geometry once in small weekly chunks and index contributions."""
     emap = {e["id"]: e for e in employees}
-    scenario = {**state, "vacations": [*state.get("vacations", []), *pending_leaves(state)]}
+    scenario = state
     groups, contributions, roster, unavailable, mapped = defaultdict(list), defaultdict(list), {}, set(), {}
     occupancy = Counter()
     for offset in range(0, len(dates), 7):
@@ -149,13 +151,15 @@ def coverage_index(employees, dates, rules, state, base_shift, area_matches, tem
                 unavailable.add((eid,d))
                 occupancy[(emp.get("local"),d)] += 1
                 continue
+            if s.get("intervalos_extra_aprobados"):
+                unavailable.add((eid,d))  # Do not propose leave across an accepted extra.
             if s.get("traslado") or f"{d.isoformat()}|{eid}" in state.get("planner_transfers",{}):
                 unavailable.add((eid,d))  # Preserve already planned transfers for that worker.
             if (known != "laboral" or s["tipo"] != "laboral" or not s["identificado"] or
                 s["razon_social"] != rules.get(s["local"], {}).get("razon_social") or not area):
                 continue
             for slot in slot_groups[(s["local"],d,area)]:
-                if any(a <= slot["inicio"] and b >= slot["fin"] for a,b in s["intervalos"]):
+                if covers(work_ranges(s),slot["inicio"],slot["fin"]):
                     slot["proyectados"] += 1
                     slot["confirmados"] += int(s["confirmado"])
                     contributions[(eid,d)].append((slot, int(s["confirmado"])))
@@ -173,7 +177,7 @@ def _deficit(slot, field, before=False):
 def _day_ok(e, day, groups, contributions, roster, unavailable, mapped, field, complete):
     eid, local = e["id"],e["local"]
     if (eid,day) in unavailable:
-        return False, "Cruce con licencia, ausencia o traslado"
+        return False, "Cruce con licencia, ausencia, traslado u horas extra aprobadas"
     if roster.get((eid,day)) is None:
         return False, "Horario o franco sin confirmar"
     if not mapped.get((eid,day)):
@@ -268,12 +272,17 @@ def plan_vacations(employees, rules, state, *, year, start, end, today, local, r
               and (local=="Todas" or e.get("local")==local)
               and (razon_social=="Todas" or e.get("razon_social")==razon_social)
               and (unidad=="Todas" or e.get("unidad_negocio")==unidad)]
+    identities=roster_snapshot(employees,rules,state)
     balances, blocked, ready = [], [], []
     for e in selected:
-        row={"employee_id":e["id"],"nombre":e.get("nombre_oficial") or e.get("nombre") or e["id"],
+        row={"employee_id":e["id"],"nombre":e.get("nombre") or e["id"],
              "local":e.get("local"),"razon_social":e.get("razon_social"),"area":e.get("unidad_negocio"),
              **right_balance(e,records,year,allow_split)}
         balances.append(row)
+        if identities.get(e["id"],{}).get("estado")!="habilitado":
+            row["motivo"]="Identidad / padrón operativo pendiente de confirmar o bloqueado."
+            blocked.append(row)
+            continue
         if not row["motivo"] and (e.get("local") not in rules or e.get("razon_social")!=rules[e["local"]].get("razon_social")):
             row["motivo"]="Sucursal o razón social no coincide con la configuración."
         if row["motivo"]:
@@ -347,6 +356,8 @@ def validate_saved_vacation(employees,rules,state,item,today,holidays,base_shift
     year=item.get("periodo_vacacional")
     if not e or not a or not b or b<a or (b-a).days>34 or type(year) is not int:
         raise ValueError("Datos de la propuesta incompletos.")
+    if roster_snapshot(employees,rules,state).get(e["id"],{}).get("estado")!="habilitado":
+        raise ValueError("El padrón operativo del empleado no está confirmado.")
     if e.get("local")!=item.get("local") or e.get("razon_social")!=item.get("razon_social"):
         raise ValueError("Cambió la sucursal o razón social: vuelve a planificar.")
     if a<today+30*DAY:

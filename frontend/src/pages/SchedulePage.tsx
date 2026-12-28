@@ -7,7 +7,8 @@ import type {PlanShift,PlannerWeek,TransferPreview} from '../types/planner';
 import {Badge,Button,Card,Input,Select} from '../components/ui/primitives';
 import {CleaningPlanner} from '../components/CleaningPlanner';
 import {AutomaticPlanner} from '../components/AutomaticPlanner';
-import {AbsencesPanel,OvertimePanel} from '../components/ScheduleProductivityPanels';
+import {AbsencesPanel} from '../components/ScheduleProductivityPanels';
+import {PlannedOvertimePanel,OvertimeWeekSummary,type OvertimeSeed} from '../components/PlannedOvertimePanel';
 import {PlannerCoverage,coverageStatus,hour,matches,mondayISO} from '../components/PlannerCoverage';
 
 const DAYS=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
@@ -16,10 +17,11 @@ const areaLabel=(area:string)=>!area?.trim()||/pendiente|sin registrar|sin asign
 export function SchedulePage({filters,employees}:{filters:GlobalFilters;employees:Employee[]}){
   const [start,setStart]=useState(mondayISO());
   const [tab,setTab]=useState<'turnos'|'automatico'|'ausentismo'|'horas_extra'|'limpieza'>('turnos');
+  const [extraSeed,setExtraSeed]=useState<OvertimeSeed|null>(null);
   const [data,setData]=useState<PlannerWeek|null>(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
-  const [showVac,setShowVac]=useState(false);
+  const [showVac,setShowVac]=useState(true);
   const [fullDay,setFullDay]=useState(false);
   const [areas,setAreas]=useState<string[]|null>(null);
   const [pdfEmp,setPdfEmp]=useState('');
@@ -54,22 +56,22 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
   const eligible=transferWorkers.find(x=>x.employee_id===transferEmp);
   const destinations=Object.keys(data?.rules||{}).filter(b=>data?.rules[b].razon_social===eligible?.razon_social&&b!==eligible?.local);
   const dates=data?.dates||[];
-  const bounds=visible.filter(s=>s.tipo==='laboral').flatMap(s=>s.intervalos.flat());
+  const bounds=visible.filter(s=>s.tipo==='laboral').flatMap(s=>[...s.intervalos,...(s.intervalos_extra_aprobados||[])].flat());
   const startHour=fullDay?0:bounds.length?Math.floor(Math.min(...bounds)/60)*60:360;
   const endHour=fullDay?1440:bounds.length?Math.ceil(Math.max(...bounds)/60)*60:1320;
   const slots=(data?.slots||[]).filter(([a,b])=>a>=startHour&&b<=endHour);
   const viewCoverage=(data?.coverage||[]).filter(c=>matches(c,filters)&&(areas===null||areas.includes(c.area)));
-  const cellMap=useMemo(()=>{const m=new Map<string,PlanShift[]>();for(const s of visible){if(s.tipo!=='laboral')continue;for(const [a,b] of data?.slots||[]){if(s.intervalos.some(([x,y])=>x<b&&y>a)){const k=s.fecha+'|'+a;if(!m.has(k))m.set(k,[]);m.get(k)!.push(s)}}}return m},[visible,data]);
+  const cellMap=useMemo(()=>{const m=new Map<string,PlanShift[]>();for(const s of visible){if(s.tipo!=='laboral')continue;for(const [a,b] of data?.slots||[]){if([...s.intervalos,...(s.intervalos_extra_aprobados||[])].some(([x,y])=>x<b&&y>a)){const k=s.fecha+'|'+a;if(!m.has(k))m.set(k,[]);m.get(k)!.push(s)}}}return m},[visible,data]);
   const navigate=(delta:number)=>{const d=new Date(start+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+delta);setStart(d.toISOString().slice(0,10))};
-  const choose=(s:PlanShift)=>{setSelected(s);setEdit(s.turno);setConfirm(s.confirmado);};
+  const choose=(s:PlanShift)=>{setSelected(s);setEdit(s.conflicto_operativo?(s.turno_original||s.turno):s.dia_modo==='cerrado'&&s.tipo==='descanso'?'Descanso':s.turno);setConfirm(s.confirmado);};
   const save=async()=>{if(!selected)return;setBusy(true);try{await api.savePlannerAssignment({employee_id:selected.employee_id,fecha:selected.fecha,turno:edit,confirmado:confirm});setSelected(null);load();toast.success('Horario guardado')}catch(e:any){toast.error(e.message)}finally{setBusy(false)}};
   const simulate=async()=>{setBusy(true);try{setPreview(await api.previewTransfer({employee_id:transferEmp,fecha:transferDate,destino:dest}))}catch(e:any){toast.error(e.message)}finally{setBusy(false)}};
   const apply=async()=>{setBusy(true);try{await api.saveTransfer({employee_id:transferEmp,fecha:transferDate,destino:dest,seguro_revisado:insurance,riesgo_revisado:risk});setPreview(null);load();toast.success('Traslado registrado')}catch(e:any){toast.error(e.message)}finally{setBusy(false)}};
   const pdf=async()=>{try{await api.downloadPlannerPdf({start,razon_social:filters.razon_social,local:filters.local,areas:activeAreas.join('|'),employee_id:pdfEmp||undefined,incluir_vacaciones:String(showVac)})}catch(e:any){toast.error(e.message)}};
 
   return <div className="space-y-5">
-    <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">Planificador semanal</h1><p className="text-sm text-slate-500">Horarios reales por área, diseñador de feriados/alta demanda, cobertura simultánea y traslados.</p></div><div className="flex gap-1 flex-wrap">{([['turnos','Calendario'],['automatico','Diseñador Semana & Feriados'],['ausentismo','Ausentismo'],['horas_extra','Horas extra'],['limpieza','Limpieza']] as const).map(([id,label])=><Button key={id} size="sm" variant={tab===id?'primary':'outline'} onClick={()=>setTab(id)}>{label}</Button>)}</div></div>
-    {tab==='automatico'?<AutomaticPlanner start={start} onStart={setStart} filters={filters} branches={data?.rules||{}} onApplied={load}/>:tab==='ausentismo'?<AbsencesPanel filters={filters} employees={employees}/>:tab==='horas_extra'?<OvertimePanel filters={filters} employees={employees}/>:tab==='limpieza'?<><Card className='p-3 flex items-center gap-2'><Button size='sm' variant='outline' onClick={()=>navigate(-7)}><ChevronLeft size={16}/></Button><Input type='date' className='w-36' value={start} onChange={e=>e.target.value&&setStart(mondayISO(e.target.value))}/><Button size='sm' variant='outline' onClick={()=>navigate(7)}><ChevronRight size={16}/></Button></Card><CleaningPlanner start={start} filters={filters}/></>:<>
+    <div className="flex flex-wrap items-end justify-between gap-3"><div><h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">Planificación horaria</h1><p className="text-sm text-slate-500">Jornada habitual, horas extra, diseñador de semanas, cobertura y traslados.</p></div><div className="flex gap-1 flex-wrap">{([['turnos','Jornada habitual'],['automatico','Diseñador Semana & Feriados'],['ausentismo','Ausentismo'],['horas_extra','Horas extra'],['limpieza','Limpieza']] as const).map(([id,label])=><Button key={id} size="sm" variant={tab===id?'primary':'outline'} onClick={()=>{if(id==='horas_extra')setExtraSeed(null);setTab(id)}}>{label}</Button>)}</div></div>
+    {tab==='automatico'?<AutomaticPlanner start={start} onStart={setStart} filters={filters} branches={data?.rules||{}} onApplied={load}/>:tab==='ausentismo'?<AbsencesPanel filters={filters} employees={employees}/>:tab==='horas_extra'?<PlannedOvertimePanel filters={filters} employees={employees} start={start} onStart={setStart} initial={extraSeed}/>:tab==='limpieza'?<><Card className='p-3 flex items-center gap-2'><Button size='sm' variant='outline' onClick={()=>navigate(-7)}><ChevronLeft size={16}/></Button><Input type='date' className='w-36' value={start} onChange={e=>e.target.value&&setStart(mondayISO(e.target.value))}/><Button size='sm' variant='outline' onClick={()=>navigate(7)}><ChevronRight size={16}/></Button></Card><CleaningPlanner start={start} filters={filters}/></>:<>
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={()=>navigate(-7)} aria-label="Semana anterior"><ChevronLeft size={16}/></Button>
@@ -88,7 +90,7 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
         {loading?<p className="p-8 text-center text-slate-500">Cargando calendario...</p>:error?<p className="p-6 text-rose-600">{error}</p>:areas!==null&&activeAreas.length===0?<p className="p-8 text-center text-slate-500">Selecciona un área para visualizar sus horarios.</p>:<div className="overflow-auto max-h-[75vh]">
           <table className="w-full min-w-[1000px] border-collapse text-xs">
             <thead className="sticky top-0 z-20 bg-slate-100 dark:bg-[#151b2b]">
-              <tr><th className="sticky left-0 z-30 bg-slate-100 dark:bg-[#151b2b] p-3 w-24 text-left">Hora</th>{dates.map((d,i)=><th key={d} className="min-w-[145px] py-3 px-2 border-l border-slate-200 dark:border-slate-700 text-left align-top"><div className="text-sm font-bold">{DAYS[i]} <span className="text-slate-500 font-normal">{d.slice(5)}</span></div>{showVac&&visible.filter(s=>s.fecha===d&&(s.tipo==='vacaciones'||s.tipo==='licencia'||s.tipo==='ausencia')).map(s=><div key={s.employee_id} className="text-[11px] font-normal rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 my-1 p-1">{s.nombre} · {s.vacacion||s.ausencia||'Licencia'}</div>)}</th>)}</tr>
+              <tr><th className="sticky left-0 z-30 bg-slate-100 dark:bg-[#151b2b] p-3 w-24 text-left">Hora</th>{dates.map((d,i)=><th key={d} className="min-w-[145px] py-3 px-2 border-l border-slate-200 dark:border-slate-700 text-left align-top"><div className="text-sm font-bold">{DAYS[i]} <span className="text-slate-500 font-normal">{d.slice(5)}</span></div>{data?.calendario_dias?.[d]?.feriados.map((e,j)=><div key={j} title={e.nombre} className="mt-1 rounded bg-violet-500/15 px-1 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300">{e.tipo==='feriado'?'Feriado':e.tipo==='turistico'?'No laborable turístico':'No laborable'} · {e.nombre}{e.traslado_pendiente?' (revisar traslado)':''}</div>)}{Object.entries(data?.calendario_dias?.[d]?.sucursales||{}).filter(([b,dc])=>dc.mode!=='normal'&&(filters.local==='Todas'||filters.local===b)&&(filters.razon_social==='Todas'||data?.rules[b]?.razon_social===filters.razon_social)).map(([b,dc])=><div key={b} className="text-[10px] text-slate-500 mt-1">{b} · {dc.mode==='cerrado'?'Cerrada':dc.mode==='medio_dia'?dc.desde+'–'+dc.hasta:'Alta demanda'}</div>)}{showVac&&visible.filter(s=>s.fecha===d&&(s.tipo==='vacaciones'||s.tipo==='licencia'||s.tipo==='ausencia')).map(s=><div key={s.employee_id} className="text-[11px] font-normal rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 my-1 p-1">{s.nombre} · {s.vacacion||s.ausencia||'Licencia'}{s.solicitud_pendiente?' (pendiente)':''}</div>)}</th>)}</tr>
             </thead><tbody>
               {slots.map(([a,b])=><tr key={a} className="border-t border-slate-200 dark:border-slate-800">
                 <td className="sticky left-0 z-10 bg-white dark:bg-[#111623] align-top p-2 font-mono font-semibold">{hour(a)}<div className="text-[10px] text-slate-400">{hour(b)}</div></td>
@@ -98,20 +100,24 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
                   const status=cc.some(c=>c.deficit_proyectado)?'danger':cc.some(c=>c.deficit_confirmado)?'warning':'success';
                   return <td key={d} className="p-1.5 align-top border-l border-slate-200 dark:border-slate-800">
                     {cc.length>0&&<div className="mb-1 flex flex-wrap gap-1"><Badge variant={status}>{cc.filter(c=>c.deficit_confirmado>0).length?cc.filter(c=>c.deficit_confirmado>0).length+' áreas a revisar':'Cobertura OK'}</Badge></div>}
-                    <div className="space-y-1">{ss.map(s=><button key={s.employee_id} onClick={()=>choose(s)} className={'w-full text-left rounded-md border p-1.5 hover:brightness-110 '+colors[availableAreas.indexOf(s.area)%colors.length]+(!s.confirmado?' border-dashed':'')} title={s.turno}><div className="font-semibold leading-tight">{s.nombre}</div><div className="text-[10px] opacity-80">{s.clase} · {s.local}</div><div className="text-[10px] text-slate-500">{s.area}{s.traslado?' · Traslado':''}</div>{!s.confirmado&&<span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">Simulado</span>}</button>)}</div>
+                    <div className="space-y-1">{ss.map(s=><button key={s.employee_id} onClick={()=>choose(s)} className={'w-full text-left rounded-md border p-1.5 hover:brightness-110 '+colors[availableAreas.indexOf(s.area)%colors.length]+(!s.confirmado?' border-dashed':'')} title={s.turno}><div className="font-semibold leading-tight">{s.nombre}</div><div className="text-[10px] opacity-80">{s.intervalos_extra_aprobados?.some(([x,y])=>x<=a&&y>=b)?'Extra aprobada':s.clase} · {s.local}</div><div className="text-[10px] text-slate-500">{s.area}{s.traslado?' · Traslado':''}</div>{!s.confirmado&&<span className="text-[10px] text-amber-600 dark:text-amber-400 font-bold">Simulado</span>}</button>)}</div>
                   </td>})}
               </tr>)}
             </tbody></table>
         </div>}
       </Card>
+      <OvertimeWeekSummary start={start} filters={filters} areas={areas}/>
+      {data?.extras_error&&<p className="text-sm text-amber-500">{data.extras_error}</p>}
+      {!!data?.extras_conflictos?.filter(r=>matches(r,filters)&&(areas===null||areas.includes(r.area))).length&&<Card className="p-4"><details><summary className="cursor-pointer font-semibold text-amber-500">Extras aprobadas no incluidas en cobertura · revisar conflictos</summary><ul className="mt-2 space-y-1 text-xs">{data.extras_conflictos.filter(r=>matches(r,filters)&&(areas===null||areas.includes(r.area))).map((r,i)=><li key={i}>{r.nombre} · {r.fecha} · {r.local} · {r.motivo}</li>)}</ul></details></Card>}
       {(areas===null||activeAreas.length>0)&&<PlannerCoverage data={data} filters={filters} areas={areas??undefined}/>}
       <Card className="p-4 space-y-3"><h2 className="font-bold flex items-center gap-2"><Plus size={16}/> Asignar o editar horario</h2><div className="flex gap-2 flex-wrap">
         <Select className="w-full sm:w-60" value={selected?.employee_id||''} onChange={e=>{const s=visible.find(x=>x.employee_id===e.target.value&&x.fecha===(selected?.fecha||start));if(s)choose(s);else setSelected(null)}}><option value="">Seleccionar trabajador</option>{shiftWorkers.map(w=><option key={w.employee_id} value={w.employee_id}>{w.nombre}</option>)}</Select>
         <Select className="w-full sm:w-36" value={selected?.fecha||start} onChange={e=>{const s=visible.find(x=>x.employee_id===selected?.employee_id&&x.fecha===e.target.value);if(s)choose(s)}}>{dates.map(d=><option key={d}>{d}</option>)}</Select>
         <Input className="w-full sm:w-72" value={edit} onChange={e=>setEdit(e.target.value)} placeholder="Completo (07:30-15:30)"/>
         <label className="text-xs flex items-center gap-1"><input type="checkbox" checked={confirm} onChange={e=>setConfirm(e.target.checked)}/> Confirmado</label>
-        <Button disabled={!selected||busy} onClick={save}>Guardar turno</Button>
-      </div>{selected&&<p className="text-xs text-slate-500">{selected.nombre} · {selected.local} · {selected.fecha}</p>}</Card>
+        <Button disabled={!selected||!selected.identificado||selected.tipo==='vacaciones'||selected.tipo==='licencia'||selected.tipo==='ausencia'||busy} onClick={save}>Guardar turno</Button>
+        <Button variant="outline" disabled={!selected||selected.tipo!=='laboral'||!selected.intervalos.length||busy} onClick={()=>{if(selected){setExtraSeed({employee_id:selected.employee_id,fecha:selected.fecha,inicio:hour(Math.max(...selected.intervalos.map(v=>v[1])))});setTab('horas_extra')}}}>Solicitar horas extra</Button>
+      </div>{selected&&<><p className="text-xs text-slate-500">{selected.nombre} · {selected.local} · {selected.fecha}{selected.feriados?.length?' · '+selected.feriados.map(e=>e.nombre).join(' / '):''}</p>{selected.conflicto_operativo&&<p className="text-xs text-rose-500">{selected.conflicto_operativo} Original: {selected.turno_original}</p>}</>}</Card>
       <Card className="p-4 space-y-3"><h2 className="font-bold flex items-center gap-2"><ArrowRightLeft size={17}/> Simular traslado</h2><p className="text-xs text-slate-500">La simulación no cambia ningún horario. Solo sucursales de la misma razón social.</p>
         <div className="flex flex-wrap gap-2">
           <Select aria-label="Trabajador por área" className="w-full min-w-0 sm:w-[28rem] max-w-full" value={transferEmp} onChange={e=>{setTransferEmp(e.target.value);setDest('')}}><option value="">Seleccionar trabajador por área</option>{transferGroups.map(([area,group])=><optgroup key={area} label={area}>{group.map(w=><option key={w.employee_id} value={w.employee_id}>{w.nombre} · {area} · {w.local}</option>)}</optgroup>)}</Select>

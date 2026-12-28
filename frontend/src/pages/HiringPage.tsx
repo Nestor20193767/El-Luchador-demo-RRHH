@@ -6,6 +6,7 @@ import { api } from '../lib/api';
 import { formatARS, formatDateAR } from '../lib/utils';
 import type { Employee, GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Input, Select } from '../components/ui/primitives';
+import { StaffDistributionCards } from '../components/StaffDistributionCards';
 
 export function HiringPage({
   filters,
@@ -202,26 +203,7 @@ export function HiringPage({
         </p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card className="p-4">
-          <div className="text-xs font-medium text-slate-500">Dotación Activa</div>
-          <div className="mt-1 text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
-            {activeEmployees.length}
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-xs font-medium text-slate-500">Personal Desvinculado</div>
-          <div className="mt-1 text-2xl font-extrabold text-rose-600 dark:text-rose-400">
-            {inactiveEmployees.length}
-          </div>
-        </Card>
-        <Card className="p-4">
-          <div className="text-xs font-medium text-slate-500">Total en Padrón Histórico</div>
-          <div className="mt-1 text-2xl font-extrabold text-slate-900 dark:text-white">
-            {employees.length}
-          </div>
-        </Card>
-      </div>
+      <StaffDistributionCards employees={employees}/>
 
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
         {[

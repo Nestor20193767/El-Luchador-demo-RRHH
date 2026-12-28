@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from typing import Any
-from app.lct import norm
 
 # Clave: texto normalizado del nombre en planilla (o variante) -> perfil completo del PDF
 WORKER_PROFILES_PDF: dict[str, dict[str, Any]] = {
@@ -353,12 +352,8 @@ WORKER_PROFILES_PDF: dict[str, dict[str, Any]] = {
 
 def enrich_employee_with_pdf(emp: dict[str, Any]) -> dict[str, Any]:
     """Coteja y asigna los datos completos del PDF al empleado sin sobrescribir ediciones manuales."""
-    n = norm(emp.get("nombre", ""))
-    matched: dict[str, Any] | None = None
-    for key, profile in WORKER_PROFILES_PDF.items():
-        if key == n or key in n or n in key:
-            matched = profile
-            break
+    from app.planner_roster import unique_name_match
+    matched = unique_name_match(emp.get("nombre"), WORKER_PROFILES_PDF)
 
     out = dict(emp)
     if matched:

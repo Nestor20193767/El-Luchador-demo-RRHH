@@ -8,6 +8,7 @@ import { formatARS, formatDateAR } from '../lib/utils';
 import type { AdvanceItem, GlobalFilters, ModuleId } from '../types/rrhh';
 import { Badge, Button, Card } from '../components/ui/primitives';
 import { LaborProvisionsPanel } from '../components/LaborProvisionsPanel';
+import { SacBudgetPanel } from '../components/SacBudgetPanel';
 import { ProvisionTrackingPanel } from '../components/ProvisionTrackingPanel';
 
 export function PayrollPage({
@@ -17,7 +18,7 @@ export function PayrollPage({
   filters: GlobalFilters;
   onNavigate: (m: ModuleId) => void;
 }) {
-  const [view,setView]=useState<'costos'|'seguimiento'>('costos');
+  const [view,setView]=useState<'costos'|'seguimiento'|'sac'>('costos');
   const [advances, setAdvances] = useState<AdvanceItem[]>([]);
 
   const load = () => {
@@ -58,6 +59,7 @@ export function PayrollPage({
       <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-900/70">
         {([
           { id: 'costos', label: 'Costos y provisiones' },
+          { id: 'sac', label: 'Aguinaldo (SAC)' },
           { id: 'seguimiento', label: 'Seguimiento de ahorro' },
         ] as const).map((t) => {
           const active = view === t.id;
@@ -65,6 +67,7 @@ export function PayrollPage({
             <button
               key={t.id}
               type="button"
+              aria-pressed={active}
               onClick={() => setView(t.id)}
               className={`relative rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                 active ? 'text-white' : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -82,7 +85,7 @@ export function PayrollPage({
           );
         })}
       </div>
-      {view==='seguimiento'?<ProvisionTrackingPanel filters={filters}/>:<>
+      {view==='sac'?<SacBudgetPanel filters={filters}/>:view==='seguimiento'?<ProvisionTrackingPanel filters={filters}/>:<>
       <LaborProvisionsPanel filters={filters} />
 
       <Card className="p-5">

@@ -25,6 +25,8 @@ import type { DocumentControl } from '../types/documentation';
 import type { Employee, GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
 import { EmployeeInsightsTab } from '../components/EmployeeInsightsTab';
+import { EmployeeLaborSummary } from '../components/EmployeeLaborSummary';
+import { LegajoQualityPanel, LegajoStatus, matchesLegajoFilter, useLegajoQuality } from '../components/LegajoQualityPanel';
 
 type ModalTab = 'personales' | 'insights' | 'perfil' | 'laborales' | 'salud' | 'documentos' | 'uniformes' | 'historial';
 
@@ -56,10 +58,17 @@ export function EmployeesPage({
 }) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(true);
+  const listRequest=useRef(0);
+  const [listError,setListError]=useState(false);
   const [search, setSearch] = useState('');
   const [unitFilter, setUnitFilter] = useState('Todas');
   const [statusFilter, setStatusFilter] = useState('Todos');
   const [docFilter, setDocFilter] = useState('Todos');
+  const [qualityRevision,setQualityRevision]=useState(0);
+  const quality=useLegajoQuality(filters,qualityRevision);
+  const qualityById=new Map(quality.data?.items.map(r=>[r.employee_id,r])||[]);
+  const excludedIds=new Set(quality.data?.excluidos_ids||[]);
+  const refreshQuality=()=>{setQualityRevision(n=>n+1);onDataChanged?.();};
   const [regFilter, setRegFilter] = useState('Todos');
 
   const [selected, setSelected] = useState<Employee | null>(initialSelected || null);
@@ -109,6 +118,9 @@ export function EmployeesPage({
     rol: '',
     fecha_ingreso: '',
     mensual_ars: '',
+    semanal_ars: '',
+    frecuencia_pago:'heredar',
+    meses_ahorro_vacaciones:'12',
     situacion_registral: 'Pendiente de confirmar',
     modalidad_contratacion: 'Sin registrar',
     salario_recibo_ars: '',
@@ -175,16 +187,19 @@ export function EmployeesPage({
   }, [initialSelected]);
 
   const load = () => {
-    setLoading(true);
+    const id=++listRequest.current;
+    setLoading(true);setListError(false);
     api
       .getEmployees({ ...filters, search })
-      .then((res) => setEmployees(res.items))
-      .finally(() => setLoading(false));
+      .then((res) => {if(id===listRequest.current)setEmployees(res.items)})
+      .catch(()=>{if(id===listRequest.current){setEmployees([]);setListError(true)}})
+      .finally(() => {if(id===listRequest.current)setLoading(false)});
   };
 
   useEffect(() => {
+    setLoading(true);
     const t = setTimeout(load, 180);
-    return () => clearTimeout(t);
+    return () => {clearTimeout(t);listRequest.current++;};
   }, [filters.razon_social, filters.local, filters.unidad, search]);
 
   const loadEmployeeExtras = (empId: string) => {
@@ -246,6 +261,9 @@ export function EmployeesPage({
         rol: selected.rol || '',
         fecha_ingreso: selected.fecha_ingreso || '',
         mensual_ars: selected.mensual_ars != null ? String(selected.mensual_ars) : '',
+        semanal_ars:selected.semanal_ars&&selected.semanal_ars>0?String(selected.semanal_ars):'',
+        frecuencia_pago:selected.frecuencia_pago||'heredar',
+        meses_ahorro_vacaciones:String(selected.meses_ahorro_vacaciones??12),
         situacion_registral: sAny.situacion_registral || 'Pendiente de confirmar',
         modalidad_contratacion: sAny.modalidad_contratacion || 'Sin registrar',
         salario_recibo_ars: sAny.salario_recibo_ars != null ? String(sAny.salario_recibo_ars) : '',
@@ -279,7 +297,7 @@ export function EmployeesPage({
       });
       setSelected(updated);
       setEmployees((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
-      onDataChanged?.();
+      refreshQuality();
       toast.success(
         confirmarDomicilio
           ? `Domicilio confirmado para ${updated.nombre}`
@@ -319,8 +337,9 @@ export function EmployeesPage({
       setUploadFiles([]);
       setUploadVenc('');
       loadEmployeeExtras(selected.id);
-      onDataChanged?.();
+      refreshQuality();
     } catch (err: any) {
+      loadEmployeeExtras(selected.id);refreshQuality();
       toast.error(err.message || 'Error al subir el documento');
     } finally {
       setUploading(false);
@@ -332,7 +351,7 @@ export function EmployeesPage({
     await api.deleteEmployeeDocument(selected.id, docId);
     toast.success('Documento eliminado');
     loadEmployeeExtras(selected.id);
-    onDataChanged?.();
+    refreshQuality();
   };
 
   const handleAddHistory = async (e: React.FormEvent) => {
@@ -356,8 +375,7 @@ export function EmployeesPage({
   const filteredEmployees = employees.filter((e) => {
     if (unitFilter !== 'Todas' && e.unidad_negocio !== unitFilter) return false;
     if (statusFilter !== 'Todos' && e.estado_laboral !== statusFilter) return false;
-    if (docFilter === 'Sin ART' && e.art_aseguradora !== 'Sin registrar' && e.art_aseguradora !== '') return false;
-    if (docFilter === 'Sin Domicilio' && e.ultima_confirmacion_domicilio) return false;
+    if (docFilter !== 'Todos' && (!quality.data || !matchesLegajoFilter(qualityById.get(e.id),excludedIds.has(e.id),docFilter))) return false;
     if (regFilter !== 'Todos' && ((e as any).situacion_registral || 'Pendiente de confirmar') !== regFilter) {
       return false;
     }
@@ -394,6 +412,7 @@ export function EmployeesPage({
         </div>
       </div>
 
+      <LegajoQualityPanel data={quality.data} error={quality.error} retry={quality.retry} filter={docFilter} onFilter={v=>{setDocFilter(v);setSearch('');setUnitFilter('Todas');setStatusFilter('Todos');setRegFilter('Todos');}}/>
       {/* Barra de filtros avanzados */}
       <Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
         <div className="relative">
@@ -420,8 +439,14 @@ export function EmployeesPage({
         </Select>
         <Select value={docFilter} onChange={(e) => setDocFilter(e.target.value)}>
           <option value="Todos">Documentación: Todos</option>
-          <option value="Sin ART">Sin póliza ART cargada</option>
-          <option value="Sin Domicilio">Domicilio sin confirmar</option>
+          <option value="completo">Legajos completos</option>
+          <option value="pendiente">Con pendientes</option>
+          <option value="sin_verificar">Documentación sin verificar</option>
+          <option value="por_vencer">Documentos por vencer</option>
+          <option value="vencidos">Documentos vencidos</option>
+          <option value="excluidos">Padrón por revisar</option>
+          {quality.data?.categorias.map(c=><option key={c.key} value={c.key}>{c.label}</option>)}
+          {docFilter!=='Todos'&&!['completo','pendiente','sin_verificar','por_vencer','vencidos','excluidos'].includes(docFilter)&&!quality.data?.categorias.some(c=>c.key===docFilter)&&<option value={docFilter}>Categoría seleccionada</option>}
         </Select>
         <Select value={regFilter} onChange={(e) => setRegFilter(e.target.value)}>
           <option value="Todos">Registración: Todos</option>
@@ -432,6 +457,10 @@ export function EmployeesPage({
         </Select>
       </Card>
 
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-500"><span>{loading?'Consultando directorio…':`${filteredEmployees.length} registros visibles de ${employees.length}`}. Los filtros del directorio no cambian los indicadores generales.</span>{docFilter!=='Todos'&&<button type="button" className="text-blue-500 underline" onClick={()=>setDocFilter('Todos')}>Quitar filtro de legajos</button>}</div>
+      {docFilter!=='Todos'&&!quality.data&&<p className="text-sm text-amber-600">Esperando la verificación de legajos; no se muestran resultados sin datos.</p>}
+      {listError&&<p className="text-sm text-rose-500">No se pudo consultar el directorio. <button type="button" onClick={load} className="underline">Reintentar</button></p>}
+      {!listError&&!loading&&filteredEmployees.length===0&&quality.data&&<p className="text-sm text-slate-500">No hay registros que coincidan con los filtros seleccionados.</p>}
       <Card className="overflow-hidden">
         {/* Vista Mobile: Tarjetas limpias */}
         <div className="divide-y divide-slate-200/70 md:hidden dark:divide-slate-800/70">
@@ -460,10 +489,11 @@ export function EmployeesPage({
                     <div className="mt-1 text-xs text-slate-500">
                       {emp.local} · {emp.unidad_negocio} ({emp.rol})
                     </div>
+                    <div className="mt-2"><LegajoStatus row={qualityById.get(emp.id)} excluded={excludedIds.has(emp.id)} available={!!quality.data}/></div>
                   </div>
                   <div className="shrink-0 text-right">
                     <div className="font-mono text-xs font-bold text-slate-900 dark:text-white">
-                      {formatARS(emp.mensual_ars)}
+                      {formatARS(emp.costo_laboral?.bruto??emp.mensual_ars)}
                     </div>
                     <Badge variant="success" className="mt-1 text-[10px]">
                       {emp.dias_vacaciones_lct ?? '—'}d LCT
@@ -482,6 +512,7 @@ export function EmployeesPage({
                 <th className="px-4 py-3">Trabajador</th>
                 <th className="px-4 py-3">Sucursal / Razón</th>
                 <th className="px-4 py-3">Unidad / Puesto</th>
+                <th className="px-4 py-3">Legajo</th>
                 <th className="px-4 py-3">Antigüedad</th>
                 <th className="px-4 py-3">Vac. LCT</th>
                 <th className="px-4 py-3 text-right">Mensual Ref.</th>
@@ -491,7 +522,7 @@ export function EmployeesPage({
               {loading
                 ? Array.from({ length: 8 }).map((_, i) => (
                     <tr key={i}>
-                      <td colSpan={7} className="px-4 py-3">
+                      <td colSpan={8} className="px-4 py-3">
                         <Skeleton className="h-8 w-full" />
                       </td>
                     </tr>
@@ -531,6 +562,10 @@ export function EmployeesPage({
                         <Badge variant="outline">{emp.unidad_negocio}</Badge>
                         <div className="mt-1 text-xs text-slate-500">{emp.rol}</div>
                       </td>
+                      <td className="px-4 py-3 min-w-[140px]">
+                        <LegajoStatus row={qualityById.get(emp.id)} excluded={excludedIds.has(emp.id)} available={!!quality.data}/>
+                        <p className="mt-1 text-xs text-slate-500">{qualityById.get(emp.id)?.pendientes.slice(0,2).map(i=>i.detalle).join(' · ')}</p>
+                      </td>
                       <td className="px-4 py-3 font-mono text-xs text-slate-700 dark:text-slate-300">
                         {emp.antiguedad_texto}
                       </td>
@@ -538,7 +573,7 @@ export function EmployeesPage({
                         <Badge variant="success">{emp.dias_vacaciones_lct ?? '—'} días</Badge>
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums text-slate-900 dark:text-white">
-                        {formatARS(emp.mensual_ars)}
+                        {formatARS(emp.costo_laboral?.bruto??emp.mensual_ars)}
                       </td>
                     </tr>
                   ))}
@@ -579,6 +614,12 @@ export function EmployeesPage({
               </Badge>
             </div>
 
+            {qualityById.get(selected.id)&&<Card className="p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">Estado del legajo</h3><LegajoStatus row={qualityById.get(selected.id)} available={!!quality.data}/></div>
+              {qualityById.get(selected.id)?.sin_verificar_documentos&&<p className="text-xs text-amber-600">Documentación sin verificar.</p>}
+              {[...qualityById.get(selected.id)!.pendientes,...qualityById.get(selected.id)!.alertas].map((issue,i)=><button key={i} type="button" onClick={()=>setActiveTab(issue.tab)} className="block text-left text-xs text-blue-600 dark:text-blue-400 hover:underline">{issue.detalle} →</button>)}
+              {qualityById.get(selected.id)?.estado==='completo'&&!qualityById.get(selected.id)?.alertas.length&&<p className="text-xs text-emerald-600">Sin observaciones según el control administrativo.</p>}
+            </Card>}
             {/* Tabs horizontales */}
             <div className="flex flex-nowrap gap-1.5 overflow-x-auto border-b border-slate-200 pb-3 dark:border-slate-800">
               {TABS.map((t) => {
@@ -972,7 +1013,7 @@ export function EmployeesPage({
                         });
                         toast.success('Perfil completo actualizado en el legajo');
                         load();
-                        onDataChanged?.();
+                        refreshQuality();
                       } catch (err: any) {
                         toast.error(err.message || 'No se pudo guardar el perfil completo');
                       } finally {
@@ -1133,6 +1174,22 @@ export function EmployeesPage({
                       </div>
                     </div>
                     <div className="grid gap-3 sm:grid-cols-2">
+<label className="text-xs text-slate-500">Sueldo semanal explícito (ARS)
+                      <Input className="mt-1 w-full" type="number" min="0" step="0.01" value={profileForm.semanal_ars} onChange={e=>setProfileForm({...profileForm,semanal_ars:e.target.value})} placeholder="Vacío: semanal Excel o mensual / 4"/>
+                    </label>
+                    <label className="text-xs text-slate-500">Frecuencia de pago
+                      <Select className="mt-1 w-full" value={profileForm.frecuencia_pago} onChange={e=>setProfileForm({...profileForm,frecuencia_pago:e.target.value})}>
+                        <option value="heredar">Según sucursal</option><option value="semanal">Semanal</option><option value="mensual">Mensual fijo</option>
+                      </Select>
+                    </label>
+                    </div>
+                    <label className="block text-xs text-slate-500">Plazo de ahorro vacacional
+                      <Select className="mt-1 w-full" value={profileForm.meses_ahorro_vacaciones} onChange={e=>setProfileForm({...profileForm,meses_ahorro_vacaciones:e.target.value})}>
+                        {Array.from({length:12},(_,i)=>i+1).map(n=><option key={n} value={String(n)}>{n} {n===1?'mes':'meses'}</option>)}
+                      </Select>
+                      <span className="mt-1 block">Distribuye la meta de caja; no modifica las vacaciones asignadas ni las metas históricas ya registradas.</span>
+                    </label>
+                    <div className="grid gap-3 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block text-[11px] font-medium text-slate-500">
                           Salario en Recibo / En Blanco (ARS)
@@ -1216,6 +1273,9 @@ export function EmployeesPage({
                           rol: profileForm.rol,
                           fecha_ingreso: profileForm.fecha_ingreso || null,
                           mensual_ars: profileForm.mensual_ars,
+                          ...(profileForm.semanal_ars!==''?{semanal_ars:profileForm.semanal_ars}:selected.semanal_ars!=null?{semanal_ars:0}:{}),
+                          frecuencia_pago:profileForm.frecuencia_pago,
+                          meses_ahorro_vacaciones:Number(profileForm.meses_ahorro_vacaciones),
                           situacion_registral: profileForm.situacion_registral,
                           modalidad_contratacion: profileForm.modalidad_contratacion,
                           salario_recibo_ars: profileForm.salario_recibo_ars,
@@ -1224,9 +1284,9 @@ export function EmployeesPage({
                           estado_validacion: profileForm.estado_validacion,
                           rol_usuario: filters.role,
                         });
-                        toast.success('Datos laborales y situación registral guardados en Azure SQL');
+                        toast.success('Datos laborales y situación registral guardados');
                         load();
-                        onDataChanged?.();
+                        refreshQuality();
                       } catch (err: any) {
                         toast.error(err.message || 'Error al guardar datos laborales');
                       } finally {
@@ -1274,32 +1334,7 @@ export function EmployeesPage({
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-900/60">
-                  <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
-                    <FileText className="h-4 w-4 text-blue-500" /> Resumen Remuneración & Costo Laboral
-                  </div>
-                  <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                    <div className="text-slate-500">Mensual Referencia:</div>
-                    <div className="text-right font-mono font-semibold">{formatARS(selected.mensual_ars)}</div>
-                    <div className="text-slate-500">Costo mensual estimado:</div>
-                    <div className="text-right font-mono font-bold text-blue-600 dark:text-blue-400">
-                      {formatARS(selected.costo_laboral.costo_total_mensual)}
-                    </div>
-                    <div className="text-slate-500">Empleador de cálculo:</div>
-                    <div className="text-right">{selected.costo_laboral.empleador_calculo || 'Sin identificar'}</div>
-                    <div className="text-slate-500">Tasa patronal / ART:</div>
-                    <div className="text-right">{selected.costo_laboral.patronal_pct ?? '—'}% / {selected.costo_laboral.art_pct == null ? 'Sin informar' : selected.costo_laboral.art_pct + '%'}</div>
-                    <div className="text-slate-500">Factor base / con plus:</div>
-                    <div className="text-right font-mono">{selected.costo_laboral.factor_base?.toFixed(4) ?? '—'} / {selected.costo_laboral.factor_total?.toFixed(4) ?? '—'}</div>
-                    <div className="text-slate-500">Provisión SAC (8,33%):</div>
-                    <div className="text-right">{formatARS(selected.costo_laboral.provision_sac)}</div>
-                    <div className="text-slate-500">Provisión cargas patronales:</div>
-                    <div className="text-right">{formatARS(selected.costo_laboral.provision_cargas_sociales)}</div>
-                    <div className="text-slate-500">Provisión plus vacacional:</div>
-                    <div className="text-right">{formatARS(selected.costo_laboral.provision_plus_vacacional)}</div>
-                    <div className="col-span-2 text-amber-600 dark:text-amber-400">Estimación sobre referencia salarial, no liquidación fiscal. {selected.costo_laboral.advertencias?.join(' · ')}</div>
-                  </div>
-                </div>
+                <EmployeeLaborSummary employee={selected}/>
 
                 <div className="flex justify-end">
                   <Button onClick={() => handleSave(false)} disabled={saving}>

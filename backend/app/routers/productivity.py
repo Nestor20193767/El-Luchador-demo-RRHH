@@ -17,6 +17,8 @@ from app.lct import feriados_argentina, hoy_ar
 from app.routers.rrhh import filter_employees, get_all_employees, store
 
 router = APIRouter(prefix="/api/v1/productivity", tags=["Productividad, Ausentismo y Horas Extra"])
+from app.routers.overtime_planning import router as planned_overtime_router, protect_legacy_status, protect_legacy_direct
+router.include_router(planned_overtime_router)
 
 HORAS_MENSUALES_BASE = 200.0  # Referencia LCT Argentina (48h semanales ~ 200h/mes)
 
@@ -300,6 +302,7 @@ def list_overtime(
 @router.post("/overtime")
 def create_overtime(payload: OvertimeCreate):
     _ensure_tables()
+    protect_legacy_direct(payload.aprobar_directo)
     emps = get_all_employees()
     emp = next((e for e in emps if e["id"] == payload.employee_id), None)
     if not emp:
@@ -350,6 +353,7 @@ def create_overtime(payload: OvertimeCreate):
 @router.patch("/overtime/{item_id}")
 def update_overtime_status(item_id: int, payload: OvertimeAction):
     _ensure_tables()
+    protect_legacy_status(item_id,payload.estado)
     if payload.estado not in ("Aprobada", "Rechazada", "Pendiente"):
         raise HTTPException(status_code=400, detail="Estado inválido.")
     db = SessionLocal()
@@ -368,10 +372,12 @@ def update_overtime_status(item_id: int, payload: OvertimeAction):
 def productivity_summary(
     razon_social: Optional[str] = None,
     local: Optional[str] = None,
+    unidad: Optional[str] = None,
+    solo_reales: bool = False,
 ):
     """Resumen Macro + Micro de Productividad Laboral (Horas Extra LCT + Ausentismo en ARS) y tendencia mensual."""
     _ensure_tables()
-    emps = filter_employees(get_all_employees(), razon_social, local)
+    emps = filter_employees(get_all_employees(), razon_social, local, unidad)
     emp_map = {e["id"]: e for e in emps}
     filtered_ids = set(emp_map.keys())
     masa_mensual = round(sum(float(e.get("mensual_ars") or 0.0) for e in emps), 2)
@@ -381,7 +387,7 @@ def productivity_summary(
         q_abs = db.query(AusentismoEventoSQL)
         abs_rows = (
             q_abs.filter(AusentismoEventoSQL.es_simulacion == 0).all()
-            if q_abs.filter(AusentismoEventoSQL.es_simulacion == 0).count() > 0
+            if solo_reales or q_abs.filter(AusentismoEventoSQL.es_simulacion == 0).count() > 0
             else q_abs.all()
         )
         ot_rows = db.query(HoraExtraSQL).all()
@@ -502,6 +508,8 @@ def productivity_summary(
         costo_prom_he = round(total_ot_cost / total_ot_hours, 2) if total_ot_hours > 0 else 0.0
 
         return {
+            "registros_ausentismo": sum(1 for r in abs_rows if r.employee_id in filtered_ids),
+            "registros_horas_extra": sum(1 for r in ot_rows if r.employee_id in filtered_ids and r.estado == "Aprobada"),
             "macro": {
                 "masa_salarial_mensual": masa_mensual,
                 "horas_ausentismo_total": round(total_abs_hours, 2),

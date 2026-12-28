@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import type { GlobalFilters } from '../types/rrhh';
 import type { MovementKind, TrackingConcept, TrackingItem, TrackingResponse } from '../types/provisionTracking';
 import { Badge, Button, Card, InfoTip, Input, Select } from './ui/primitives';
+import { FinancialFundingReview } from './FinancialFundingReview';
 
 const concepts: Record<TrackingConcept, string> = {
   sac:'Aguinaldo (SAC)', cargas_sociales:'Contribuciones patronales',
@@ -43,17 +44,16 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
   const [reverseRequest,setReverseRequest]=useState<{original:string;id:string;nota:string}|null>(null);
   const [deadline,setDeadline]=useState('');
   const [tab,setTab]=useState<'dia'|'semana'|'movimientos'>('dia');
-  const [sacDates,setSacDates]=useState<{year:number;junio:string;diciembre:string;pendiente_enero:boolean;mp_accounts:Record<string,string>}|null>(null);
+  const [sacDates,setSacDates]=useState<{year:number;junio:string;diciembre:string;pendiente_enero:boolean}|null>(null);
   const [savingSac,setSavingSac]=useState(false);
 
   useEffect(()=>{
     api.getSacDates().then(r=>{
       setSacDates({
         year:r.year,
-        junio:r.current?.junio||`${r.year}-06-18`,
+        junio:r.current?.junio||`${r.year}-06-30`,
         diciembre:r.current?.diciembre||`${r.year}-12-18`,
         pendiente_enero:Boolean(r.pendiente_enero),
-        mp_accounts:r.mp_accounts||{},
       });
     }).catch(()=>{});
   },[]);
@@ -121,19 +121,41 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
   return <div className="space-y-4">
     <Card className="p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h2 className="flex items-center gap-2 text-lg font-bold"><Wallet className="h-5 w-5 text-blue-500"/> Seguimiento del ahorro & Reservas Mercado Pago</h2>
-          <p className="text-sm text-slate-500">Metas de provisión por sucursal, fechas oficiales del SAC y movimientos registrados en ARS.</p></div>
-        <Badge variant="primary">Azure SQL · Guía Reservas Mercado Pago</Badge>
+        <div><h2 className="flex items-center gap-2 text-lg font-bold"><Wallet className="h-5 w-5 text-blue-500"/> Seguimiento del ahorro</h2>
+          <p className="text-sm text-slate-500">Registrá lo que efectivamente separás y consultá cuánto falta para cada compromiso.</p></div>
+        <Badge variant="outline">Registro manual · SQL</Badge>
+      </div>
+      <div className="mt-4 rounded-xl border border-blue-500/30 bg-blue-500/[0.05] p-4">
+        <h3 className="font-bold">Cómo usar el seguimiento de ahorro</h3>
+        <p className="mt-1 text-sm text-slate-500">Las provisiones indican cuánto deberías reunir. Aquí llevás el control de cuánto separaste realmente, sin mover dinero desde la plataforma.</p>
+        <ol className="mt-3 grid gap-3 sm:grid-cols-2">
+          {[
+            ['1. Elegí qué vas a ahorrar','Seleccioná el mes, la sucursal y el concepto. Por ejemplo: Entrada → Aguinaldo. En el resumen, pulsá Ver detalle.'],
+            ['2. Fijá la meta mensual','Revisá el importe de referencia y elegí hasta qué día querés reunirlo. Pulsá Fijar meta mensual: el sistema reparte esa meta entre los días desde el 1 hasta el límite elegido.'],
+            ['3. Registrá el dinero separado','Cada día, consultá Por ahorrar hoy. Si separaste dinero, prepará el registro o ingresá el importe real en Registrar movimiento → Ahorro registrado. Confirmá y se guarda en SQL.'],
+            ['4. Consultá y cerrá el ciclo','Revisá el saldo registrado y el faltante acumulado. Cuando pagues con la reserva, registrá Pago con reserva. Al fin del mes patronal o semestre SAC podés cerrar el ciclo para conservar su historial.'],
+          ].map(([title,detail])=><li key={title} className="rounded-lg border border-slate-200 bg-white/70 p-3 dark:border-slate-700 dark:bg-slate-900/60"><p className="text-sm font-semibold">{title}</p><p className="mt-1 text-xs leading-relaxed text-slate-500">{detail}</p></li>)}
+        </ol>
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer font-semibold text-blue-600 dark:text-blue-300">Ver ejemplo y significado de los importes</summary>
+          <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">Ejemplo ilustrativo: fijás una meta de $300.000 en un mes de 30 días con límite el día 30. La meta diaria es $10.000; si el día 1 solo separaste $6.000, al iniciar el día 2 faltan $14.000 ($10.000 del día más $4.000 anteriores). Registrá únicamente el dinero real que hayas separado.</p>
+          <dl className="mt-2 space-y-2 text-xs text-slate-600 dark:text-slate-300">
+            <div><dt className="font-semibold">Meta del mes</dt><dd>Cuánto decidiste guardar en ese mes; no es el dinero que ya tenés.</dd></div>
+            <div><dt className="font-semibold">Saldo reservado</dt><dd>Ahorros registrados menos pagos y retiros, incluyendo saldo anterior que siga disponible.</dd></div>
+            <div><dt className="font-semibold">Faltante acumulado / Por ahorrar hoy</dt><dd>Cuánto falta para cumplir las metas fijadas hasta el día de corte. Si no fijaste una meta, todavía no se calcula un faltante.</dd></div>
+            <div><dt className="font-semibold">Pago con reserva</dt><dd>Dinero utilizado para pagar el concepto; disminuye el saldo disponible. Un retiro es dinero que salió sin pagar el concepto.</dd></div>
+          </dl>
+        </details>
       </div>
       {sacDates&&(
         <div className="mt-4 rounded-xl border border-blue-500/25 bg-blue-500/[0.04] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-bold text-slate-900 dark:text-white">
-                Fechas Oficiales de Pago SAC {sacDates.year} (Junio y Diciembre)
+                Fechas previstas de pago SAC {sacDates.year} (Junio y Diciembre)
               </div>
               <div className="text-[11px] text-slate-500">
-                Definidas por el Estado cada año. Al cambiar cualquier salario en Legajos, el sistema alerta el nuevo monto diario para Mercado Pago.
+                Confirmá las fechas de planificación de cada cuota. No se ejecutan pagos ni se consulta ninguna cuenta bancaria.
               </div>
             </div>
             {sacDates.pendiente_enero&&<Badge variant="warning">Pendiente de enero: cargar fechas SAC</Badge>}
@@ -155,7 +177,8 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
                 try{
                   const r=await api.saveSacDates({year:sacDates.year,junio:sacDates.junio,diciembre:sacDates.diciembre});
                   setSacDates({...sacDates,pendiente_enero:Boolean(r.pendiente_enero)});
-                  toast.success(`Fechas oficiales del SAC ${sacDates.year} guardadas en Azure SQL`);
+                  toast.success(`Fechas previstas del SAC ${sacDates.year} guardadas`);
+                  refresh();
                 }catch(e:any){toast.error(e.message||'Error al guardar fechas SAC');}
                 finally{setSavingSac(false);}
               }}
@@ -167,7 +190,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
       )}
       <div className="mt-4 flex flex-wrap items-end gap-3">
         <label className="text-xs text-slate-500">Mes<Input className="mt-1 block" type="month" min="2000-01" max={(data?.hoy||todayAR()).slice(0,7)} value={month} disabled={busy} onChange={e=>{if(e.target.value){setMonth(e.target.value);resetMovement();}}}/></label>
-        <label className="text-xs text-slate-500">Razón social operativa<Select className="mt-1 block" value={company} disabled={busy} onChange={e=>{setCompany(e.target.value);setScope('Todas');}}>
+        <label className="text-xs text-slate-500">Razón social operativa<Select className="mt-1 block" value={company} disabled={busy} onChange={e=>{setCompany(e.target.value);setScope('Todas');if(e.target.value!=='Todas'&&owner[branch]!==e.target.value)choose(branches.find(b=>owner[b]===e.target.value)||branches[0],concept);}}>
           <option value="Todas">Todas</option><option>Misión</option><option>Il Comendatori</option></Select></label>
         <label className="text-xs text-slate-500">Resumen por sucursal<Select className="mt-1 block" value={scope} disabled={busy} onChange={e=>{setScope(e.target.value);if(e.target.value!=='Todas')choose(e.target.value,concept);}}>
           <option value="Todas">Todas</option>{branches.filter(b=>company==='Todas'||owner[b]===company).map(b=><option key={b}>{b}</option>)}</Select></label>
@@ -184,7 +207,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
           Resumen consolidado por concepto
           <InfoTip
             title="Cómo funciona el Seguimiento de Ahorro"
-            text="Cada concepto se sigue por separado (Aguinaldo SAC, Contribuciones patronales, Vacaciones y ART). Si fijás una meta mensual de SAC en una sucursal y cargás lo que apartás en Mercado Pago, el sistema calcula automáticamente cuánto te falta hasta la fecha límite."
+            text="Cada concepto se sigue por separado (Aguinaldo SAC, Contribuciones patronales, Vacaciones y ART). Si fijás una meta mensual de SAC en una sucursal y registrás lo que realmente apartaste, el sistema calcula automáticamente cuánto te falta hasta la fecha límite."
             align="left"
             position="bottom"
           />
@@ -209,7 +232,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
             </div>
             <p className="mt-2 flex items-center gap-1 text-xs text-slate-500">
               Por ahorrar al corte (metas fijadas)
-              <InfoTip title={`Por ahorrar · ${b}`} text="Monto restante a depositar según las metas que ya fijaste para esta sucursal. Si no fijaste meta todavía, hacé clic en 'Ver detalle' en la tabla de abajo." align="right"/>
+              <InfoTip title={`Por ahorrar · ${b}`} text="Monto restante a separar según las metas que ya fijaste para esta sucursal. Si no fijaste meta todavía, hacé clic en 'Ver detalle' en la tabla de abajo." align="right"/>
             </p>
             <p className="text-lg font-bold text-blue-600 dark:text-blue-400"><Money value={total(rows,'sugerido_restante')}/></p>
             <p className="mt-1 text-xs text-slate-500">Saldo registrado: {cash(total(rows,'saldo_reserva'))}</p>
@@ -223,18 +246,18 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
             <td className={td}>{r.local}</td><td className={td}>{concepts[r.concepto]}</td>
             <td className={td}>{r.objetivo?<Money value={r.meta_mes}/>:<Badge variant="warning">Sin fijar</Badge>}</td>
             <td className={td}><Money value={r.saldo_reserva}/></td><td className={td}><Money value={r.pendiente}/></td>
-            <td className={td}><Button variant="outline" size="sm" disabled={busy} onClick={()=>choose(r.local,r.concepto)}>Ver detalle</Button></td>
+            <td className={td}><Button variant="outline" size="sm" disabled={busy} onClick={()=>{choose(r.local,r.concepto);document.getElementById('detalle-ahorro')?.scrollIntoView({behavior:'smooth',block:'start'});}}>Ver detalle</Button></td>
           </tr>)}</tbody>
         </table></div>
       </Card>
       <Card className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div id="detalle-ahorro" className="scroll-mt-24 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="flex items-center gap-2 font-bold">
               <CalendarDays className="h-4 w-4 text-blue-500"/> Detalle de provisión · {branch} · {concepts[concept]}
               <InfoTip
                 title="Detalle diario de tu reserva"
-                text="Elegí la sucursal y el concepto con los botones de abajo. La tarjeta verde te dice exactamente cuánto te falta depositar HOY en Mercado Pago para ir al día."
+                text="Elegí la sucursal y el concepto con los botones de abajo. La tarjeta verde indica cuánto falta registrar como ahorro hoy para ir al día."
                 align="left"
                 position="bottom"
               />
@@ -295,13 +318,14 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
           </div>
         </div>
 
+        {!selected.objetivo&&<div className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300"><b>Primer paso:</b> fijá la meta mensual en el recuadro de abajo. Hasta entonces no hay una cuota diaria ni faltante calculado.</div>}
         {/* Hero de Acción del Día (3 tarjetas protagonistas) */}
         {(() => {
           const pct = selected.meta_mes && selected.meta_mes > 0
             ? Math.min(100, Math.max(0, Math.round((selected.saldo_reserva / selected.meta_mes) * 100)))
             : 0;
           const faltaHoy = selected.sugerido_restante ?? 0;
-          const alDia = (selected.pendiente ?? 0) <= 0 && selected.objetivo != null;
+          const alDia = selected.pendiente != null && selected.pendiente <= 0 && selected.objetivo != null;
           return (
             <div className="mt-4 grid gap-3 lg:grid-cols-3">
               <div className="rounded-2xl border border-emerald-500/40 bg-emerald-500/[0.08] p-4">
@@ -311,7 +335,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
                   </span>
                   <InfoTip
                     title="Ahorro sugerido para hoy"
-                    text="Es el monto exacto que falta separar hoy en Mercado Pago para ir al día con la meta mensual fijada (descuenta lo que ya cargaste hoy)."
+                    text="Cuánto falta separar para alcanzar la meta acumulada al corte, incluyendo atrasos y descontando aportes registrados. No es una consulta bancaria."
                     align="left"
                   />
                 </div>
@@ -328,13 +352,15 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
                       variant="primary"
                       onClick={()=>{
                         setKind('ahorro');
+                        setRequestId('');
                         setMovementDate(data.corte);
                         setAmount((faltaHoy / 100).toFixed(2).replace('.', ','));
                         setNote(`Ahorro diario ${concepts[concept]} ${branch} (${dateAR(data.corte)})`);
-                        toast.info('Importe sugerido pre-cargado en el formulario de movimiento abajo.');
+                        toast.info('Importe sugerido preparado. Confirmá solo lo que realmente separaste.');
+                        document.getElementById('registrar-ahorro')?.scrollIntoView({behavior:'smooth',block:'start'});
                       }}
                     >
-                      <Plus className="h-3.5 w-3.5"/> Cargar ahorro de hoy
+                      <Plus className="h-3.5 w-3.5"/> Preparar registro de ahorro
                     </Button>
                   )}
                 </div>
@@ -346,8 +372,8 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
                     Saldo acumulado en reserva
                   </span>
                   <InfoTip
-                    title="Saldo real registrado"
-                    text="Suma de ahorros registrados menos pagos y retiros cargados en esta reserva. La barra muestra el avance respecto a la meta mensual."
+                    title="Saldo registrado manualmente"
+                    text="Suma de ahorros registrados menos pagos y retiros cargados en esta reserva. La barra compara el saldo disponible con la meta mensual; puede incluir saldo anterior."
                     align="center"
                   />
                 </div>
@@ -389,6 +415,8 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
           );
         })()}
 
+        <FinancialFundingReview key={selected.local+'|'+selected.concepto+'|'+data.corte} item={selected} cutoff={data.corte} canReconcile={data.modo==='sqlite_local_manual'} onSaved={refresh}/>
+
         {/* Métricas secundarias con InfoTip */}
         <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
           {[
@@ -419,7 +447,8 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
           </div>
           <p className="mt-2 text-xs text-slate-500">La meta mensual se reparte del día 1 hasta la fecha límite elegida, incluyendo fines de semana. Después siguen pendientes los importes no reservados. {concept==='sac'&&month.endsWith('-12')?'Se propone el 18 de diciembre según el ejemplo de Cecilia; es una fecha de planificación editable, no una fecha legal confirmada.':''}</p>
           <p className="mt-2 text-xs text-slate-500">Referencia vigente: {selected.referencia.con_base}/{selected.referencia.trabajadores} empleados con base · {selected.referencia.sin_salario} sin salario · {selected.referencia.sin_empleador} sin empleador · {selected.referencia.sin_dias_vacaciones} sin días de vacaciones · {selected.referencia.sin_art} sin ART.</p>
-          {selected.objetivo&&<p className="mt-2 text-xs text-slate-500">Base fijada: {Object.entries(selected.objetivo.base.tasas).map(([entity,r])=>entity+' '+r.patronal_pct+'% (ART '+(r.art_pct??'sin informar')+(r.art_pct==null?'':'%')+')').join(' · ')}. SAC 1/12 (8,33%).</p>}
+          <p className="mt-1 text-xs text-slate-500">{selected.referencia.con_base_remunerativa??0} con base patronal remunerativa declarada · {selected.referencia.con_bruto_sin_desglose??0} con bruto sin desglose · {selected.referencia.con_base_total_provisional??0} con sueldo total provisional. Las metas ya fijadas solo cambian mediante revisión confirmada.</p>
+          {selected.objetivo&&<p className="mt-2 text-xs text-slate-500">Base fijada: {Object.entries(selected.objetivo.base.tasas).map(([entity,r])=>entity+' '+r.patronal_pct+'% (ART '+(r.art_pct??'sin informar')+(r.art_pct==null?'':'%')+')').join(' · ')}. El método del SAC queda guardado en la versión capturada. Las metas anteriores mantienen su base original hasta que se revisen y confirmen.</p>}
           {selected.referencia.sin_base>0&&<p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Proyección parcial: no se inventan importes de trabajadores sin base.</p>}
           {selected.versiones.length>0&&<details className="mt-3 text-xs">
             <summary className="cursor-pointer font-semibold text-slate-600 dark:text-slate-300">Historial de versiones ({selected.versiones.length})</summary>
@@ -428,17 +457,17 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
         </div>
         <div className="mt-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
           <div className="flex flex-wrap justify-between gap-2"><h4 className="font-semibold">Ciclo de control: {dateAR(selected.ciclo.inicio)} – {dateAR(selected.ciclo.fin)}</h4>
-            <span className="text-xs text-slate-500">{concept==='sac'?'Semestral':concept==='vacaciones_liquidez'?'Año de ahorro octubre–septiembre':'Mensual'}</span></div>
+            <span className="text-xs text-slate-500">{concept==='sac'?'Semestral':concept==='vacaciones_liquidez'?'Control anual octubre–septiembre':'Mensual'}</span></div>
           <div className="mt-2 grid gap-2 text-sm sm:grid-cols-3"><p>Meta fijada al corte: <b>{cash(selected.ciclo.meta_al_corte)}</b></p><p>Aporte neto del ciclo: <b>{cash(selected.ciclo.aporte_neto)}</b></p><p>Pagos del ciclo: <b>{cash(selected.ciclo.pagos)}</b></p></div>
           <p className="mt-2 text-xs text-slate-500">El ciclo es un agrupamiento presupuestario. Al cambiar de mes o ciclo, el saldo y los faltantes anteriores no se reinician.</p>
           {!!selected.ciclo.meses_sin_objetivo.length&&<p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Meses del ciclo sin meta fijada: {selected.ciclo.meses_sin_objetivo.join(', ')}. No se presume ahorro ni deuda en esos meses.</p>}
           {!!selected.meses_sin_objetivo.length&&<p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Huecos en el seguimiento: {selected.meses_sin_objetivo.join(', ')}.</p>}
         </div>
-        {concept==='vacaciones_liquidez'&&<p className="mt-3 text-xs text-slate-500">La reserva usa el pago vacacional bruto completo / 12 como objetivo de liquidez; no se suma además el plus ni se interpreta como costo laboral adicional.</p>}
-        {concept==='cargas_sociales'&&<p className="mt-3 text-xs text-slate-500">Se usa la provisión patronal vigente sobre salario, SAC y plus disponible. ART se sigue por separado. Las tasas deben validarse con el contador.</p>}
+        {concept==='vacaciones_liquidez'&&<p className="mt-3 text-xs text-slate-500">La referencia de caja usa el sueldo habitual por días de vacaciones, dividido por el plazo configurado en cada legajo. La meta diaria se distribuye por los días reales del mes o hasta la fecha límite registrada. No es liquidación legal ni costo adicional.</p>}
+        {concept==='cargas_sociales'&&<p className="mt-3 text-xs text-slate-500">La meta vigente excluye el desembolso patronal previsto del personal identificado no registrado sin base de recibo. Para los demás se usa la tasa vigente sobre base remunerativa declarada o provisional. Las metas capturadas y movimientos anteriores se conservan. ART se sigue por separado. Validar F.931 y tasas con el contador.</p>}
       </Card>
       <Card className="p-5">
-        <h3 className="flex items-center gap-2 font-bold"><Plus className="h-4 w-4 text-blue-500"/> Registrar movimiento · {branch} · {concepts[concept]}</h3>
+        <h3 id="registrar-ahorro" className="scroll-mt-24 flex items-center gap-2 font-bold"><Plus className="h-4 w-4 text-blue-500"/> Registrar movimiento · {branch} · {concepts[concept]}</h3>
         <p className="mt-1 text-xs text-slate-500">Registra solo importes efectivamente separados, pagados desde esa reserva o retirados de ella. Para un saldo inicial real, usa Ahorro registrado con una nota explicativa. No se ejecutan transferencias.</p>
         <form onSubmit={saveMovement} className="mt-3 grid items-end gap-3 sm:grid-cols-2 xl:grid-cols-5">
           <label className="text-xs text-slate-500">Tipo<Select className="mt-1 w-full" value={kind} disabled={busy} onChange={e=>{setKind(e.target.value as MovementKind);setRequestId('');}}>

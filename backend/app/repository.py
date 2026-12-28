@@ -202,6 +202,7 @@ class ExcelEmployeeRepository(EmployeeRepository):
                     "mensual_ars": mensual,
                     "mensual_real_ars": mensual_real,
                     "semanal_real_ars": semanal_real,
+                    "semanal_excel_ars": _to_float(r["Semanal"]),
                     "aguinaldo_junio": aguinaldo_jun,
                     "aguinaldo_diciembre": aguinaldo_dic,
                     "costo_laboral": costo,

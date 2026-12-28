@@ -64,6 +64,32 @@ class EventoHistorialCreate(BaseModel):
     rol: str = "Gerente de Recursos Humanos"
 
 
+@router.get("/legajo-quality/summary")
+def get_legajo_quality(razon_social: Optional[str] = None, local: Optional[str] = None, unidad: Optional[str] = None):
+    from app.legajo_quality import build_quality
+    _ensure_legajo_tables()
+    employees = rrhh.get_all_employees()
+    selected = rrhh.filter_employees(employees, razon_social, local, unidad)
+    today = hoy_ar()
+    controls = attachments = None
+    try:
+        warning = int(rrhh.get_labor_params_settings().get("alerta_vencimiento_dias") or 30)
+        controls = document_snapshot(selected, today, warning, anonymize=True)
+    except Exception:
+        # A failed read must not appear as zero pending documents.
+        pass
+    try:
+        db = SessionLocal()
+        try:
+            attachments = [{"employee_id": eid, "categoria": cat}
+                           for eid, cat in db.query(LegajoDocumentoSQL.employee_id, LegajoDocumentoSQL.categoria).all()]
+        finally:
+            db.close()
+    except Exception:
+        pass
+    return build_quality(employees, selected, today, controls, attachments)
+
+
 @router.get("/{emp_id}/documents")
 def list_employee_documents(emp_id: str):
     _ensure_legajo_tables()

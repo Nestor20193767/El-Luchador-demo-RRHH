@@ -3,7 +3,6 @@ extraídas de Contexto/El_Luchador_Horarios_Semanales_Por_Sucursal.xlsx."""
 from __future__ import annotations
 
 from typing import Any
-from app.lct import norm
 
 # Dotación mínima por Sucursal × Área (editable desde Configuración y persistida en Azure SQL)
 DEFAULT_BRANCH_RULES: dict[str, dict[str, Any]] = {
@@ -105,8 +104,5 @@ WEEKLY_TEMPLATE_BY_WORKER: dict[str, list[str]] = {
 
 
 def lookup_worker_template(nombre: str) -> list[str] | None:
-    n = norm(nombre)
-    for k, sched in WEEKLY_TEMPLATE_BY_WORKER.items():
-        if k == n or k in n or n in k:
-            return sched
-    return None
+    from app.planner_roster import unique_name_match
+    return unique_name_match(nombre, WEEKLY_TEMPLATE_BY_WORKER)
