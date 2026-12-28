@@ -7,6 +7,8 @@ export type SacMonth = {
 export type SacBudgetEmployee = {
   employee_id:string; nombre:string; local:string; razon_social:string; anio:number; semestre:number;
   fijo_ars:number|null; fuente_fijo:string; dinamico_ars:number|null;
+  ahorro_ars:number|null; ahorro_base_habitual_ars:number|null; ahorro_extra_max_ars:number;
+  ahorro_base_ars:number|null; ahorro_mensual_ars:number|null; ahorro_diario_ars:number|null; ahorro_semanal_ars:number|null;
   mayor_proyectado_ars:number|null; mayor_registrado_ars:number|null; mes_mayor:string|null;
   fijo_mensual_ars:number|null; dinamico_mensual_ars:number|null;
   fijo_diario_ars:number|null; dinamico_diario_ars:number|null;

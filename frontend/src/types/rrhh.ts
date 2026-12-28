@@ -34,6 +34,18 @@ export interface CostoLaboral {
   provision_art?: number | null;
   provision_plus_vacacional?: number | null;
   provision_vacaciones_liquidez?: number | null;
+  vacation_cash_plan?: {
+    base_ars:number|null;
+    frecuencia:'semanal'|'mensual';
+    divisor_base:number;
+    fuente_importe:string;
+    dias_vacaciones:number|null;
+    meses_ahorro:number;
+    dias_mes:number;
+    objetivo_ars:number|null;
+    mensual_ars:number|null;
+    diario_ars:number|null;
+  };
   dias_vacaciones_referencia?: number | null;
   reserva_adicional_mensual?: number | null;
   advertencias?: string[];
@@ -44,6 +56,8 @@ export interface CostoLaboral {
   remunerativo_declarado_ars?: number | null;
   fuente_base_sac?: string;
   fuente_base_patronal?: string;
+  patronal_excluida_caja?: boolean;
+  fuente_exclusion_patronal?: 'registral_confirmada'|'padron_excel_provisional'|null;
   periodo_base_declarada?: string | null;
   sac_nr_historico_2026_s2_ars?: number | null;
   fecha_base_antiguedad?: string | null;
@@ -96,6 +110,7 @@ export interface Employee {
   semanal_excel_ars?: number | null;
   semanal_ars?:number|null;
   frecuencia_pago?:'heredar'|'semanal'|'mensual';
+  meses_ahorro_vacaciones?:number;
   aguinaldo_junio: number | null;
   aguinaldo_diciembre: number | null;
   costo_laboral: CostoLaboral;
@@ -137,6 +152,9 @@ export interface KpiResponse {
     razon_social: string;
     headcount: number;
     masa_mensual: number;
+    sueldos_con_base?:number;
+    salario_promedio_mensual?:number|null;
+    masa_salarial_pct?:number|null;
     costo_total_mensual: number;
     provision_sac_mensual?: number;
     provision_sac_semestral?:number;
@@ -302,7 +320,25 @@ export type LaborRates = Record<string, { patronal_pct: number; art_pct: number 
 export type ProvisionPeriod = 'diario' | 'semanal' | 'mensual';
 export type ProvisionKey = 'sac' | 'cargas_sociales' | 'art' | 'plus_vacacional' | 'vacaciones_liquidez' | 'reserva_adicional';
 export type Provisions = Record<ProvisionKey, Record<ProvisionPeriod, number | null>>;
+export interface MonthlyCostBreakdown {
+  bruto:number|null;
+  provision_sac:number|null;
+  provision_cargas_sociales:number|null;
+  provision_art:number|null;
+  provision_plus_vacacional:number|null;
+  total:number|null;
+  ajuste_redondeo:number|null;
+  trabajadores_incluidos:number;
+  trabajadores_sin_total:number;
+  sin_art:number;
+  sin_plus:number;
+}
 export interface LaborSummary {
+  sin_desembolso_patronal_previsto?:number;
+  sin_desembolso_patronal_excel?:number;
+  sueldos_con_base?:number;
+  salario_promedio_mensual?:number|null;
+  desglose_costo_mensual?:MonthlyCostBreakdown;
   trabajadores: number;
   con_base_remunerativa?: number;
   con_recibo_registrado?: number;

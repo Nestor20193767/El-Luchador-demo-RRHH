@@ -101,6 +101,11 @@ def reference_for(rows, concept, rates):
 
     return {
         "centavos": cents(value) if value is not None else None,
+        "meta_ciclo_centavos": (
+            cents(summary["costos"]["provision_sac_semestral"])
+            if concept=="sac" and summary["costos"]["provision_sac_semestral"] is not None
+            else cents(value) if concept in ("cargas_sociales","art") and value is not None else None
+        ),
         "trabajadores": len(rows),
         "con_base": known,
         "sin_base": len(rows) - known,
@@ -113,7 +118,7 @@ def reference_for(rows, concept, rates):
         "con_base_remunerativa": summary["con_base_remunerativa"],
         "con_bruto_sin_desglose": summary["con_bruto_sin_desglose"],
         "con_base_total_provisional": summary["con_base_total_provisional"],
-        "metodo": "Motor v4: SAC de caja dinámico (mayor mes computable estimado del semestre / 2 / 6); calendario de pagos, registros y extras. Patronal/ART conservan su referencia declarada o provisional y SAC/plus teórico sobre esa base. Plus/liquidez sobre promedio anual del sueldo total, distribuidos por pagos programados. No es nómina histórica.",
+        "metodo": "Motor v5: SAC de ahorro sobre sueldo habitual de cuatro semanas o mensual fijo, más máximo extra mensual registrado, dividido por 12. Patronal de caja: sin desembolso previsto para personal identificado no registrado sin base de recibo; demás casos sobre base declarada o provisional habitual, con SAC/plus de esa base. ART según información disponible. Plus sobre promedio anual distribuido por pagos programados; liquidez vacacional sobre sueldo habitual por días de vacaciones, con plazo de ahorro editable y días reales del mes. No es nómina histórica.",
     }
 
 
@@ -237,3 +242,73 @@ def tracking_summary(concept, month, cutoff, targets, movements):
                   "meses_sin_objetivo": [k for k in cycle_months if k not in targets]},
         "dias": daily, "semanas": weekly, "movimientos": history,
     }
+
+
+def configured_sac_deadline(month, dates=None):
+    """Use a configured savings date only within the corresponding payment month."""
+    end_month=6 if month.month<=6 else 12
+    end=date(month.year,end_month,1)
+    key="junio" if end_month==6 else "diciembre"
+    try:
+        value=date.fromisoformat((dates or {}).get(key,""))
+        if value.year==month.year and value.month==end_month:
+            return value
+    except (ValueError,TypeError,AttributeError):
+        pass
+    return default_deadline("sac",end)
+
+
+def current_funding_plan(item, cutoff, sac_dates=None):
+    """Read-only current-cycle recommendation. Never rewrite captured targets.
+
+    Uses net funding deposited in the selected cycle; prior reserve balance is
+    shown separately, not automatically assigned to new obligations.
+    """
+    concept=item["concepto"]
+    if concept not in ("sac","cargas_sociales","art"):
+        return None
+    ref=item["referencia"]
+    target=ref.get("meta_ciclo_centavos")
+    cycle=item["ciclo"]
+    if target is None:
+        return None
+    net=cycle["aporte_neto"]
+    # A withdrawal is not a payment. Payments already funded do not reduce
+    # this net contribution again. Prior-cycle cash is not silently reassigned.
+    funded=max(0,net)
+    pending=max(0,target-funded)
+    end=date.fromisoformat(cycle["fin"])
+    month=cutoff.replace(day=1)
+    deadline=configured_sac_deadline(month,sac_dates) if concept=="sac" else default_deadline(concept,end.replace(day=1))
+    if item.get("objetivo"):
+        current_deadline=date.fromisoformat(item["objetivo"]["fecha_limite"])
+    else:
+        current_deadline=deadline if month==end.replace(day=1) else default_deadline(concept,month)
+    if month==end.replace(day=1) and item.get("objetivo"):
+        if concept=="sac":
+            # A later captured monthly goal must not extend the current
+            # semester's configured savings deadline.
+            deadline=min(deadline,current_deadline)
+        else:
+            deadline=current_deadline
+    current_deadline=min(current_deadline,deadline)
+    days=max(0,(current_deadline-cutoff).days+1)
+    remaining_months=(deadline.year-cutoff.year)*12+deadline.month-cutoff.month+1 if cutoff<=deadline else 0
+    if not days and remaining_months:
+        remaining_months-=1
+    monthly=(pending+remaining_months-1)//remaining_months if remaining_months else None
+    # A cent-exact split of the first remaining monthly installment.
+    daily=(monthly+days-1)//days if monthly is not None and days else None
+    # Older tracking summaries omit saldo_inicial. Recover it from the
+    # ledger identity: closing balance = opening + net deposits - payments.
+    opening=cycle.get("saldo_inicial")
+    if opening is None:
+        opening=item["saldo_reserva"]-net+cycle["pagos"]
+    return {"meta_ciclo_centavos":target,"aportes_netos_ciclo_centavos":net,
+            "saldo_anterior_no_asignado_centavos":opening,
+            "faltante_centavos":pending,"meses_restantes":remaining_months,
+            "dias_restantes_mes":days,"fecha_limite":deadline.isoformat(),
+            "cuota_mes_centavos":monthly,"cuota_diaria_centavos":daily,
+            "vencido":cutoff>deadline and pending>0,
+            "parcial":ref.get("sin_base",0)>0,
+            "sin_base":ref.get("sin_base",0)}

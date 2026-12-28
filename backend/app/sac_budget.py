@@ -2,7 +2,7 @@
 from calendar import monthrange
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from app.payroll_calendar import payroll_projection, money
+from app.payroll_calendar import payroll_projection, money, habitual_monthly
 import re
 
 ZERO = Decimal(0)
@@ -79,7 +79,21 @@ def semester_budget(employee, year, semester, rules, history=None):
     registered = [amount(m["real_ars"]) for m in months if m["real_ars"] is not None]
     best = max(candidates) if candidates else None
     dynamic = best/2 if best is not None else None
+    # Budget for Cecilia: use the usual monthly salary, not an extra Friday.
+    # The old cash-payday projection remains a separate comparison, not payroll.
+    ordinary_base=habitual_monthly(payroll_projection(employee,year,1,rules))
+    extras=[amount(m["registrado"].get("extras_ars")) for m in months if m["registrado"]]
+    max_extra=max((x for x in extras if x is not None),default=ZERO)
+    # Conservative estimate: highest recorded monthly extras, never the sum of
+    # all extras in the semester and never the fifth ordinary weekly payment.
+    saving_base=ordinary_base+max_extra if ordinary_base is not None else None
+    saving=saving_base/2 if saving_base is not None else None
     return {"anio": year, "semestre": semester, "fijo_ars": money(fixed), "fuente_fijo": fixed_source,
+            "ahorro_base_habitual_ars":money(ordinary_base),
+            "ahorro_extra_max_ars":money(max_extra),
+            "ahorro_base_ars":money(saving_base),
+            "ahorro_ars":money(saving),
+            "ahorro_mensual_ars":money(saving/6 if saving is not None else None),
             "dinamico_ars": money(dynamic), "mayor_proyectado_ars": money(best),
             "mayor_registrado_ars": money(max(registered)) if registered else None,
             "mes_mayor": next((m["mes"] for m in months if best is not None and amount(m["computable_estimado_ars"]) == best), None),
@@ -93,7 +107,7 @@ def semester_budget(employee, year, semester, rules, history=None):
 def monthly_sac_budget(employee, year, month, rules, history=None):
     result = semester_budget(employee, year, 1 if month <= 6 else 2, rules, history)
     days = monthrange(year, month)[1]
-    for mode in ("fijo", "dinamico"):
+    for mode in ("fijo", "dinamico", "ahorro"):
         # Keep division exact before rounding rather than compounding cents.
         target = amount(result[f"{mode}_ars"])
         result[f"{mode}_diario_ars"] = money(target/6/days if target is not None else None)

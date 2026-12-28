@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import type { GlobalFilters } from '../types/rrhh';
 import type { MovementKind, TrackingConcept, TrackingItem, TrackingResponse } from '../types/provisionTracking';
 import { Badge, Button, Card, InfoTip, Input, Select } from './ui/primitives';
+import { FinancialFundingReview } from './FinancialFundingReview';
 
 const concepts: Record<TrackingConcept, string> = {
   sac:'Aguinaldo (SAC)', cargas_sociales:'Contribuciones patronales',
@@ -50,7 +51,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
     api.getSacDates().then(r=>{
       setSacDates({
         year:r.year,
-        junio:r.current?.junio||`${r.year}-06-18`,
+        junio:r.current?.junio||`${r.year}-06-30`,
         diciembre:r.current?.diciembre||`${r.year}-12-18`,
         pendiente_enero:Boolean(r.pendiente_enero),
       });
@@ -177,6 +178,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
                   const r=await api.saveSacDates({year:sacDates.year,junio:sacDates.junio,diciembre:sacDates.diciembre});
                   setSacDates({...sacDates,pendiente_enero:Boolean(r.pendiente_enero)});
                   toast.success(`Fechas previstas del SAC ${sacDates.year} guardadas`);
+                  refresh();
                 }catch(e:any){toast.error(e.message||'Error al guardar fechas SAC');}
                 finally{setSavingSac(false);}
               }}
@@ -413,6 +415,8 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
           );
         })()}
 
+        <FinancialFundingReview key={selected.local+'|'+selected.concepto+'|'+data.corte} item={selected} cutoff={data.corte} canReconcile={data.modo==='sqlite_local_manual'} onSaved={refresh}/>
+
         {/* Métricas secundarias con InfoTip */}
         <div className="mt-3 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
           {[
@@ -453,14 +457,14 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
         </div>
         <div className="mt-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
           <div className="flex flex-wrap justify-between gap-2"><h4 className="font-semibold">Ciclo de control: {dateAR(selected.ciclo.inicio)} – {dateAR(selected.ciclo.fin)}</h4>
-            <span className="text-xs text-slate-500">{concept==='sac'?'Semestral':concept==='vacaciones_liquidez'?'Año de ahorro octubre–septiembre':'Mensual'}</span></div>
+            <span className="text-xs text-slate-500">{concept==='sac'?'Semestral':concept==='vacaciones_liquidez'?'Control anual octubre–septiembre':'Mensual'}</span></div>
           <div className="mt-2 grid gap-2 text-sm sm:grid-cols-3"><p>Meta fijada al corte: <b>{cash(selected.ciclo.meta_al_corte)}</b></p><p>Aporte neto del ciclo: <b>{cash(selected.ciclo.aporte_neto)}</b></p><p>Pagos del ciclo: <b>{cash(selected.ciclo.pagos)}</b></p></div>
           <p className="mt-2 text-xs text-slate-500">El ciclo es un agrupamiento presupuestario. Al cambiar de mes o ciclo, el saldo y los faltantes anteriores no se reinician.</p>
           {!!selected.ciclo.meses_sin_objetivo.length&&<p className="mt-2 text-xs text-amber-700 dark:text-amber-300">Meses del ciclo sin meta fijada: {selected.ciclo.meses_sin_objetivo.join(', ')}. No se presume ahorro ni deuda en esos meses.</p>}
           {!!selected.meses_sin_objetivo.length&&<p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Huecos en el seguimiento: {selected.meses_sin_objetivo.join(', ')}.</p>}
         </div>
-        {concept==='vacaciones_liquidez'&&<p className="mt-3 text-xs text-slate-500">La reserva usa el pago vacacional bruto completo / 12 como objetivo de liquidez; no se suma además el plus ni se interpreta como costo laboral adicional.</p>}
-        {concept==='cargas_sociales'&&<p className="mt-3 text-xs text-slate-500">Se usa la tasa vigente sobre la base remunerativa declarada o referencia provisional y su SAC y plus correspondiente. ART se sigue por separado. Validar F.931 y tasas con el contador.</p>}
+        {concept==='vacaciones_liquidez'&&<p className="mt-3 text-xs text-slate-500">La referencia de caja usa el sueldo habitual por días de vacaciones, dividido por el plazo configurado en cada legajo. La meta diaria se distribuye por los días reales del mes o hasta la fecha límite registrada. No es liquidación legal ni costo adicional.</p>}
+        {concept==='cargas_sociales'&&<p className="mt-3 text-xs text-slate-500">La meta vigente excluye el desembolso patronal previsto del personal identificado no registrado sin base de recibo. Para los demás se usa la tasa vigente sobre base remunerativa declarada o provisional. Las metas capturadas y movimientos anteriores se conservan. ART se sigue por separado. Validar F.931 y tasas con el contador.</p>}
       </Card>
       <Card className="p-5">
         <h3 id="registrar-ahorro" className="scroll-mt-24 flex items-center gap-2 font-bold"><Plus className="h-4 w-4 text-blue-500"/> Registrar movimiento · {branch} · {concepts[concept]}</h3>

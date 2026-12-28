@@ -31,6 +31,22 @@ class SacBudgetTest(unittest.TestCase):
         self.assertEqual(b["meses_cerrados"],0)
         self.assertEqual(monthly_sac_budget(self.e,2027,7,self.rules)["fijo_ars"],900_000)
 
+    def test_habitual_ignores_fifth_friday_and_uses_current_salary(self):
+        for m in (1,2):
+            b=monthly_sac_budget(self.e,2027,m,self.rules)
+            self.assertEqual(b["ahorro_base_habitual_ars"],2_000_000)
+            self.assertEqual(b["ahorro_ars"],1_000_000)
+            self.assertEqual(b["ahorro_mensual_ars"],166666.67)
+        higher={**self.e,"semanal_ars":550_000}
+        hist={"2027-01":{"ordinario_ars":2_500_000,"extras_ars":100_000,"cerrado":True},
+              "2027-02":{"ordinario_ars":2_000_000,"extras_ars":50_000,"cerrado":True}}
+        revised=monthly_sac_budget(higher,2027,4,self.rules,hist)
+        self.assertEqual(revised["ahorro_base_habitual_ars"],2_200_000)
+        self.assertEqual(revised["ahorro_extra_max_ars"],100_000)
+        self.assertEqual(revised["ahorro_ars"],1_150_000)
+        self.assertEqual(revised["ahorro_mensual_ars"],191666.67)
+        self.assertEqual(monthly_sac_budget(higher,2027,7,self.rules,hist)["ahorro_ars"],1_100_000)
+
     def test_actual_extra_and_semester_boundary(self):
         data={"2027-01":{"ordinario_ars":2_500_000,"extras_ars":300_000,"cerrado":True},
               "2027-07":{"ordinario_ars":5_000_000,"extras_ars":0,"cerrado":True}}
@@ -92,13 +108,14 @@ class SacBudgetTest(unittest.TestCase):
     def test_cost_tracking_matches_and_preserves_patronal(self):
         old=employee_cost(self.e,DEFAULT_RATES,2027,1,self.rules)
         new=employee_cost(self.e,DEFAULT_RATES,2027,1,self.rules,{})
-        self.assertEqual(new["provision_sac"],208333.33)
+        self.assertEqual(new["provision_sac"],166666.67)
         self.assertEqual(new["provision_cargas_sociales"],old["provision_cargas_sociales"])
         self.assertAlmostEqual(new["reserva_adicional_mensual"]-old["reserva_adicional_mensual"],new["provision_sac"]-old["provision_sac"],places=2)
         self.assertEqual(new["base_patronal_ars"],720000)
-        self.assertEqual(new["provision_sac_semestral"],1250000)
+        self.assertEqual(new["provision_sac_semestral"],1000000)
         row=provision_row({**self.e,"costo_laboral":new},2027,1)
-        self.assertEqual(reference_for([row],"sac",{})["centavos"],20833333)
+        self.assertEqual(reference_for([row],"sac",{})["centavos"],16666667)
+        self.assertEqual(reference_for([row],"sac",{})["meta_ciclo_centavos"],100000000)
 
 if __name__=="__main__":
     unittest.main()

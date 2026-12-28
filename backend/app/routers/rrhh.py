@@ -826,7 +826,18 @@ def get_kpis(
     costo_mensual_total = round(sum(costos_totales), 2)
 
     # Provisión económica sobre toda la remuneración de referencia, sin inferir recibos.
-    cost_summary = summarize([provision_row(e, hoy.year, hoy.month) for e in emps])
+    cost_rows = [provision_row(e, hoy.year, hoy.month) for e in emps]
+    cost_summary = summarize(cost_rows)
+
+    for loc, entry in by_local.items():
+        rows = [r for r in cost_rows if r["local"] == loc]
+        summary = summarize(rows)
+        entry["sueldos_con_base"] = summary["sueldos_con_base"]
+        entry["salario_promedio_mensual"] = summary["salario_promedio_mensual"]
+        entry["masa_salarial_pct"] = round(entry["masa_mensual"] / masa_mensual * 100, 2) if masa_mensual > 0 and summary["sueldos_con_base"] else None
+        entry["provision_cargas_sociales_mensual"] = summary["costos"]["provision_cargas_sociales"]
+        entry["contribuciones_sin_base"] = sum(r["costo"].get("provision_cargas_sociales") is None for r in rows)
+        entry["contribuciones_base_provisional"] = summary["con_bruto_sin_desglose"] + summary["con_base_total_provisional"]
     reg_buckets: dict[str, dict[str, Any]] = {}
     masa_blanco = 0.0
     masa_no_reg = 0.0
@@ -2220,6 +2231,7 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         "fecha_reingreso_2",
         "mensual_ars",
         "semanal_ars",
+        "meses_ahorro_vacaciones",
         "frecuencia_pago",
         "situacion_registral",
         "modalidad_contratacion",
@@ -2309,6 +2321,10 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
                 updates[k] = val_str
             elif k == "actividades_responsabilidades" and isinstance(val, str):
                 updates[k] = [line.strip() for line in val.splitlines() if line.strip()]
+            elif k == "meses_ahorro_vacaciones":
+                if type(val) is not int or not 1<=val<=12:
+                    raise HTTPException(400, "El plazo de ahorro vacacional debe ser un entero de 1 a 12 meses.")
+                updates[k] = val
             elif k in ("mensual_ars", "semanal_ars", "salario_recibo_ars", "salario_informal_ars"):
                 import math
                 try:
@@ -2550,7 +2566,8 @@ def labor_provisions(
         month = date.fromisoformat(mes + "-01") if mes else hoy_ar().replace(day=1)
     except (ValueError, TypeError):
         raise HTTPException(400, "Mes inválido. Usa AAAA-MM.")
-    emps = [e for e in filter_employees(get_all_employees(), razon_social, local, unidad, None, situacion_registral) if eligible(e)]
+    emps = [e for e in filter_employees(get_all_employees(), razon_social, None, unidad, None, situacion_registral)
+            if eligible(e) and (not local or local=="Todas" or e.get("local")==local)]
     rates = configured_rates(store.data.get("labor_cost_rates"))
     payment_rules = configured_payment_rules(store.data.get("payment_calendar"))
     rows = []
@@ -2577,7 +2594,7 @@ def labor_provisions(
                            **summarize([r for r in rows if r["empleador_calculo"] == key])}
                           for key in list(configured_rates(store.data.get("labor_cost_rates"))) + [None]
                           if any(r["empleador_calculo"] == key for r in rows)],
-        "metodologia": "Proyección de caja según fechas semanales del mes y calendario de sucursal. SAC de caja sobre el mayor mes proyectado del semestre (vista fija disponible en Aguinaldo). Patronal y ART sobre remunerativo declarado cuando existe; bruto sin desglose o salario total como referencia provisional cuando falta. Plus y liquidez sobre promedio anual del sueldo total, distribuidos por pagos programados. Escenario total separado, no sumable. Validar conceptos no remunerativos, ART y F.931. El mes distribuye importes por días corridos; no reconstruye nómina ni ahorros reales.",
+        "metodologia": "Proyección de caja según fechas semanales del mes y calendario de sucursal. SAC de ahorro sobre sueldo habitual (4 semanas o mensual fijo) más máximo extra mensual registrado, dividido por 12. Las otras vistas de SAC son comparativas. Patronal de caja sin desembolso previsto para personal identificado no registrado sin base de recibo; resto sobre remunerativo declarado, bruto sin desglose o sueldo habitual provisional. ART según información disponible. Plus sobre promedio anual distribuido por pagos programados. Liquidez vacacional separada: sueldo semanal / 7 (o mensual fijo / 30) por días de vacaciones, dividido por plazo de ahorro y días corridos del mes. Escenario total separado, no sumable. Validar conceptos no remunerativos, ART y F.931. El mes distribuye importes por días corridos; no reconstruye nómina ni ahorros reales.",
     }
 
 
@@ -2624,7 +2641,7 @@ def _provision_operation(operation):
 
 @router.get("/provision-tracking")
 def provision_tracking(mes: Optional[str] = None):
-    from app.provision_tracking import month_start, next_month
+    from app.provision_tracking import month_start, next_month, current_funding_plan, configured_sac_deadline
     from app.provision_registry import read_tracking, read_tracking_sql
     path = _provision_database_path()
     today = hoy_ar()
@@ -2636,7 +2653,33 @@ def provision_tracking(mes: Optional[str] = None):
         cutoff = min(today, next_month(month) - timedelta(days=1))
         refs = _provision_references(month.strftime("%Y-%m"))
         res = read_tracking(path, month, cutoff, SUCURSALES_INFO, refs) if path else read_tracking_sql(month, cutoff, SUCURSALES_INFO, refs)
+        from app.financial_reconciliation import list_reconciliations, vacation_schedule, vacation_schedule_review
+        reconciliations=list_reconciliations(path,cutoff) if path else []
+        sac_dates=(store.data.get("sac_official_dates") or {}).get(str(month.year),{})
+        vacations=vacation_schedule(get_all_employees(),store.data.get("vacations",[]),today,
+                    configured_payment_rules(store.data.get("payment_calendar"))) if cutoff==today else {}
+        for item in res["items"]:
+            if item["concepto"]=="sac" and month.month in (6,12):
+                item["fecha_limite_sugerida"]=configured_sac_deadline(month,sac_dates).isoformat()
+            # A current salary does not reconstruct an earlier month.
+            item["plan_ajustado"]=current_funding_plan(item,cutoff,sac_dates) if cutoff==today else None
+            item["conciliaciones"]=[x for x in reconciliations if x["local"]==item["local"] and x["concepto"]==item["concepto"]][:20]
+            item["agenda_vacacional"]=vacation_schedule_review(vacations.get(item["local"]),today,item["saldo_reserva"]) if cutoff==today and item["concepto"]=="vacaciones_liquidez" else None
         return {**res, "hoy": today.isoformat()}
+    return _provision_operation(run)
+
+
+@router.post("/provision-tracking/conciliaciones")
+def provision_reconciliation(payload: dict[str, Any]):
+    from app.financial_reconciliation import save_reconciliation
+    from app.provision_registry import valid_scope
+    path=_provision_database_path()
+    if path is None:
+        raise HTTPException(503, "La conciliación manual requiere la base SQLite local existente.")
+    def run():
+        local,concept=payload.get("local"),payload.get("concepto")
+        valid_scope(local,concept,SUCURSALES_INFO)
+        return save_reconciliation(path,local,concept,payload,hoy_ar())
     return _provision_operation(run)
 
 
@@ -2853,7 +2896,7 @@ def get_sac_official_dates():
     }
     year_key = str(hoy.year)
     current = all_dates.get(year_key) or {
-        "junio": f"{hoy.year}-06-18",
+        "junio": f"{hoy.year}-06-30",
         "diciembre": f"{hoy.year}-12-18",
         "cargado_manualmente": False,
     }
@@ -2869,8 +2912,14 @@ def get_sac_official_dates():
 @router.put("/settings/sac-dates")
 def save_sac_official_dates(payload: dict[str, Any]):
     year = str(payload.get("year") or hoy_ar().year)
-    junio = str(payload.get("junio") or f"{year}-06-18").strip()
+    junio = str(payload.get("junio") or f"{year}-06-30").strip()
     diciembre = str(payload.get("diciembre") or f"{year}-12-18").strip()
+    try:
+        j,d=date.fromisoformat(junio),date.fromisoformat(diciembre)
+        if (j.year,j.month,d.year,d.month)!=(int(year),6,int(year),12):
+            raise ValueError("Las fechas de ahorro deben pertenecer a junio y diciembre del año seleccionado.")
+    except (ValueError,TypeError) as exc:
+        raise HTTPException(400,"Fechas de ahorro inválidas: selecciona junio y diciembre del año indicado.") from exc
     all_dates = store.data.setdefault("sac_official_dates", {})
     all_dates[year] = {"junio": junio, "diciembre": diciembre, "cargado_manualmente": True}
     if isinstance(payload.get("mp_accounts"), dict):

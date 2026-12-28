@@ -3,7 +3,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from app.sac_reference_import import plan_import, read_reference_csv
@@ -22,12 +22,12 @@ class ReferenceSQLTest(unittest.TestCase):
                    "vacations":[{"id":"VAC-1","estado":"Aprobada"}],
                    "sac_monthly_history":{"S1-E01":{"2026-12":{"ordinario_ars":1,"extras_ars":0,"cerrado":True}}},
                    "advances":[{"id":"ADV-1"}]}
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.execute("CREATE TABLE empleados (id TEXT PRIMARY KEY,nombre TEXT,dni TEXT,local TEXT,estado_laboral TEXT)")
                 db.execute("INSERT INTO empleados VALUES (?,?,?,?,?)",("S1-E01","Ejemplo Prueba","12345678","Entrada","Activo"))
                 db.execute("CREATE TABLE estado_operativo (clave TEXT PRIMARY KEY,payload_json TEXT,actualizado_en TEXT)")
                 db.execute("INSERT INTO estado_operativo VALUES (?,?,?)",("rrhh_runtime",json.dumps(state),""))
-            (root/"runtime_state.json").write_text(json.dumps(state))
+            (root/"runtime_state.json").write_text(json.dumps(state),encoding="utf-8")
             header=[""]*33
             header[24:28]=["Semanal","Salario mensual Calculo","Aguinaldo junio","Aguinaldo diciembre"]
             row=[""]*33;row[1:4]=["Sucursal 1","Entrada","Empleado 1"]
@@ -36,7 +36,7 @@ class ReferenceSQLTest(unittest.TestCase):
             row[30]="461.538,46"
             with csv_path.open("w",newline="",encoding="utf-8-sig") as f:csv.writer(f).writerows([[""]*33,header,row])
             def load():
-                with sqlite3.connect(path) as db:return json.loads(db.execute("SELECT payload_json FROM estado_operativo WHERE clave='rrhh_runtime'").fetchone()[0])
+                with closing(sqlite3.connect(path)) as db, db:return json.loads(db.execute("SELECT payload_json FROM estado_operativo WHERE clave='rrhh_runtime'").fetchone()[0])
             with redirect_stdout(StringIO()):
                 run(path,csv_path,False)
             self.assertEqual(load(),state)
@@ -46,7 +46,7 @@ class ReferenceSQLTest(unittest.TestCase):
                 repeat,_=run(path,csv_path,True)
             self.assertFalse(repeat)
             self.assertEqual(saved,load())
-            self.assertEqual(saved,json.loads((root/"runtime_state.json").read_text()))
+            self.assertEqual(saved,json.loads((root/"runtime_state.json").read_text(encoding="utf-8")))
             self.assertTrue(list(root.glob("private_sac_referencia_backup_*.db")))
             csv_path.unlink()
             ov=saved["employee_overrides"]["S1-E01"]

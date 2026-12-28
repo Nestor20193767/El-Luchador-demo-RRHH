@@ -4,7 +4,9 @@ from datetime import date, timedelta
 import re
 import unicodedata
 
-from app.planner_engine import build_plan, intervals, hhmm, opening_window, monday, minimums_for_day, coverage_area
+from app.planner_engine import build_plan, intervals, hhmm, opening_window, monday, minimums_for_day, coverage_area, operating_window
+from app.planner_availability import pending_leaves, work_ranges
+from app.planner_day_config import day_config, clip_ranges
 
 DAY_NAMES = ("lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo")
 DAY_MINUTES = 480
@@ -46,14 +48,17 @@ def valid_ranges(ranges):
     ) and all(ranges[i][1]<=ranges[i+1][0] for i in range(len(ranges)-1))
 
 
-def options(emp, day, rule, area, base, entry, registered_template):
+def options(emp, day, rule, area, base, entry, registered_template, window=None, special=False):
     """Use personal hours when declared; otherwise suggest ordinary area shifts."""
     raw = str(emp.get("jornada_horaria") or "")
     declared = intervals(raw)
     exact = bool(declared and not re.search(r"rotativ|variable|altern|pendiente", normalized(raw)))
+    start,end = window if window is not None else opening_window(rule,day,area)
     if exact:
+        if special:
+            declared=clip_ranges(declared,(start,end))
+            raw="Horario especial ("+" / ".join(f"{hhmm(a)}-{hhmm(b)}" for a,b in declared)+")"
         return [(raw, declared, 0)] if valid_ranges(declared) else []
-    start,end = opening_window(rule,day,area)
     if end<=start:
         return []
     prior = intervals(base.get("turno",""))
@@ -65,7 +70,7 @@ def options(emp, day, rule, area, base, entry, registered_template):
             if key not in out or rank<out[key][2]:
                 out[key]=(label,[list(r) for r in ranges],rank)
     # Do not create additional hours for workers with shorter existing shifts.
-    if prior and valid_ranges(prior) and duration(prior)<=target:
+    if prior and valid_ranges(prior) and duration(prior)<=target and (not special or all(start<=a<b<=end for a,b in prior)):
         add(base["turno"],prior,0)
     if target<=0:
         return list(out.values())
@@ -79,18 +84,6 @@ def options(emp, day, rule, area, base, entry, registered_template):
         add("Cortado (07:30-12:00 / 17:00-20:30)",[[450,720],[1020,1230]],4)
     # Unverified double shifts are never synthesized.
     return list(out.values())
-
-
-def pending_leaves(state):
-    from app.vacation_entitlement import is_vacation
-    result=[{**v,"estado":"Aprobada","auto_pendiente":True} for v in state.get("vacations",[]) if v.get("estado")=="Pendiente"]
-    for r in state.get("employee_requests",[]):
-        start=r.get("fecha_inicio") or r.get("fecha")
-        if r.get("estado")=="Pendiente" and start and (is_vacation(r.get("tipo")) or r.get("tipo")=="Solicitud de Feriado"):
-            result.append({"employee_id":r.get("employee_id"),"inicio":start,"fin":r.get("fecha_fin") or start,
-                           "estado":"Aprobada","tipo":r.get("tipo"),"auto_pendiente":True,"portal":True,
-                           "periodo_vacacional":r.get("periodo_vacacional")})
-    return result
 
 
 def aggregate(plan, branch):
@@ -127,25 +120,26 @@ def weekly_proposal(employees, dates, rules, state, branch, minima, base_shift, 
     cap=min(WEEK_MINUTES,max(60,int(weekly_hours*60)))
     scenario={**state,"planner_week_requirements":{**state.get("planner_week_requirements",{}),
                  f"{dates[0].isoformat()}|{branch}":minima}}
-    if include_pending:
-        scenario["vacations"]=[*state.get("vacations",[]),*pending_leaves(state)]
     # Adjacent days are consulted for rest between shifts.
     horizon=[dates[0]-timedelta(days=1),*dates,dates[-1]+timedelta(days=1)]
-    reference=build_plan(employees,horizon,rules,scenario,base_shift,area_matches)
-    base=build_plan(employees,dates,rules,scenario,base_shift,area_matches)
+    reference=build_plan(employees,horizon,rules,scenario,base_shift,area_matches,include_pending=include_pending)
+    base=build_plan(employees,dates,rules,scenario,base_shift,area_matches,include_pending=include_pending)
     by_key={(s["employee_id"],s["fecha"]):s for s in reference["shifts"]}
-    emap={e["id"]:e for e in employees}
+    emap={e["id"]:e for e in employees if e.get("id")}
     iso_dates=[d.isoformat() for d in dates]
     known_assign=state.get("planner_assignments",{})
     week_templates=state.get("planner_templates",{})
-    warnings=[]
+    warnings=[f"{r['nombre']} ({r['employee_id']}): {r['motivo']}." for r in base["roster"]
+              if r["local"]==branch and r["estado"]!="habilitado"]
+    warnings += [f"{r['nombre']} · {r['fecha']}: extra aprobada no incluida: {r['motivo']}." for r in base["extras_conflictos"] if r["local"]==branch]
+    if base.get("extras_error"): warnings.append(base["extras_error"])
     fixed=defaultdict(dict)
     flexible={}
     blocked={}
     preferred={}
     # collect all potential work intervals for coverage scoring (exact boundaries)
-    for emp in sorted(employees,key=lambda e:e["id"]):
-        eid=emp["id"]
+    for emp in sorted(employees,key=lambda e:str(e.get("id") or "")):
+        eid=emp.get("id")
         if emp.get("estado_laboral")=="Desvinculado":
             continue
         own=emp.get("local")==branch
@@ -155,7 +149,7 @@ def weekly_proposal(employees, dates, rules, state, branch, minima, base_shift, 
         for i,d in enumerate(horizon):
             iso=d.isoformat()
             s=by_key.get((eid,iso))
-            if not s:
+            if not s or not s["identificado"]:
                 continue
             # preserve existing schedules outside the proposed week and all transfers;
             # only known adjacent shifts are hard constraints.
@@ -172,13 +166,19 @@ def weekly_proposal(employees, dates, rules, state, branch, minima, base_shift, 
             protected=(not_before is not None and d<not_before) or recorded or old_replacement or s["confirmado"] or (entry and entry.get("confirmado")) or s["traslado"]
             unavailable=s["tipo"] in ("vacaciones","licencia","ausencia") or bool(s.get("ausencia")) or s.get("no_disponible")
             area=coverage_area(s["area"],s["rol"],minimums_for_day(rules,scenario,branch,d),area_matches)
+            dc=day_config(scenario,branch,d)
+            if own and not adjacent and s["local"]==branch and s.get("conflicto_operativo"):
+                warnings.append(f"{s['nombre']} · {iso}: {s['conflicto_operativo']}")
+                continue
+            if own and not adjacent and s["local"]==branch and (dc["mode"]=="cerrado" or (s.get("ajuste_operativo") and s["tipo"]=="descanso")):
+                continue
             if own and not adjacent and known_rest and not protected and not unavailable:
                 if s["tipo"]=="laboral" or manual and manual.get("auto_generado"):
                     blocked[(eid,iso)]="Descanso (franco fijo)"
                 continue
             if adjacent or not own or s["local"]!=branch or protected or unavailable or known_rest or not s["identificado"] or not area or emp.get("razon_social")!=rules[branch].get("razon_social"):
                 if s["tipo"]=="laboral" and (not adjacent or protected):
-                    fixed[eid][iso]=s["intervalos"]
+                    fixed[eid][iso]=work_ranges(s)
                 if own and not adjacent:
                     if known_rest and s["tipo"]=="laboral":
                         warnings.append(f"{s['nombre']} · {iso}: turno previo en día de franco registrado; revisar, no se modifica.")
@@ -193,7 +193,7 @@ def weekly_proposal(employees, dates, rules, state, branch, minima, base_shift, 
                 continue
             # A branch can set a minimum of zero; no automatic reassignment for an
             # area without a positive requirement on any day, but retain normal roster.
-            opts=options(emp,d,rules[branch],area,s,entry,tpl)
+            opts=options(emp,d,rules[branch],area,s,entry,tpl,window=operating_window(rules,scenario,branch,d,area),special=dc["mode"]=="medio_dia")
             if not opts:
                 blocked[(eid,iso)]="Sin asignar"
                 warnings.append(f"{s['nombre']} · {iso}: no hay horario ordinario viable; revisar.")
@@ -204,14 +204,14 @@ def weekly_proposal(employees, dates, rules, state, branch, minima, base_shift, 
     points={0,1440}
     points.update(range(0,1441,30))
     for r in reference["shifts"]:
-        for a,b in r["intervalos"]:
+        for a,b in work_ranges(r):
             points.update((a,b))
     for _,opts,_ in flexible.values():
         for _,rs,_ in opts:
             for a,b in rs: points.update((a,b))
     for d in dates:
         for a in minimums_for_day(rules,scenario,branch,d):
-            points.update(opening_window(rules[branch],d,a))
+            points.update(operating_window(rules,scenario,branch,d,a))
     pts=sorted(points)
     slots=list(zip(pts,pts[1:]))
     demand={}
@@ -219,7 +219,7 @@ def weekly_proposal(employees, dates, rules, state, branch, minima, base_shift, 
     for d in dates:
         iso=d.isoformat()
         for area,n in minimums_for_day(rules,scenario,branch,d).items():
-            lo,hi=opening_window(rules[branch],d,area)
+            lo,hi=operating_window(rules,scenario,branch,d,area)
             k=(iso,area)
             demand[k]=[int(n) if lo<=a and b<=hi else 0 for a,b in slots]
             counts[k]=[0]*len(slots)
@@ -234,7 +234,7 @@ def weekly_proposal(employees, dates, rules, state, branch, minima, base_shift, 
         if k in flexible or k in blocked or s["local"]!=branch or s["tipo"]!="laboral" or not s["identificado"] or s.get("ausencia") or s["razon_social"]!=rules[branch].get("razon_social"):
             continue
         area=coverage_area(s["area"],s["rol"],minimums_for_day(rules,scenario,branch,date.fromisoformat(s["fecha"])),area_matches)
-        if area: adjust(s["fecha"],area,s["intervalos"],1)
+        if area: adjust(s["fecha"],area,work_ranges(s),1)
     selected={}
     def get_week_work(eid):
         work={k:rs for k,rs in fixed[eid].items() if rs}
@@ -306,7 +306,7 @@ def weekly_proposal(employees, dates, rules, state, branch, minima, base_shift, 
         assignments[f"{iso}|{eid}"]={"employee_id":eid,"fecha":iso,"turno":reason,"confirmado":False,"auto_generado":True}
     # No mutation: overlay only, preserving manual/confirmed/other branch cells.
     proposed_state={**scenario,"planner_assignments":{**known_assign,**assignments}}
-    result=build_plan(employees,dates,rules,proposed_state,base_shift,area_matches)
+    result=build_plan(employees,dates,rules,proposed_state,base_shift,area_matches,include_pending=include_pending)
     # Expose pre-existing violations without modifying those shifts.
     for eid,work in fixed.items():
         if emap[eid].get("local")!=branch: continue

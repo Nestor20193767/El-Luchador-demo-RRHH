@@ -10,8 +10,11 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from app.lct import hoy_ar
-from app.planner_engine import build_plan, monday, intervals, hhmm, transfer_impact, minimums_for_day
-from app.auto_planner import weekly_proposal, aggregate, pending_leaves
+from app.planner_engine import build_plan, monday, intervals, hhmm, transfer_impact, minimums_for_day, operating_window
+from app.planner_day_config import saved_configs, merge_configs, with_configs, day_config, holiday_events, SOURCE, VERIFIED_THROUGH
+from app.auto_planner import weekly_proposal, aggregate
+from app.planner_roster import roster_snapshot
+from app.planner_availability import leave_by_worker
 from app.config import UNIDADES_NEGOCIO
 from app.schedule_templates import lookup_worker_template
 from app.routers import rrhh
@@ -26,10 +29,31 @@ def parse_date(s: str) -> date:
         raise HTTPException(400, "Fecha inválida (AAAA-MM-DD).")
 
 
-def plan(dates: list[date], *, extra_transfer=None, state=None):
+def with_approved_overtime(state, dates):
+    """Read the existing SQLite ledger once per planning scenario, never persist this overlay."""
+    from app.routers.overtime_planning import local_path
+    from app.overtime_planning import connect, entries
+    import sqlite3
+    scenario={**state,"_planner_approved_overtime":[],"_planner_overtime_error":None}
+    path=local_path(False)
+    if path is None:
+        return scenario
+    try:
+        with connect(path) as db:
+            scenario["_planner_approved_overtime"]=[r for r in entries(db,start=min(dates).isoformat(),end=max(dates).isoformat())
+                                                    if r.get("estado")=="Aprobada"]
+    except (ValueError,sqlite3.Error):
+        scenario["_planner_overtime_error"]="No se pudo leer el registro local de horas extra. La cobertura no incluye ese refuerzo; revisa la base."
+    return scenario
+
+
+def plan(dates: list[date], *, extra_transfer=None, state=None, include_pending=True):
+    scenario=rrhh.store.data if state is None else state
+    if "_planner_approved_overtime" not in scenario:
+        scenario=with_approved_overtime(scenario,dates)
     return build_plan(rrhh.get_all_employees(), dates, rrhh.get_branch_rules_settings(),
-                      rrhh.store.data if state is None else state, rrhh._turno_base,
-                      rrhh._match_area_rule, extra_transfer=extra_transfer)
+                      scenario, rrhh._turno_base, rrhh._match_area_rule,
+                      extra_transfer=extra_transfer,include_pending=include_pending)
 
 
 def week_dates(start: str | None) -> list[date]:
@@ -59,12 +83,16 @@ def _auto_config(start, local):
     existing=(rrhh.store.data.get("planner_week_requirements") or {}).get(f"{dates[0].isoformat()}|{local}",{})
     # Preserve custom areas previously configured; zero means no requirement.
     allowed=sorted(set(allowed)|set(existing))
-    return {"start":dates[0].isoformat(),"dates":[d.isoformat() for d in dates],"local":local,
+    roster=[r for r in roster_snapshot(rrhh.get_all_employees(),rules,rrhh.store.data).values() if r["local"]==local]
+    return {"roster":roster,"start":dates[0].isoformat(),"dates":[d.isoformat() for d in dates],"local":local,
             "razon_social":rules[local].get("razon_social"),"areas":allowed,
             "minimos":{a:[minimums_for_day(rules,rrhh.store.data,local,d).get(a,0) for d in dates] for a in allowed},
             "habituales":{a:[rules[local].get("minimos_area",{}).get(a,0)]*7 for a in allowed},
-            "personal":sum(e.get("local")==local and e.get("estado_laboral")!="Desvinculado" for e in rrhh.get_all_employees()),
-            "semanal_guardado":bool(existing)}
+            "personal":sum(r["estado"]=="habilitado" for r in roster),
+            "semanal_guardado":bool(existing),
+            "day_configs":saved_configs(rrhh.store.data,local,dates),
+            "feriados":{d.isoformat():holiday_events(d) for d in dates},
+            "hoy":hoy_ar().isoformat(),"feriados_fuente":SOURCE,"feriados_revisados_hasta":VERIFIED_THROUGH}
 
 
 @router.get("/auto/config")
@@ -72,16 +100,59 @@ def auto_config(start:str, local:str):
     return _auto_config(start,local)
 
 
+class RosterReview(BaseModel):
+    local: str
+    employee_ids: list[str] = Field(min_length=1,max_length=500)
+    action: str
+    motivo: str = Field(min_length=1,max_length=500)
+    usuario: str = "Administrador"
+    fingerprints: dict[str,str]
+
+
+@router.post("/auto/roster")
+def review_roster(payload:RosterReview):
+    from app.database import DATABASE_URL,save_sql_state
+    if not DATABASE_URL.startswith("sqlite"):
+        raise HTTPException(403,"Revisión del padrón habilitada solo en local.")
+    if payload.action not in ("confirmar","excluir","restablecer") or not payload.motivo.strip():
+        raise HTTPException(400,"Indica una decisión y motivo.")
+    with _AUTO_LOCK:
+        roster=roster_snapshot(rrhh.get_all_employees(),rrhh.get_branch_rules_settings(),rrhh.store.data)
+        selected=set(payload.employee_ids)
+        if any(eid not in roster or roster[eid]["local"]!=payload.local or
+               roster[eid]["fingerprint"]!=payload.fingerprints.get(eid) for eid in selected):
+            raise HTTPException(409,"El padrón cambió. Recarga y revisa los registros.")
+        if payload.action=="confirmar" and any(roster[eid]["estado"]=="bloqueado" for eid in selected):
+            raise HTTPException(400,"Corrige los registros bloqueados en Legajos Digitales antes de confirmarlos.")
+        decisions=dict(rrhh.store.data.get("planner_roster_decisions",{}))
+        for eid in selected:
+            if payload.action=="restablecer":
+                decisions.pop(eid,None)
+            else:
+                decisions[eid]={"action":payload.action,"motivo":payload.motivo.strip(),"fingerprint":roster[eid]["fingerprint"],"usuario":payload.usuario}
+        candidate={**rrhh.store.data,"planner_roster_decisions":decisions}
+        try: save_sql_state(candidate,strict=True)
+        except Exception as exc:
+            raise HTTPException(503,"No se pudo guardar la revisión del padrón.") from exc
+        rrhh.store.data.update(candidate)
+        rrhh.store.log_audit(usuario=payload.usuario,modulo="Turnos & Feriados",accion="Revisó padrón operativo",
+                             detalle=f"{payload.local} · {payload.action} · {len(selected)} registros · {payload.motivo.strip()}")
+        rrhh.store.save()
+        return {"ok":True,"cantidad":len(selected)}
+
+
 class AutoRequest(BaseModel):
     start: str
     local: str
     minimos: dict[str, list[int]]
     incluir_pendientes: bool = True
+    day_configs: dict[str, dict[str, Any]] | None = None
 
 
 class AutoApply(AutoRequest):
     token: str
     confirmar: bool = False
+    solo_configuracion: bool = False
     revisar_riesgos: bool = False
     usuario: str = "Administrador"
 
@@ -99,28 +170,50 @@ def _validated_minima(payload, config):
 def _prepare_auto(payload):
     config=_auto_config(payload.start,payload.local)
     minima=_validated_minima(payload,config)
+    dates=week_dates(payload.start)
+    try:
+        day_configs=merge_configs(rrhh.store.data,payload.local,dates,payload.day_configs,not_before=hoy_ar())
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from exc
+    scenario=with_configs(rrhh.store.data,payload.local,day_configs)
+    for i,d in enumerate(dates):
+        if d<hoy_ar():
+            for area,vals in minima.items():
+                vals[i]=config["minimos"][area][i]
+        if day_config(scenario,payload.local,d)["mode"]=="cerrado":
+            for vals in minima.values():vals[i]=0
     rules=rrhh.get_branch_rules_settings()
     employees=rrhh.get_all_employees()
     raw_hours=rrhh.get_labor_params_settings().get("horas_semanales_ref",48)
     try: hours=float(raw_hours)
     except (TypeError,ValueError): hours=48
     if not 0<hours<=48: hours=48
-    proposal=weekly_proposal(employees,week_dates(payload.start),rules,rrhh.store.data,payload.local,minima,
+    scenario=with_approved_overtime(scenario,[dates[0]-timedelta(days=1),*dates,dates[-1]+timedelta(days=1)])
+    proposal=weekly_proposal(employees,dates,rules,scenario,payload.local,minima,
                              rrhh._turno_base,rrhh._match_area_rule,
                              template_lookup=lambda e:lookup_worker_template(e.get("nombre","")),
                              include_pending=payload.incluir_pendientes,weekly_hours=hours,not_before=hoy_ar())
+    for d in dates:
+        if d>=hoy_ar() and holiday_events(d) and not day_config(scenario,payload.local,d)["configurado"]:
+            proposal["advertencias"].append(f"{d.isoformat()}: fecha oficial especial sin modalidad guardada. Se mantiene horario habitual; verifica si la sucursal abre o cierra.")
+    for sh in proposal["plan"]["shifts"]:
+        if sh["local"]==payload.local and sh.get("conflicto_operativo"):
+            proposal["advertencias"].append(f"{sh['nombre']} · {sh['fecha']}: {sh['conflicto_operativo']}")
+    proposal["advertencias"]=sorted(set(proposal["advertencias"]))
     # Only selected local is shown, including already existing inbound transfers.
     p=proposal["plan"]
-    view={**p,"shifts":[s for s in p["shifts"] if s["local"]==payload.local or s["origen"]==payload.local],
+    view={**p,"shifts":[s for s in p["shifts"] if s["identificado"] and (s["local"]==payload.local or s["origen"]==payload.local)],
+          "roster":[r for r in p["roster"] if r["local"]==payload.local],
+          "extras_conflictos":[r for r in p["extras_conflictos"] if r["local"]==payload.local],
           "coverage":[c for c in p["coverage"] if c["local"]==payload.local],
           "pending":[s for s in p["pending"] if s["local"]==payload.local],
           "transfers":[s for s in p["transfers"] if s["local"]==payload.local or s["origen"]==payload.local]}
     # Recompute before save/PDF, reject stale previews if roster or availability changes.
-    evidence={"local":payload.local,"start":config["start"],"minimos":minima,"pendientes":payload.incluir_pendientes,
-              "assignments":proposal["assignments"],"shifts":view["shifts"],"antes":proposal["antes"],
+    evidence={"local":payload.local,"start":config["start"],"minimos":minima,"day_configs":day_configs,"calendario_dias":p["calendario_dias"],"pendientes":payload.incluir_pendientes,
+              "assignments":proposal["assignments"],"shifts":view["shifts"],"roster":view["roster"],"extras_conflictos":view["extras_conflictos"],"extras_error":view["extras_error"],"antes":proposal["antes"],
               "despues":proposal["despues"],"advertencias":proposal["advertencias"],"limites":proposal["limites"]}
     token=hashlib.sha256(json.dumps(evidence,ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
-    return {"local":payload.local,"start":config["start"],"minimos":minima,"plan":view,
+    return {"local":payload.local,"start":config["start"],"minimos":minima,"day_configs":day_configs,"plan":view,
             "antes":proposal["antes"],"despues":proposal["despues"],"advertencias":proposal["advertencias"],
             "limites":proposal["limites"],"assignments":proposal["assignments"],"token":token}
 
@@ -141,12 +234,21 @@ def apply_auto(payload:AutoApply):
         if risks and not payload.revisar_riesgos:
             raise HTTPException(400,"Hay déficits o advertencias. Confirma que revisaste los riesgos.")
         assignments=dict(rrhh.store.data.get("planner_assignments",{}))
-        for key,record in result["assignments"].items():
+        changes={} if payload.solo_configuracion else result["assignments"]
+        if changes and result["plan"].get("extras_error"):
+            raise HTTPException(503,result["plan"]["extras_error"])
+        # Ignoring pending leave is a simulation only. Do not save work across
+        # an existing pending request, even as an unconfirmed proposal.
+        leaves=leave_by_worker(rrhh.store.data,True)
+        for key,record in changes.items():
+            day=date.fromisoformat(record["fecha"])
+            if intervals(record["turno"]) and any(a<=day<=b for a,b,v in leaves.get(record["employee_id"],[])):
+                raise HTTPException(409,"La propuesta cruza vacaciones o licencias reservadas. Genera con las solicitudes pendientes incluidas.")
             assignments[key]={**record,"turno":record["turno"].replace(" (propuesto)","") if payload.confirmar else record["turno"],"confirmado":bool(payload.confirmar and record["turno"]!="Sin asignar"),
                               "usuario":payload.usuario}
         requirements={**rrhh.store.data.get("planner_week_requirements",{}),
                       f"{result['start']}|{payload.local}":result["minimos"]}
-        candidate={**rrhh.store.data,"planner_assignments":assignments,"planner_week_requirements":requirements}
+        candidate={**with_configs(rrhh.store.data,payload.local,result["day_configs"]),"planner_assignments":assignments,"planner_week_requirements":requirements}
         from app.database import save_sql_state
         try:
             save_sql_state(candidate,strict=True)
@@ -154,10 +256,10 @@ def apply_auto(payload:AutoApply):
             raise HTTPException(503,"No se pudo guardar la planificación en SQL. No se aplicaron cambios en memoria.") from exc
         rrhh.store.data.update(candidate)
         rrhh.store.log_audit(usuario=payload.usuario,modulo="Turnos & Feriados",
-                             accion="Guardó planificación semanal automática",
-                             detalle=f"{payload.local} · {result['start']} · {len(result['assignments'])} propuestas · {'Confirmadas' if payload.confirmar else 'Pendientes de validar'}.")
+                             accion="Guardó solo calendario operativo y mínimos" if payload.solo_configuracion else "Guardó planificación semanal automática",
+                             detalle=f"{payload.local} · {result['start']} · {len(changes)} propuestas · {'Solo configuración' if payload.solo_configuracion else 'Confirmadas' if payload.confirmar else 'Pendientes de validar'}.")
         rrhh.store.save()
-        return {"ok":True,"cantidad":len(result["assignments"]),"confirmado":payload.confirmar,"start":result["start"]}
+        return {"ok":True,"cantidad":len(changes),"confirmado":bool(payload.confirmar and not payload.solo_configuracion),"start":result["start"]}
 
 
 class Assignment(BaseModel):
@@ -176,6 +278,27 @@ def update_assignment(payload: Assignment):
         raise HTTPException(404, "Trabajador no encontrado.")
     if not intervals(payload.turno) and payload.turno.strip().lower() not in ("descanso","franco"):
         raise HTTPException(400, "Indica el rango HH:MM-HH:MM, dos rangos para cortado/doble, o Descanso.")
+    proposed_ranges=intervals(payload.turno)
+    if proposed_ranges:
+        rules=rrhh.get_branch_rules_settings()
+        current=next((s for s in plan([d])["shifts"] if s["employee_id"]==payload.employee_id),None)
+        if not current or not current["identificado"]:
+            raise HTTPException(409,"Confirma el padrón del trabajador antes de asignar turnos.")
+        if current["tipo"] in ("vacaciones","licencia","ausencia") or current.get("ausencia") or current.get("no_disponible"):
+            raise HTTPException(409,"El trabajador no está disponible por vacaciones, licencia, ausencia o alta futura.")
+        branch=current["local"]
+        dc=day_config(rrhh.store.data,branch,d)
+        if dc["mode"] in ("cerrado","medio_dia"):
+            lo,hi=operating_window(rules,rrhh.store.data,branch,d,emp.get("unidad_negocio",""))
+            if any(not lo<=a<b<=hi for a,b in proposed_ranges):
+                raise HTTPException(400,"El horario está fuera de la apertura configurada. Corrige el día o registra Descanso.")
+    overtime=with_approved_overtime(rrhh.store.data,[d])
+    if overtime.get("_planner_overtime_error"):
+        raise HTTPException(503,overtime["_planner_overtime_error"])
+    for r in overtime["_planner_approved_overtime"]:
+        if r.get("employee_id")==payload.employee_id and type(r.get("inicio")) is int and type(r.get("fin")) is int:
+            if not proposed_ranges or not payload.confirmado or any(a<r["fin"] and r["inicio"]<b for a,b in proposed_ranges):
+                raise HTTPException(409,"El cambio entra en conflicto con horas extra aprobadas. Revisa la solicitud antes de editar la jornada.")
     key = f"{d.isoformat()}|{payload.employee_id}"
     rrhh.store.data.setdefault("planner_assignments", {})[key] = payload.model_dump()
     rrhh.store.log_audit(usuario=payload.usuario, modulo="Turnos & Feriados", accion="Asignó horario", detalle=f"{payload.employee_id} · {d.isoformat()} · {payload.turno}")
@@ -201,14 +324,20 @@ def preview_transfer(payload: Transfer):
     dest = rules.get(payload.destino)
     if not dest or dest.get("razon_social") != emp.get("razon_social"):
         raise HTTPException(400,"Solo se permite traslado a una sucursal de la misma razón social.")
-    before = plan([d])
+    scenario=with_approved_overtime(rrhh.store.data,[d])
+    before = plan([d],state=scenario)
     current = next((s for s in before["shifts"] if s["employee_id"]==emp["id"]),None)
     if not current or current["tipo"]!="laboral" or not current["intervalos"] or not current["identificado"]:
         raise HTTPException(400,"El trabajador no tiene un turno laboral válido para trasladar ese día.")
     source = current["local"]
     if source==payload.destino:
         raise HTTPException(400,"El destino ya es la sucursal asignada.")
-    after=plan([d],extra_transfer=payload.model_dump())
+    if current.get("intervalos_extra_aprobados"):
+        raise HTTPException(409,"Hay horas extra aprobadas para esta sucursal y fecha. Revisa la solicitud antes de trasladar al trabajador.")
+    after=plan([d],state=scenario,extra_transfer=payload.model_dump())
+    destination_shift=next((s for s in after["shifts"] if s["employee_id"]==emp["id"]),None)
+    if not destination_shift or destination_shift.get("conflicto_operativo") or destination_shift["tipo"]!="laboral":
+        raise HTTPException(400,"El destino no admite este turno en su calendario operativo. Revisa apertura y horario.")
     impact=transfer_impact(before,after,emp["id"],d.isoformat(),source,payload.destino)
     return {"employee":current,"origen":source,"destino":payload.destino,"impacto":impact,
             "empeora":any(r["empeora"] for r in impact),
@@ -302,7 +431,10 @@ def _prepare_vacation_plan(payload, state=None):
         raise HTTPException(422,"Sucursal inválida.")
     if payload.razon_social!="Todas" and payload.razon_social not in {r.get("razon_social") for r in rules.values()}:
         raise HTTPException(422,"Razón social inválida.")
-    return plan_vacations(rrhh.get_all_employees(),rules,rrhh.store.data if state is None else state,
+    scenario=with_approved_overtime(rrhh.store.data if state is None else state,[a-timedelta(days=7),b+timedelta(days=7)])
+    if scenario.get("_planner_overtime_error"):
+        raise HTTPException(503,scenario["_planner_overtime_error"])
+    return plan_vacations(rrhh.get_all_employees(),rules,scenario,
         year=year,start=a,end=b,today=today,local=payload.local,razon_social=payload.razon_social,unidad=payload.unidad,
         coverage=payload.cobertura,complete=payload.completa,allow_split=payload.acuerdo_fraccionamiento,
         holidays=_vacation_holidays(a,b),base_shift=rrhh._turno_base,area_matches=rrhh._match_area_rule,
@@ -355,7 +487,9 @@ def recheck_auto_vacation(item):
     from app.vacation_planner import validate_saved_vacation
     a,b=parse_date(item["inicio"]),parse_date(item["fin"])
     try:
-        validate_saved_vacation(rrhh.get_all_employees(),rrhh.get_branch_rules_settings(),rrhh.store.data,item,hoy_ar(),
+        scenario=with_approved_overtime(rrhh.store.data,[a-timedelta(days=7),b+timedelta(days=7)])
+        if scenario.get("_planner_overtime_error"): raise ValueError(scenario["_planner_overtime_error"])
+        validate_saved_vacation(rrhh.get_all_employees(),rrhh.get_branch_rules_settings(),scenario,item,hoy_ar(),
             _vacation_holidays(a,b),rrhh._turno_base,rrhh._match_area_rule,
             lambda e:lookup_worker_template(e.get("nombre","")))
     except ValueError as exc:
@@ -403,20 +537,13 @@ def vacation_calendar(month: str):
     except ValueError:
         raise HTTPException(400,"Mes inválido (AAAA-MM).")
     dates=[first+timedelta(days=i) for i in range(monthrange(first.year,first.month)[1])]
-    data=plan(dates)
-    # Include pending requests from BOTH vacations and public /solicitar employee_requests as a hypothetical scenario.
-    state = dict(rrhh.store.data)
-    pending = pending_leaves(state)
-    state["vacations"] = [*state.get("vacations", []), *pending]
-    projected = plan(dates,state=state) if pending else data
+    state=with_approved_overtime(rrhh.store.data,dates)
+    data=plan(dates,state=state,include_pending=False)
+    projected=plan(dates,state=state)
     approved=[s for s in data["shifts"] if s["tipo"]=="vacaciones"]
-    proposed = [s for s in projected["shifts"] if s["tipo"] in ("vacaciones", "licencia")
-                and not any(a["employee_id"] == s["employee_id"] and a["fecha"] == s["fecha"]
-                            and a["tipo"] in ("vacaciones", "licencia") for a in data["shifts"])]
-    baseline_state=dict(rrhh.store.data)
-    baseline_state["vacations"] = []
-    baseline_state["planner_absences"] = {}
-    baseline=plan(dates,state=baseline_state)
+    proposed=[s for s in projected["shifts"] if s.get("solicitud_pendiente")]
+    baseline_state={**state,"vacations":[],"planner_absences":{},"employee_requests":[r for r in state.get("employee_requests",[]) if r.get("tipo")!="Solicitud de Feriado"]}
+    baseline=plan(dates,state=baseline_state,include_pending=False)
     k=lambda x:(x["fecha"],x["local"],x["area"],x["inicio"],x["fin"])
     by_key={k(x):x for x in baseline["coverage"]}
     # Dated absence/leave records already participate in build_plan; never synthesize dates
@@ -430,7 +557,7 @@ def vacation_calendar(month: str):
             if any(v["fecha"]==c["fecha"] and v["local"]==c["local"] and v.get("area_cobertura")==c["area"] for v in approved+proposed+absences):
                 conflicts.append({**c,"antes_confirmados":prior["confirmados"],"antes_proyectados":prior["proyectados"]})
 
-    return {"dates":[d.isoformat() for d in dates],"aprobadas":approved,"pendientes":proposed,"ausencias":absences,"conflictos":conflicts}
+    return {"dates":[d.isoformat() for d in dates],"aprobadas":approved,"pendientes":proposed,"ausencias":absences,"conflictos":conflicts,"extras_error":state.get("_planner_overtime_error")}
 
 
 @router.get("/pdf")
@@ -476,30 +603,35 @@ def render_week_pdf(p,razon_social=None,local=None,areas=None,employee_id=None,i
         pdf.set_fill_color(23,49,74);pdf.set_text_color(255);pdf.set_font("Helvetica","B",9)
         pdf.cell(53,9,"Trabajador / Area",border=1,fill=True)
         for d in p["dates"]:
-            pdf.cell(32,9,clean(date.fromisoformat(d).strftime("%d/%m")),border=1,fill=True)
+            events=p.get("calendario_dias",{}).get(d,{}).get("feriados",[])
+            marker=" Feriado" if any(e["tipo"]=="feriado" for e in events) else " No lab." if events else ""
+            pdf.cell(32,9,clean(date.fromisoformat(d).strftime("%d/%m")+marker),border=1,fill=True)
         pdf.ln();pdf.set_text_color(30,41,59)
     header()
     for (_,name,branch,area), rec in sorted(rows.items(),key=lambda x:(x[0][2],x[0][3],x[0][1])):
-        if pdf.get_y()+29>pdf.h-12:header()
+        height=max(29, 28+8*max((len(s.get("intervalos_extra_aprobados",[])) for s in rec.values()),default=0))
+        if pdf.get_y()+height>pdf.h-12:header()
         y=pdf.get_y(); x=10
         pdf.set_font("Helvetica","B",8)
-        pdf.rect(x,y,53,29)
+        pdf.rect(x,y,53,height)
         pdf.set_xy(x+1,y+2);pdf.multi_cell(51,4,clean(f"{name}\n{branch}\n{area}"))
         x+=53
         for d in p["dates"]:
             s=rec.get(d)
-            pdf.set_draw_color(180,190,200);pdf.rect(x,y,32,29)
+            pdf.set_draw_color(180,190,200);pdf.rect(x,y,32,height)
             label="—"
             if s:
                 if s["tipo"]=="laboral":
-                    label="\n".join([*(f"{hhmm(a)}-{hhmm(b)}" for a,b in s["intervalos"]),s["clase"],"Simulado" if not s["confirmado"] else "",s["local"] if s["traslado"] else ""]).strip()
+                    label="\n".join([*(f"{hhmm(a)}-{hhmm(b)}" for a,b in s["intervalos"]),s["clase"],"Simulado" if not s["confirmado"] else "",s["local"] if s["traslado"] else "",*[f"HE {hhmm(a)}-{hhmm(b)}" for a,b in s.get("intervalos_extra_aprobados",[])] ]).strip()
                 elif s["tipo"] in ("vacaciones","licencia"):
                     label=(("Solicitud pendiente" if s.get("solicitud_pendiente") else (s.get("vacacion") or "Licencia")) if incluir_vacaciones else "No asignado")
                 else:label=s["turno"] if s["tipo"] in ("descanso","pendiente") else (s.get("ausencia") or s["tipo"].capitalize())
+                if s.get("conflicto_operativo"):label="Revisar turno / apertura"
+                elif s.get("dia_modo")=="cerrado" and s["tipo"]=="descanso":label="Sucursal cerrada"
             pdf.set_font("Helvetica","",8)
             pdf.set_xy(x+1,y+2);pdf.multi_cell(30,4,clean(label))
             x+=32
-        pdf.set_xy(10,y+29)
+        pdf.set_xy(10,y+height)
     if preview and summary is not None:
         pdf.add_page()
         pdf.set_font("Helvetica","B",14)

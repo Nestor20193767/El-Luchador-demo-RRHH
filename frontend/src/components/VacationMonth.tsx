@@ -76,6 +76,7 @@ export function VacationMonth({filters, onChanged, month, onMonthChange, revisio
       [criticalDays.length,'Días con riesgo adicional'],
     ].map(([n,label])=><div key={String(label)} className="border border-slate-200 dark:border-slate-700 rounded-lg p-3"><b className="text-2xl">{n}</b><div className="text-xs text-slate-500">{label}</div></div>)}</div>
     <div className="flex flex-wrap gap-2 text-xs"><Badge variant="success">Vacaciones aprobadas</Badge><Badge variant="warning">Vacaciones/licencias pendientes</Badge><Badge variant="danger">Ausencia / licencia</Badge></div>
+    {data?.extras_error&&<p className="text-xs text-amber-500">{data.extras_error}</p>}
     {error ? <p className="text-xs text-rose-600">{error}</p> : !data ? <p className="text-xs text-slate-500">Cargando calendario...</p> :
       <div className="overflow-x-auto"><div className="grid grid-cols-7 gap-1 min-w-[760px]">
         {['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(d=><div key={d} className="font-bold text-xs p-2 text-center">{d}</div>)}

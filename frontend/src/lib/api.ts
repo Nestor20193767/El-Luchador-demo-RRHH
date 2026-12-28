@@ -1,3 +1,4 @@
+import type { LegajoQuality } from '../types/legajoQuality';
 import type { SacBudgetResponse, SacMonthInput } from '../types/sacBudget';
 import type { TrackingResponse, CaptureTargetInput, RegisterMovementInput, TrackingConcept } from '../types/provisionTracking';
 import type { VacationPlanInput, VacationPlanResult } from '../types/vacationPlan';
@@ -45,6 +46,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getProvisionTracking: (mes:string) => request<TrackingResponse>(`/api/v1/provision-tracking${buildQuery({mes})}`),
+  saveProvisionReconciliation: (payload:{id:string;local:string;concepto:TrackingConcept;fecha:string;saldo_externo_ars:string;saldo_sistema_centavos:number;nota:string}) =>
+    request<unknown>('/api/v1/provision-tracking/conciliaciones',{method:'POST',body:JSON.stringify(payload)}),
   captureProvisionTarget: (payload:CaptureTargetInput) =>
     request<{ok:boolean;version:number}>('/api/v1/provision-tracking/objetivos',{method:'POST',body:JSON.stringify(payload)}),
   registerProvisionMovement: (payload:RegisterMovementInput) =>
@@ -53,6 +56,7 @@ export const api = {
     request<{ok:boolean;id:string}>(`/api/v1/provision-tracking/movimientos/${encodeURIComponent(movementId)}/revertir`,{method:'POST',body:JSON.stringify(payload)}),
   getPlannerWeek: (start?:string) => request<PlannerWeek>(`/api/v1/planner/week${buildQuery({start})}`),
   getAutoPlannerConfig: (start:string,local:string) => request<AutoPlannerConfig>(`/api/v1/planner/auto/config${buildQuery({start,local})}`),
+  reviewPlannerRoster: (payload:{local:string;employee_ids:string[];action:'confirmar'|'excluir'|'restablecer';motivo:string;fingerprints:Record<string,string>}) => request<{ok:boolean;cantidad:number}>('/api/v1/planner/auto/roster',{method:'POST',body:JSON.stringify(payload)}),
   previewAutoPlanner: (payload:AutoPlannerInput) => request<AutoPlannerResult>('/api/v1/planner/auto/preview',{method:'POST',body:JSON.stringify(payload)}),
   applyAutoPlanner: (payload:AutoPlannerInput & {token:string;confirmar:boolean;revisar_riesgos:boolean}) =>
     request<{ok:boolean;cantidad:number}>('/api/v1/planner/auto/apply',{method:'POST',body:JSON.stringify(payload)}),
@@ -103,6 +107,8 @@ export const api = {
         situacion_registral: f.situacion_registral,
       })}`
     ),
+  getLegajoQuality: (f: Partial<GlobalFilters>) =>
+    request<LegajoQuality>(`/api/v1/employees/legajo-quality/summary${buildQuery({razon_social:f.razon_social,local:f.local,unidad:f.unidad})}`),
   getEmployees: (f: Partial<GlobalFilters> & { search?: string }) =>
     request<{ total: number; items: Employee[] }>(
       `/api/v1/employees${buildQuery({
@@ -300,11 +306,13 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ estado }),
     }),
-  getProductivitySummary: (f: Partial<GlobalFilters>) =>
+  getProductivitySummary: (f: Partial<GlobalFilters>, soloReales = false) =>
     request<any>(
       `/api/v1/productivity/summary${buildQuery({
         razon_social: f.razon_social,
         local: f.local,
+        unidad: f.unidad,
+        solo_reales: soloReales ? "true" : undefined,
       })}`
     ),
   hireEmployee: (payload: Record<string, unknown>) =>

@@ -48,7 +48,7 @@ class TestLaborCosts(unittest.TestCase):
             self.assertIsNone(calculate(salary)["costo_total_mensual"])
         rates=configured_rates()
         e={"mensual_ars":1_000_000,"razon_social":"Misión","clasificacion_registral_excel":"Negro"}
-        self.assertEqual(employee_cost(e,rates)["cargas_patronales"],240_000)
+        self.assertEqual(employee_cost(e,rates)["cargas_patronales"],0.0)
         self.assertIsNone(employee_cost({"mensual_ars":1_000_000},rates)["costo_total_mensual"])
         self.assertTrue(eligible(e))
         self.assertFalse(eligible({"planner_provisional":True}))
@@ -129,9 +129,10 @@ class TestLaborCosts(unittest.TestCase):
         self.assertEqual(jan["calendario_pago"]["cantidad_pagos"],5)
         self.assertEqual(dec["bruto"],2_000_000)
         self.assertEqual(jan["bruto"],2_500_000)
-        self.assertEqual(dec["base_sac_ars"],2_500_000)
-        self.assertEqual(dec["provision_sac_semestral"],1_250_000)
-        self.assertEqual(provision_row({**employee,"costo_laboral":dec},2026,12)["provisiones"]["sac"]["diario"],6720.43)
+        self.assertEqual(dec["base_sac_ars"],2_000_000)
+        self.assertEqual(dec["provision_sac_semestral"],1_000_000)
+        self.assertEqual(jan["provision_cargas_sociales"],dec["provision_cargas_sociales"])
+        self.assertEqual(provision_row({**employee,"costo_laboral":dec},2026,12)["provisiones"]["sac"]["diario"],5376.34)
 
     def test_receipt_employer_takes_precedence(self):
         e={"empleador_legal_recibo":"Misión S.A.","razon_social":"Il Comendatori"}

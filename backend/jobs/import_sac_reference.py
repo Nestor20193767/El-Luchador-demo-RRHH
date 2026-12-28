@@ -4,6 +4,7 @@ Stop FastAPI before running. Dry-run by default. Does not import the app or
 connect to the configured remote database. Back up the complete SQL state.
 """
 from argparse import ArgumentParser
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import copy
@@ -36,7 +37,7 @@ def run(db, csv_file, apply=False):
         raise ValueError("CSV sin filas con IDs estables.")
     if not db.is_file():
         raise FileNotFoundError(f"No existe la base local: {db}")
-    with sqlite3.connect(db.as_uri()+"?mode=ro", uri=True) as c:
+    with closing(sqlite3.connect(db.as_uri()+"?mode=ro", uri=True)) as c, c:
         before, workers = read_state(c)
     updates, reviews, unchanged = plan_import(workers, before, refs)
     print(f"Base SQLite: {db}")
@@ -59,13 +60,13 @@ def run(db, csv_file, apply=False):
     # by the script itself. Backend must be shut down before import.
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     backup = db.with_name(f"private_sac_referencia_backup_{stamp}.db")
-    with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as source, sqlite3.connect(backup) as dest:
+    with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as source, closing(sqlite3.connect(backup)) as dest, dest:
         source.backup(dest)
     mirror = db.with_name("runtime_state.json")
     if mirror.is_file():
         mirror_backup = db.with_name(f"private_sac_referencia_runtime_{stamp}.json")
         mirror_backup.write_bytes(mirror.read_bytes())
-    with sqlite3.connect(db.as_uri()+"?mode=rw",uri=True) as c:
+    with closing(sqlite3.connect(db.as_uri()+"?mode=rw",uri=True)) as c, c:
         c.execute("BEGIN IMMEDIATE")
         current, current_workers = read_state(c)
         if current != before or current_workers != workers:
@@ -93,7 +94,7 @@ def run(db, csv_file, apply=False):
         except OSError as exc:
             if tmp.exists():tmp.unlink()
             print(f"AVISO: SQL guardado; no pudo actualizarse espejo JSON: {exc}")
-    with sqlite3.connect(db.as_uri()+"?mode=ro",uri=True) as c:
+    with closing(sqlite3.connect(db.as_uri()+"?mode=ro",uri=True)) as c, c:
         persisted, _ = read_state(c)
         if persisted != updated:
             raise RuntimeError("Verificación posterior al commit fallida.")

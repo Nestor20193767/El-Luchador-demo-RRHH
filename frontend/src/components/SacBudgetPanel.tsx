@@ -9,8 +9,8 @@ import { Badge, Button, Card } from './ui/primitives';
 const ars = (n:number|null|undefined) => n == null ? '—' : new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS'}).format(n);
 const currentMonth = () => new Intl.DateTimeFormat('en-CA',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit'}).formatToParts(new Date()).filter(p=>p.type==='year'||p.type==='month').map(p=>p.value).join('-');
 const inputClass='rounded-lg border border-slate-300 bg-transparent px-3 py-2 text-sm dark:border-slate-700';
-type Mode = 'fijo'|'dinamico';
-const sum = (rows:SacBudgetEmployee[],key:'fijo_ars'|'dinamico_ars'|'fijo_mensual_ars'|'dinamico_mensual_ars'|'fijo_diario_ars'|'dinamico_diario_ars') => {
+type Mode = 'ahorro'|'fijo'|'dinamico';
+const sum = (rows:SacBudgetEmployee[],key:`${Mode}_ars`|`${Mode}_mensual_ars`|`${Mode}_diario_ars`) => {
   const values=rows.map(r=>r[key]).filter((v):v is number=>v!=null);
   return values.length?values.reduce((a,b)=>a+b,0):null;
 };
@@ -45,7 +45,7 @@ function MonthEditor({employee,month,today,role,refresh,close}:{employee:SacBudg
   </div>;
 }
 export function SacBudgetPanel({filters}:{filters:GlobalFilters}){
-  const [mode,setMode]=useState<Mode>('fijo');
+  const [mode,setMode]=useState<Mode>('ahorro');
   const [month,setMonth]=useState(currentMonth);
   const [data,setData]=useState<SacBudgetResponse|null>(null);
   const [loading,setLoading]=useState(false);
@@ -74,10 +74,11 @@ export function SacBudgetPanel({filters}:{filters:GlobalFilters}){
         <label className="flex items-center gap-2 text-sm"><CalendarDays className="h-4 w-4"/> Mes <input type="month" className={inputClass} min="1900-01" max="2100-12" value={month} onChange={e=>{if(e.target.value)setMonth(e.target.value);}}/></label>
       </div>
       <div className="flex flex-wrap gap-2">
+        <Button variant={mode==='ahorro'?'primary':'outline'} onClick={()=>setMode('ahorro')}>Ahorro habitual 8,33%</Button>
         <Button variant={mode==='fijo'?'primary':'outline'} onClick={()=>{setMode('fijo');setEdit(null);}}>Aguinaldo fijo</Button>
-        <Button variant={mode==='dinamico'?'primary':'outline'} onClick={()=>setMode('dinamico')}>Mayor remuneración del semestre</Button>
+        <Button variant={mode==='dinamico'?'primary':'outline'} onClick={()=>setMode('dinamico')}>Proyección por pagos del semestre</Button>
       </div>
-      <p className="text-sm text-slate-500">{mode==='fijo'?'Importes de Aguinaldo junio/diciembre de Hoja1; si falta el valor se estima sobre la ficha y se señala su origen. No suma extras.':'50% del mayor mes computable estimado. Los meses cerrados usan el registro confirmado; los restantes, el calendario de pagos y los extras registrados. Es el objetivo usado en Costos y seguimiento de nuevas metas.'} El pago semanal sale de Semanal, nunca de semanal real.</p>
+      <p className="text-sm text-slate-500">{mode==='fijo'?'Importes de Aguinaldo junio/diciembre de Hoja1; si falta el valor se estima sobre la ficha y se señala su origen. No suma extras.':mode==='ahorro'?'Base habitual mensual (4 semanas o mensual fijo) más el mayor importe mensual de extras registrados. Meta semestral = 50% de esa base; cuota mensual = base / 12. Es la referencia de ahorro aplicada en Costos y Seguimiento.':'Mitad del mayor mes proyectado según calendario de pagos, registros y extras. Comparación de caja, no liquidación legal ni objetivo automático de ahorro.'} El pago semanal sale de Semanal, nunca de semanal real.</p>
       {data&&<div className="flex flex-wrap gap-2"><Badge variant="outline">{rows.length} trabajadores</Badge><Badge variant="outline">{data.referencias_sql} referencias fijas importadas a SQL</Badge>{noBase>0&&<Badge variant="warning">{noBase} sin importe</Badge>}{mode==='fijo'&&estimates>0&&<Badge variant="warning">{estimates} estimados</Badge>}</div>}
       {loading&&<p className="text-sm text-slate-500">Cargando…</p>}
       {error&&<p className="text-sm text-rose-500">{error}</p>}
@@ -91,24 +92,24 @@ export function SacBudgetPanel({filters}:{filters:GlobalFilters}){
       </div>
       <Card className="p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h3 className="font-bold">Detalle por trabajador</h3><input className={inputClass} placeholder="Buscar trabajador o sucursal" value={query} onChange={e=>setQuery(e.target.value)}/></div>
-        <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-slate-500"><tr className="border-b border-slate-200 dark:border-slate-700"><th className="p-2">Trabajador / sucursal</th><th className="p-2">Semanal</th><th className="p-2">{mode==='fijo'?'Origen':'Mayor mes estimado / registrado'}</th><th className="p-2">Meta SAC</th><th className="p-2">Reserva mes</th><th className="p-2">Ahorro día</th></tr></thead>
+        <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead className="text-slate-500"><tr className="border-b border-slate-200 dark:border-slate-700"><th className="p-2">Trabajador / sucursal</th><th className="p-2">Semanal</th><th className="p-2">{mode==='fijo'?'Origen':mode==='ahorro'?'Base habitual + extras':'Mayor mes estimado / registrado'}</th><th className="p-2">Meta SAC</th><th className="p-2">Reserva mes</th><th className="p-2">Ahorro día</th></tr></thead>
           <tbody>{visible.map(r=>{const m=r.meses.find(m=>m.mes===month);return <React.Fragment key={r.employee_id}>
             <tr className="border-b border-slate-100 dark:border-slate-800">
               <td className="p-2"><button type="button" className="flex items-center gap-1 text-left font-semibold" onClick={()=>{setExpanded(expanded===r.employee_id?null:r.employee_id);setEdit(null);}}><ChevronDown className={'h-4 w-4 '+(expanded===r.employee_id?'rotate-180':'')}/>{r.nombre}</button><div className="pl-5 text-slate-500">{r.local}</div></td>
               <td className="p-2">{ars(m?.semanal_ars)}<div className="text-slate-500">{weekSource(m)}</div></td>
-              <td className="p-2">{mode==='fijo'?r.fuente_fijo:<>{ars(r.mayor_proyectado_ars)} · {r.mes_mayor??'—'}<div className="text-slate-500">Confirmado/parcial: {ars(r.mayor_registrado_ars)} · {r.meses_cerrados}/6 cerrados</div></>}</td>
+              <td className="p-2">{mode==='fijo'?r.fuente_fijo:mode==='ahorro'?<>{ars(r.ahorro_base_habitual_ars)} + {ars(r.ahorro_extra_max_ars)}<div className="text-slate-500">Base de ahorro: {ars(r.ahorro_base_ars)}</div></>:<>{ars(r.mayor_proyectado_ars)} · {r.mes_mayor??'—'}<div className="text-slate-500">Confirmado/parcial: {ars(r.mayor_registrado_ars)} · {r.meses_cerrados}/6 cerrados</div></>}</td>
               <td className="p-2 font-semibold">{ars(r[`${mode}_ars`])}</td><td className="p-2">{ars(r[`${mode}_mensual_ars`])}</td><td className="p-2 font-semibold text-emerald-600 dark:text-emerald-400">{ars(r[`${mode}_diario_ars`])}</td>
             </tr>
             {expanded===r.employee_id&&<tr><td colSpan={6} className="p-3 bg-slate-50 dark:bg-slate-900/30">
               <div className="mb-2 text-xs text-slate-500">Calendario y registros de remuneración · {r.meses_cerrados}/6 meses cerrados</div>
               <table className="w-full text-left text-xs"><thead><tr className="text-slate-500">{['Mes','Pagos','Ordinario previsto','Ordinario registrado','Extras','Total registrado','Base estimada','Estado',''].map(h=><th key={h} className="p-2">{h}</th>)}</tr></thead><tbody>
-              {r.meses.map(m=><tr key={m.mes} className="border-t border-slate-200 dark:border-slate-800"><td className="p-2">{m.mes}</td><td className="p-2">{m.cantidad_pagos}</td><td className="p-2">{ars(m.proyectado_ordinario_ars)}</td><td className="p-2">{ars(m.registrado?.ordinario_ars)}</td><td className="p-2">{ars(m.registrado?.extras_ars)}</td><td className="p-2">{ars(m.real_ars)}</td><td className="p-2">{ars(m.computable_estimado_ars)}</td><td className="p-2">{m.estado}</td><td className="p-2">{mode==='dinamico'&&m.mes<=data.hoy.slice(0,7)&&<Button size="sm" variant="outline" onClick={()=>setEdit(m.mes)}>{m.registrado?'Editar':'Registrar'}</Button>}</td></tr>)}
+              {r.meses.map(m=><tr key={m.mes} className="border-t border-slate-200 dark:border-slate-800"><td className="p-2">{m.mes}</td><td className="p-2">{m.cantidad_pagos}</td><td className="p-2">{ars(m.proyectado_ordinario_ars)}</td><td className="p-2">{ars(m.registrado?.ordinario_ars)}</td><td className="p-2">{ars(m.registrado?.extras_ars)}</td><td className="p-2">{ars(m.real_ars)}</td><td className="p-2">{ars(m.computable_estimado_ars)}</td><td className="p-2">{m.estado}</td><td className="p-2">{mode!=='fijo'&&m.mes<=data.hoy.slice(0,7)&&<Button size="sm" variant="outline" onClick={()=>setEdit(m.mes)}>{m.registrado?'Editar':'Registrar'}</Button>}</td></tr>)}
               </tbody></table>
-              {mode==='dinamico'&&edit&&r.meses.find(m=>m.mes===edit)&&<MonthEditor key={r.employee_id+edit} employee={r} month={r.meses.find(m=>m.mes===edit)!} today={data.hoy} role={filters.role} refresh={()=>setRevision(v=>v+1)} close={()=>setEdit(null)}/>}
+              {mode!=='fijo'&&edit&&r.meses.find(m=>m.mes===edit)&&<MonthEditor key={r.employee_id+edit} employee={r} month={r.meses.find(m=>m.mes===edit)!} today={data.hoy} role={filters.role} refresh={()=>setRevision(v=>v+1)} close={()=>setEdit(null)}/>}
             </td></tr>}
           </React.Fragment>})}</tbody>
         </table>{visible.length===0&&<p className="p-4 text-sm text-slate-500">Sin trabajadores para estos filtros.</p>}</div>
-        <p className="mt-3 text-xs text-slate-500">Los totales suman trabajadores por sucursal base, sin duplicar asignaciones adicionales. Los importes desconocidos no se convierten en cero. La reserva mensual es meta semestral / 6 y el ahorro diario se divide entre días corridos del mes. Validar devengamiento, componentes y proporcionalidad antes de liquidar.</p>
+        <p className="mt-3 text-xs text-slate-500">Los totales suman trabajadores por sucursal base, sin duplicar asignaciones adicionales. Los importes desconocidos no se convierten en cero. La reserva mensual es meta semestral / 6 y el ahorro diario se divide entre días corridos del mes. En Seguimiento se recalcula el faltante a partir de los depósitos y retiros registrados. No sustituye la liquidación legal: validar devengamiento, componentes y proporcionalidad.</p>
       </Card>
     </>}
   </div>;

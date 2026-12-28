@@ -37,7 +37,7 @@ const NAV_GROUPS: {
       { id: 'monitor', label: 'Documentación y habilitaciones', icon: FileCheck2 },
       { id: 'employees', label: 'Legajos Digitales', icon: Users },
       { id: 'hiring', label: 'Altas & Bajas', icon: UserPlus },
-      { id: 'schedule', label: 'Turnos & Feriados', icon: CalendarDays },
+      { id: 'schedule', label: 'Planificación horaria', icon: CalendarDays },
       { id: 'requests', label: 'Solicitudes', icon: Inbox },
       { id: 'vacations', label: 'Vacaciones y ausentismo', icon: Umbrella },
       { id: 'payroll', label: 'Salarios & Anticipos', icon: CreditCard },

@@ -17,6 +17,7 @@ export function ReceiptCoverage({summary:g}:{summary:LaborSummary}) {
   return <div className="mt-2 space-y-1 text-xs">
     <p>Con recibo mensual registrado: <b>{count??'—'}</b> de {g.trabajadores}</p>
     <p className="text-slate-500">Sin recibo mensual confirmado: <b>{count==null?'—':g.trabajadores-count}</b></p>
+    <p>Sin desembolso patronal previsto: <b>{g.sin_desembolso_patronal_previsto??'—'}</b>{!!g.sin_desembolso_patronal_excel&&' · '+g.sin_desembolso_patronal_excel+' según padrón Excel (por confirmar)'}</p>
   </div>;
 }
 
@@ -30,7 +31,7 @@ export function ProvisionAmounts({summary:g,period='diario',days}:{summary:Labor
       return <div key={key} className={'rounded-xl border p-3 '+(sac?'border-emerald-500/30 bg-emerald-500/[0.07]':'border-blue-500/30 bg-blue-500/[0.07]')}>
         <div className={'flex items-center justify-between gap-1 text-xs font-bold '+(sac?'text-emerald-700 dark:text-emerald-300':'text-blue-700 dark:text-blue-300')}>
           <span>{title} / {periodLabel[period]}</span>
-          <InfoTip title={title} text={sac?'Meta dinámica: mitad del mayor mes estimado del semestre / 6. No incluye cargas patronales.':'Suma de estimaciones por trabajador sobre bases de recibo o provisionales. Incluye previsión de cargas sobre SAC y plus de esa base. Validar con contador; sin recibo no implica ausencia de obligación.'} align="right"/>
+          <InfoTip title={title} text={sac?'Referencia de ahorro: sueldo habitual (4 semanas o mensual fijo) más máximo extra mensual registrado, dividido por 12. No incluye cargas patronales ni reemplaza la liquidación.':'Suma de estimaciones por trabajador sobre bases de recibo o provisionales; excluye el desembolso patronal previsto de personal identificado no registrado sin base de recibo. Incluye previsión de cargas sobre SAC y plus de esa base. Validar con contador; sin recibo no implica ausencia de obligación.'} align="right"/>
         </div>
         <p className={'mt-1 break-words text-lg font-extrabold tabular-nums '+(sac?'text-emerald-700 dark:text-emerald-300':'text-blue-700 dark:text-blue-300')}>{provisionARS(g.provisiones[key][period])}</p>
         {period!=='mensual'&&<p className="text-xs text-slate-500">Por mes: {provisionARS(g.provisiones[key].mensual)}</p>}
@@ -39,13 +40,18 @@ export function ProvisionAmounts({summary:g,period='diario',days}:{summary:Labor
           <div className="mt-2 space-y-1 border-t border-blue-500/20 pt-2 text-xs">
             <p>Base remunerativa de recibo: <b>{provisionARS(g.patronal_documentada?.[period])}</b></p>
             <p className="text-amber-700 dark:text-amber-300">Base pendiente de validar: <b>{provisionARS(g.patronal_provisional?.[period])}</b></p>
+            <p className="pt-1 text-slate-500">Desglose mensual del total:</p>
+            <p>Sobre sueldo: <b>{provisionARS(g.costos.cargas_patronales)}</b></p>
+            <p>Sobre SAC: <b>{provisionARS(g.costos.cargas_sac)}</b></p>
+            <p>Sobre plus: <b>{provisionARS(g.costos.cargas_plus)}</b></p>
           </div>}
       </div>;
     })}
-    <div className="rounded-xl border border-amber-500/25 p-3">
-      <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">Reserva adicional / {periodLabel[period]}</p>
-      <p className="mt-1 text-base font-bold tabular-nums">{provisionARS(g.provisiones.reserva_adicional[period])}</p>
-      <p className="text-xs text-slate-500">SAC + patronal + ART informada + plus vacacional. No volver a sumar los recuadros anteriores.</p>
+    <div className="rounded-xl border border-violet-500/30 bg-violet-500/[0.07] p-3">
+      <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">Vacaciones · ahorro de caja / {periodLabel[period]}</p>
+      <p className="mt-1 text-base font-bold tabular-nums">{provisionARS(g.provisiones.vacaciones_liquidez[period])}</p>
+      <p className="text-xs text-slate-500">{period==='mensual'?'Por día corrido ('+days+' días): '+provisionARS(g.provisiones.vacaciones_liquidez.diario):'Por mes: '+provisionARS(g.provisiones.vacaciones_liquidez.mensual)}</p>
+      <p className="text-xs text-slate-500">Sueldo habitual y días de vacaciones; plazo por trabajador. No es costo adicional.</p>
     </div>
   </div>;
 }
@@ -88,12 +94,17 @@ export function DashboardProvisionCards({filters,month,regFilter}:{filters:Globa
   return <div className="space-y-3">
     <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
       <h4 className="mb-2 text-sm font-bold">Total de sucursales filtradas</h4>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid gap-3 sm:grid-cols-3">
         {(['sac','cargas_sociales'] as const).map(key=><div key={key} className={'rounded-xl border p-3 '+(key==='sac'?'border-emerald-500/30 bg-emerald-500/[0.07]':'border-blue-500/30 bg-blue-500/[0.07]')}>
           <p className="text-xs font-bold">{key==='sac'?'Aguinaldo (SAC)':'Cargas patronales estimadas'} / día corrido</p>
           <p className={'mt-1 text-xl font-extrabold tabular-nums '+(key==='sac'?'text-emerald-600 dark:text-emerald-300':'text-blue-600 dark:text-blue-300')}>{provisionARS(data.resumen.provisiones[key].diario)}</p>
           <p className="text-xs text-slate-500">Por mes: {provisionARS(data.resumen.provisiones[key].mensual)}</p>
         </div>)}
+        <div className="rounded-xl border border-violet-500/30 bg-violet-500/[0.07] p-3">
+          <p className="text-xs font-bold">Vacaciones · ahorro de caja / día corrido</p>
+          <p className="mt-1 text-xl font-extrabold tabular-nums text-violet-600 dark:text-violet-300">{provisionARS(data.resumen.provisiones.vacaciones_liquidez.diario)}</p>
+          <p className="text-xs text-slate-500">Por mes: {provisionARS(data.resumen.provisiones.vacaciones_liquidez.mensual)}</p>
+        </div>
       </div>
       <p className="mt-2 text-xs text-slate-500">Las cargas incluyen referencias provisionales; no son importes liquidados. Sin conexión a Mercado Pago.</p>
     </div>

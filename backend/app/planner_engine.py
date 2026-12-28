@@ -9,6 +9,9 @@ from datetime import date, timedelta
 from collections import defaultdict
 from typing import Any
 from app.vacation_entitlement import is_vacation, parse_date
+from app.planner_roster import roster_snapshot
+from app.planner_availability import leave_by_worker, overtime_for_shifts, covers, work_ranges
+from app.planner_day_config import day_config, configured_window, clip_ranges, calendar_metadata, holiday_events
 
 RANGE = re.compile(r"(\d{1,2}):(\d{2})\s*[-–—]\s*(\d{1,2}):(\d{2})")
 
@@ -67,12 +70,18 @@ def opening_window(rule: dict, day: date, area: str) -> tuple[int, int]:
         return 450, 1230
 
 
+def operating_window(rules,state,branch,day,area):
+    return configured_window(day_config(state,branch,day),opening_window(rules.get(branch,{}),day,area))
+
+
 def minimums_for_day(rules, state, branch, day):
     defaults = dict((rules.get(branch) or {}).get("minimos_area") or {})
     weekly = (state.get("planner_week_requirements") or {}).get(f"{monday(day).isoformat()}|{branch}", {})
     for area, values in weekly.items():
         if isinstance(values, list) and len(values) == 7:
             defaults[area] = int(values[day.weekday()])
+    if day_config(state,branch,day)["mode"]=="cerrado":
+        return {area:0 for area in defaults}
     return defaults
 
 
@@ -133,26 +142,31 @@ def fallback_label(emp: dict, day: date, rule: dict, base: str) -> str:
 
 
 
-def build_plan(employees: list[dict], dates: list[date], rules: dict, state: dict, base_shift, area_matches, *, extra_transfer: dict | None = None) -> dict:
+def build_plan(employees: list[dict], dates: list[date], rules: dict, state: dict, base_shift, area_matches, *, extra_transfer: dict | None = None, include_pending: bool = True) -> dict:
     shifts, pending, transfers = [], [], []
     shifts_by_key = state.get("planner_assignments", {})
     weekly = state.get("planner_templates", {})
     applied_transfers = dict(state.get("planner_transfers", {}))
     if extra_transfer:
         applied_transfers[f"{extra_transfer['fecha']}|{extra_transfer['employee_id']}"] = extra_transfer
-    leaves = state.get("vacations", [])
+    roster = roster_snapshot(employees,rules,state)
+    leaves = leave_by_worker(state,include_pending)
     absence = state.get("planner_absences", {})
     for emp in employees:
         if emp.get("estado_laboral") == "Desvinculado":
             continue
-        eid, branch = emp["id"], emp.get("local", "")
-        valid = emp.get("estado_validacion") not in ("Sin identificar", "Posible duplicado") and not emp.get("planner_provisional")
-        emp_name = emp.get("nombre_oficial") or emp.get("nombre", eid)
+        eid, branch = emp.get("id"), emp.get("local", "")
+        check = roster.get(str(eid))
+        if not check or check["estado"] in ("bloqueado","excluido"):
+            continue
+        valid = check["estado"] == "habilitado"
+        emp_name = check["nombre"]
         for d in dates:
             iso, key = d.isoformat(), f"{d.isoformat()}|{eid}"
             saved = shifts_by_key.get(key)
             manual = state.get("replacements", {}).get(key)
-            entry = (weekly.get(eid) or [None]*7)[d.weekday()]
+            entries = weekly.get(eid) or []
+            entry = entries[d.weekday()] if len(entries)==7 else None
             raw = str(base_shift(emp, d) or "")
             label, confirmed, source = raw, False, "Simulado"
             if entry:
@@ -170,19 +184,22 @@ def build_plan(employees: list[dict], dates: list[date], rules: dict, state: dic
                 confirmed, source = bool(saved.get("confirmado", True)), ("Planificación aprobada" if saved.get("confirmado") else "Propuesta automática") if saved.get("auto_generado") else "Asignación manual"
             elif manual:
                 label, confirmed, source = str(manual.get("turno", "")), True, "Asignación previa"
-            vacation = next((v for v in leaves if v.get("employee_id")==eid and v.get("estado")=="Aprobada" and v.get("inicio","")<=iso<=v.get("fin","")), None)
+            vacation = next((v for a,b,v in leaves.get(eid,[]) if a<=d<=b),None)
             aus = absence.get(key)
             tr = applied_transfers.get(key)
             target = tr.get("destino", branch) if tr else branch
             # Only a validated transfer within the same legal entity may change working branch.
             if rules.get(target, {}).get("razon_social") != emp.get("razon_social") or target not in rules:
                 target = branch
+            if vacation or (aus and aus.get("jornada_completa")):
+                target=branch
             ranges = intervals(label)
             resting = bool(re.search(r"descanso|franco", label, re.I))
             unassigned = bool(saved and str(saved.get("turno","")).strip().lower()=="sin asignar")
             missing = not ranges and not resting and not unassigned
-            if missing:
-                pending.append({"employee_id":eid,"nombre":emp_name,"local":branch,"area":emp.get("unidad_negocio",""),"razon_social":emp.get("razon_social",""),"fecha":iso,"motivo":"Horario sin confirmar"})
+            if missing and valid:
+                if not vacation and not aus:
+                    pending.append({"employee_id":eid,"nombre":emp_name,"local":branch,"area":emp.get("unidad_negocio",""),"razon_social":emp.get("razon_social",""),"fecha":iso,"motivo":"Horario sin confirmar"})
                 label = fallback_label(emp,d,rules.get(branch,{}),label)
                 ranges = intervals(label)
                 confirmed = False
@@ -195,11 +212,12 @@ def build_plan(employees: list[dict], dates: list[date], rules: dict, state: dic
                 pending.append({"employee_id":eid,"nombre":emp_name,"local":branch,"area":emp.get("unidad_negocio",""),"razon_social":emp.get("razon_social",""),"fecha":iso,"motivo":"Sin turno asignable: revisar"})
             if vacation:
                 typ = "vacaciones" if is_vacation(vacation.get("tipo")) else "licencia"
-                ranges = []
+                ranges,confirmed = [],False
+                source = "Solicitud pendiente" if vacation.get("auto_pendiente") else "Licencia aprobada"
             elif aus:
                 # Do not infer which hours a partial absence overlaps; flag it, exclude full-day absences only.
                 if aus.get("jornada_completa"):
-                    typ, ranges = "ausencia", []
+                    typ, ranges, confirmed = "ausencia", [], False
                 else:
                     confirmed = False
                     pending.append({"employee_id":eid,"nombre":emp_name,"local":branch,"area":emp.get("unidad_negocio",""),"razon_social":emp.get("razon_social",""),"fecha":iso,"motivo":"Ausencia parcial: intervalo pendiente"})
@@ -210,23 +228,80 @@ def build_plan(employees: list[dict], dates: list[date], rules: dict, state: dic
                 typ,ranges,confirmed="pendiente",[],False
             elif resting:
                 ranges = []
+            if not valid:
+                ranges,confirmed=[],False
+                if typ=="laboral":
+                    typ,label="pendiente","Padrón por confirmar"
+                pending.append({"employee_id":eid,"nombre":emp_name,"local":branch,"area":emp.get("unidad_negocio",""),
+                                "razon_social":emp.get("razon_social",""),"fecha":iso,"motivo":check["motivo"]})
+            # Branch/date exceptions affect the operational roster, never edit the base template.
+            # Preserve dated manual/confirmed assignments as reviewable conflicts instead of
+            # silently changing them. Absences and vacation keep their own status.
+            dc=day_config(state,target,d)
+            events=holiday_events(d)
+            conflict=None
+            original=label
+            adjustment=False
+            if typ in ("laboral","descanso","pendiente") and not (parse_date(emp.get("fecha_ingreso")) and parse_date(emp.get("fecha_ingreso"))>d) and dc["mode"] in ("cerrado","medio_dia"):
+                dated=bool((saved and (saved.get("confirmado") or not saved.get("auto_generado"))) or manual or tr)
+                # Use the target branch's operating hours for transferred personnel.
+                win=operating_window(rules,state,target,d,emp.get("unidad_negocio",""))
+                closed=dc["mode"]=="cerrado" or win==(0,0)
+                if closed:
+                    if dated and typ=="laboral" and ranges:
+                        conflict="Turno fechado registrado en día cerrado. Revisar sin alterar el registro original."
+                        typ,confirmed,label="pendiente",False,"Cierre · turno registrado a revisar"
+                    else:
+                        typ,confirmed,label="descanso",bool(valid and not aus),"Sucursal cerrada" if dc["mode"]=="cerrado" else "Área sin apertura"
+                    ranges=[]
+                    source="Calendario operativo"
+                    adjustment=True
+                elif typ=="laboral" and ranges:
+                    clipped=clip_ranges(ranges,win)
+                    if clipped!=ranges:
+                        if dated:
+                            conflict="Turno fechado fuera del horario especial. Revisar el registro original."
+                            typ,confirmed,label,ranges="pendiente",False,"Horario especial · turno a revisar",[]
+                        elif clipped:
+                            ranges=clipped
+                            label="Horario especial ("+" / ".join(f"{hhmm(a)}-{hhmm(b)}" for a,b in ranges)+")"
+                            confirmed=False
+                        else:
+                            typ,confirmed,label,ranges="pendiente",False,"Horario especial · sin coincidencia",[]
+                        source="Calendario operativo"
+                        adjustment=True
+            if conflict:
+                pending.append({"employee_id":eid,"nombre":emp_name,"local":target,"area":emp.get("unidad_negocio",""),
+                                "razon_social":emp.get("razon_social",""),"fecha":iso,"motivo":conflict})
             if not confirmed and typ=="laboral" and not missing:
                 pending.append({"employee_id":eid,"nombre":emp_name,"local":branch,"area":emp.get("unidad_negocio",""),"razon_social":emp.get("razon_social",""),"fecha":iso,"motivo":"Turno simulado"})
-            rec = {"employee_id":eid,"nombre":emp_name,"fecha":iso,"local":target,"origen":branch,"razon_social":emp.get("razon_social",""),"area":emp.get("unidad_negocio",""),"rol":emp.get("rol",""),"turno":label.replace("*","").strip(),"tipo":typ,"clase":shift_kind(label,ranges),"intervalos":ranges,"intervalos_programados":planned_ranges,"confirmado":bool(confirmed and valid),"identificado":bool(valid),"fuente":source if confirmed or (saved and saved.get("auto_generado")) else "Simulado","traslado":bool(tr and target!=branch),"vacacion":vacation.get("tipo") if vacation else None,"ausencia":aus.get("tipo") if aus else None,"solicitud_pendiente":bool(vacation and vacation.get("auto_pendiente")),"no_disponible":bool(emp.get("estado_laboral")=="Licencia" or (parse_date(emp.get("fecha_ingreso")) and parse_date(emp.get("fecha_ingreso"))>d)),"auto_generado":bool(saved and saved.get("auto_generado"))}
+            rec = {"employee_id":eid,"nombre":emp_name,"fecha":iso,"local":target,"origen":branch,"razon_social":emp.get("razon_social",""),"area":emp.get("unidad_negocio",""),"rol":emp.get("rol",""),"turno":label.replace("*","").strip(),"tipo":typ,"clase":shift_kind(label,ranges),"intervalos":ranges,"intervalos_programados":planned_ranges,"confirmado":bool(confirmed and valid),"identificado":bool(valid),"fuente":source if vacation or confirmed or (saved and saved.get("auto_generado")) else "Simulado","traslado":bool(tr and target!=branch),"vacacion":vacation.get("tipo") if vacation else None,"ausencia":aus.get("tipo") if aus else None,"solicitud_pendiente":bool(vacation and vacation.get("auto_pendiente")),"no_disponible":bool(emp.get("estado_laboral")=="Licencia" or (parse_date(emp.get("fecha_ingreso")) and parse_date(emp.get("fecha_ingreso"))>d)),"auto_generado":bool(saved and saved.get("auto_generado"))}
+            rec.update(dia_modo=dc["mode"],dia_configurado=dc["configurado"],feriados=events,
+                       conflicto_operativo=conflict,ajuste_operativo=adjustment,turno_original=original if adjustment else None,
+                       intervalos_extra_aprobados=[],horas_extra_ids=[])
             shifts.append(rec)
             if tr and target!=branch:
                 transfers.append({**rec,"seguro_revisado":bool(tr.get("seguro_revisado"))})
     for n, pos in enumerate(state.get("planner_unfilled_positions", [])):
         for d in dates:
+            if day_config(state,pos.get("local",""),d)["mode"]=="cerrado":continue
             pending.append({**pos,"employee_id":f"UNFILLED-{n}","fecha":d.isoformat()})
+    extra_conflicts=overtime_for_shifts(shifts,state.get("_planner_approved_overtime",[]),dates)
     boundaries = set(range(0,1441,30))
+    # Add all ledger endpoints to every scenario, even if a vacation or transfer
+    # invalidates the interval, so before/after comparisons use identical slots.
+    horizon={d.isoformat() for d in dates}
+    for r in state.get("_planner_approved_overtime",[]):
+        a,b=r.get("inicio"),r.get("fin")
+        if r.get("fecha") in horizon and type(a) is int and type(b) is int and 0<=a<b<=1440:
+            boundaries.update((a,b))
     for s in shifts:
         for a,b in s["intervalos_programados"]:
             boundaries.update((a,b))
     for branch, rule in rules.items():
         for d in dates:
             for area in minimums_for_day(rules,state,branch,d):
-                boundaries.update(opening_window(rule,d,area))
+                boundaries.update(operating_window(rules,state,branch,d,area))
     points=sorted(boundaries)
     slots = [[a,b] for a,b in zip(points,points[1:])]
     coverage = []
@@ -247,18 +322,18 @@ def build_plan(employees: list[dict], dates: list[date], rules: dict, state: dic
             for area, minimum in minima.items():
                 minimum=int(minimum)
                 if minimum<=0: continue
-                a0,b0=opening_window(rule,d,area)
+                a0,b0=operating_window(rules,state,branch,d,area)
                 available=by_area[area]
                 for a,b in slots:
                     if not (a>=a0 and b<=b0):
                         continue
                     active=[s for s in available if s["tipo"]=="laboral" and s["identificado"]
                             and not s.get("ausencia") and s["razon_social"]==rule.get("razon_social")
-                            and any(x<=a and y>=b for x,y in s["intervalos"])]
+                            and covers(work_ranges(s),a,b)]
                     real=[s for s in active if s["confirmado"]]
                     sim=[s for s in active if not s["confirmado"]]
-                    coverage.append({"fecha":iso,"local":branch,"razon_social":rule.get("razon_social",""),"area":area,"inicio":a,"fin":b,"minimo":minimum,"confirmados":len(real),"proyectados":len(active),"deficit_confirmado":max(0,minimum-len(real)),"deficit_proyectado":max(0,minimum-len(active)),"nombres":[s["nombre"] for s in real],"simulados":[s["nombre"] for s in sim],"ausentes":[s["nombre"] for s in available if s["tipo"] in ("vacaciones","licencia","ausencia") or s.get("ausencia")]})
-    return {"dates":[d.isoformat() for d in dates],"slots":slots,"shifts":shifts,"coverage":coverage,"pending":pending,"transfers":transfers,"rules":rules}
+                    coverage.append({"fecha":iso,"local":branch,"razon_social":rule.get("razon_social",""),"area":area,"inicio":a,"fin":b,"minimo":minimum,"confirmados":len(real),"proyectados":len(active),"deficit_confirmado":max(0,minimum-len(real)),"deficit_proyectado":max(0,minimum-len(active)),"nombres":[s["nombre"] for s in real],"nombres_extra":[s["nombre"] for s in real if covers(s["intervalos_extra_aprobados"],a,b)],"simulados":[s["nombre"] for s in sim],"ausentes":[s["nombre"] for s in available if s["tipo"] in ("vacaciones","licencia","ausencia") or s.get("ausencia")]})
+    return {"dates":[d.isoformat() for d in dates],"slots":slots,"shifts":shifts,"coverage":coverage,"pending":pending,"transfers":transfers,"rules":rules,"roster":list(roster.values()),"extras_conflictos":extra_conflicts,"extras_error":state.get("_planner_overtime_error"),"calendario_dias":calendar_metadata(dates,rules,state)}
 
 
 def transfer_impact(before:dict, after:dict, employee_id:str, iso:str, source:str, target:str) -> list[dict]:

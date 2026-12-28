@@ -98,3 +98,10 @@ def payroll_projection(employee,year,month,rules=None):
             "anual_proyectado_ars":money(annual),"promedio_mensual_ars":money(average),
             "fraccion_anual":cal["cantidad_pagos"]/cal["pagos_anio"],
             "diferencia_ficha_ars":money(cash-nominal) if cash is not None and nominal is not None else None}
+
+def habitual_monthly(plan):
+    """Operational four-week reference, distinct from actual scheduled cash."""
+    if plan["frecuencia"]=="semanal":
+        weekly=positive(plan.get("semanal_ars"))
+        return weekly*4 if weekly is not None else None
+    return positive(plan.get("mensual_ficha_ars"))

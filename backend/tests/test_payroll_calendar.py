@@ -1,6 +1,6 @@
 import unittest
 from app.payroll_calendar import configured_payment_rules, validate_payment_rules, payment_dates, payroll_projection
-from app.labor_costs import employee_cost, DEFAULT_RATES, provision_row, summarize
+from app.labor_costs import employee_cost, DEFAULT_RATES, provision_row, summarize, provisions
 from app.provision_tracking import reference_for
 
 
@@ -49,7 +49,8 @@ class WeeklyCalendarTest(unittest.TestCase):
         self.assertEqual(four["provision_sac"],60_000)
         self.assertEqual(four["provision_plus_vacacional"],23_333.33)
         self.assertEqual(five["provision_plus_vacacional"],29_166.67)
-        self.assertEqual(five["provision_vacaciones_liquidez"],175_000)
+        self.assertEqual(five["provision_vacaciones_liquidez"],125_000)
+        self.assertEqual(four["provision_vacaciones_liquidez"],125_000)
         self.assertEqual(five["vacaciones_pago_completo_anual"],1_820_000)
         self.assertEqual(four["vacaciones_pago_completo_anual"],five["vacaciones_pago_completo_anual"])
         self.assertEqual(five["escenario_total"]["provision_sac"],208_333.33)
@@ -58,6 +59,35 @@ class WeeklyCalendarTest(unittest.TestCase):
         self.assertEqual(reference_for([row],"sac",{})["centavos"],6_000_000)
         self.assertEqual(reference_for([row],"sac",{})["calendarios_pago"][0]["cantidad_pagos"],5)
         self.assertEqual(summarize([row])["costos"]["bruto"],2_500_000)
+
+    def test_vacation_cash_six_months_and_actual_days(self):
+        e={**self.e,"semanal_ars":500_000,"meses_ahorro_vacaciones":6}
+        for year,month,days,expected in ((2027,2,28,8928.57),(2028,2,29,8620.69),
+                                        (2027,4,30,8333.33),(2027,1,31,8064.52)):
+            with self.subTest(year=year,month=month):
+                c=employee_cost(e,DEFAULT_RATES,year,month,self.rules)
+                v=c["vacation_cash_plan"]
+                self.assertEqual(v["objetivo_ars"],1_500_000)
+                self.assertEqual(v["mensual_ars"],250_000)
+                self.assertEqual(v["dias_mes"],days)
+                self.assertEqual(v["diario_ars"],expected)
+                self.assertEqual(provisions(c,year,month)["vacaciones_liquidez"]["diario"],expected)
+                row=provision_row({**e,"costo_laboral":c},year,month)
+                self.assertEqual(reference_for([row],"vacaciones_liquidez",{})["centavos"],25_000_000)
+
+    def test_vacation_cash_default_missing_and_monthly_exception(self):
+        e={**self.e,"semanal_ars":500_000,"dias_vacaciones_lct":28}
+        c=employee_cost(e,DEFAULT_RATES,2027,1,self.rules)
+        self.assertEqual(c["vacation_cash_plan"]["objetivo_ars"],2_000_000)
+        self.assertEqual(c["vacation_cash_plan"]["meses_ahorro"],12)
+        self.assertEqual(c["provision_vacaciones_liquidez"],166666.67)
+        for missing in ({**e,"dias_vacaciones_lct":None},
+                        {**e,"semanal_ars":None,"mensual_ars":None}):
+            c=employee_cost(missing,DEFAULT_RATES,2027,1,self.rules)
+            self.assertIsNone(c["provision_vacaciones_liquidez"])
+        monthly=employee_cost({**self.e,"frecuencia_pago":"mensual"},DEFAULT_RATES,2027,1,self.rules)
+        self.assertEqual(monthly["vacation_cash_plan"]["objetivo_ars"],1_400_000)
+        self.assertEqual(monthly["vacation_cash_plan"]["divisor_base"],30)
 
     def test_no_receipt_provisional_depends_on_calendar(self):
         four=employee_cost(self.e,DEFAULT_RATES,2026,2,self.rules)
