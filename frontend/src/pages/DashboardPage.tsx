@@ -1,10 +1,13 @@
 import React,{useEffect,useState} from 'react';
+import {motion,useReducedMotion} from 'framer-motion';
+import {Users,Wallet,PiggyBank,CalendarCheck2,ChevronRight,type LucideIcon} from 'lucide-react';
+import {SPRING_TAB} from '../lib/motion';
 import {Bar,BarChart,CartesianGrid,ResponsiveContainer,Tooltip,XAxis,YAxis} from 'recharts';
 import {api} from '../lib/api';
 import {formatARS,formatMillions} from '../lib/utils';
 import type {GlobalFilters,KpiResponse,ModuleId} from '../types/rrhh';
 import type {PlannerWeek} from '../types/planner';
-import {Button,Card,Select,Skeleton} from '../components/ui/primitives';
+import {Button,Card,InfoTip,Select,Skeleton} from '../components/ui/primitives';
 import {mondayISO,matches} from '../components/PlannerCoverage';
 import {groupCoverage,percent,summarizeCoverage} from '../lib/coverageMetrics';
 import {DashboardProvisionCards} from '../components/BranchProvisionCards';
@@ -20,14 +23,27 @@ type ExtendedKpis=KpiResponse&{
   por_registracion?:{situacion:string;headcount:number;masa_mensual:number}[];
   cumpleanos_mes?:unknown[];sin_fecha_nacimiento?:number;
 };
-function Metric({label,value,caption,onClick}:{label:string;value:string|number;caption:string;onClick?:()=>void}){
-  return <Card className="p-4 min-w-0"><button type="button" disabled={!onClick} onClick={onClick} className="block w-full text-left">
-    <p className="text-sm text-slate-500 dark:text-slate-400">{label}</p>
-    <p className="mt-2 text-2xl font-extrabold tabular-nums break-words">{value}</p><p className="mt-1 text-xs text-slate-500">{caption}</p>
-  </button></Card>;
+function Metric({label,value,caption,tip,cta,icon:Icon,accent,index,onClick}:{
+ label:string;value:string|number;caption:string;tip:string;cta:string;icon:LucideIcon;accent:string;index:number;onClick:()=>void;
+}){
+  const reduced=useReducedMotion();
+  return <motion.div className="min-w-0 h-full" initial={reduced?false:{opacity:0,y:8}} animate={{opacity:1,y:0}} transition={reduced?{duration:0}:{delay:index*.04,duration:.18}}>
+    <Card className="group relative h-full p-4 min-w-0 transition-all duration-150 hover:-translate-y-0.5 hover:border-blue-500/50 hover:shadow-lg motion-reduce:transform-none">
+      <div className="relative z-10 flex justify-between items-start gap-2 pointer-events-none">
+        <div className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+          {label}<span className="pointer-events-auto"><InfoTip title={label} text={tip} position="bottom" align={index===3?'right':'left'}/></span>
+        </div>
+        <div className={'flex h-9 w-9 items-center justify-center shrink-0 rounded-xl transition-transform group-hover:scale-105 motion-reduce:transform-none '+accent}><Icon className="h-5 w-5"/></div>
+      </div>
+      <p className="mt-2 text-2xl font-extrabold tabular-nums break-words">{value}</p>
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-1 text-xs text-slate-500"><span>{caption}</span><span className="inline-flex items-center gap-0.5 font-semibold text-blue-600 dark:text-blue-400">{cta}<ChevronRight size={12}/></span></div>
+      <button type="button" aria-label={label+' · '+cta} onClick={onClick} className="absolute inset-0 rounded-2xl cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"/>
+    </Card>
+  </motion.div>;
 }
 function CoverageExecutive({plan,error,filters,onNavigate}:{plan:PlannerWeek|null;error:boolean;filters:GlobalFilters;onNavigate:()=>void}){
   const [week,setWeek]=useState(false);
+  const reduced=useReducedMotion();
   const today=todayISO();
   const slots=plan?.coverage.filter(c=>matches(c,filters)&&(week||c.fecha===today))||[];
   const total=summarizeCoverage(slots),groups=groupCoverage(slots);
@@ -37,8 +53,15 @@ function CoverageExecutive({plan,error,filters,onNavigate}:{plan:PlannerWeek|nul
   const pending=plan?new Set(plan.pending.filter(p=>matches(p,filters)&&(week||p.fecha===today)).map(p=>p.employee_id)).size:0;
   const excluded=plan?.roster?.filter(r=>matches(r,filters)&&r.estado!=='habilitado').length||0;
   return <Card className="space-y-3 p-5">
-    <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-base font-bold">Cobertura operativa</h2><p className="text-xs text-slate-500">Mínimos simultáneos · planificación, no asistencia real</p></div><Button size="sm" variant="outline" onClick={onNavigate}>Abrir planificación →</Button></div>
-    <div className="flex gap-2"><Button size="sm" variant={!week?'primary':'outline'} onClick={()=>setWeek(false)}>Hoy {shortDate(today)}</Button><Button size="sm" variant={week?'primary':'outline'} onClick={()=>setWeek(true)}>Semana {shortDate(mondayISO(today)).slice(0,5)}</Button></div>
+    <div className="flex flex-wrap items-start justify-between gap-2"><div><h2 className="text-base font-bold flex items-center gap-1">Cobertura operativa <InfoTip title="Cobertura operativa" text="Porcentaje del tiempo operativo que alcanza los mínimos simultáneos por área. Cuenta los turnos válidos y refuerzos aprobados. No representa asistencia fichada." position="bottom"/></h2><p className="text-xs text-slate-500">Mínimos simultáneos · planificación, no asistencia real</p></div><Button size="sm" variant="outline" onClick={onNavigate}>Abrir planificación →</Button></div>
+    <div className="inline-flex flex-wrap gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 dark:border-slate-800 dark:bg-slate-900/70">
+      {([{week:false,label:'Hoy '+shortDate(today)},{week:true,label:'Semana '+shortDate(mondayISO(today)).slice(0,5)}]).map(tab=>{
+        const active=week===tab.week;
+        return <button key={String(tab.week)} type="button" aria-pressed={active} onClick={()=>setWeek(tab.week)} className={'relative rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer '+(active?'text-white':'text-slate-600 dark:text-slate-300')}>
+          {active&&<motion.span layoutId="executive-coverage-pill" transition={reduced?{duration:0}:SPRING_TAB} className="absolute inset-0 rounded-lg bg-blue-600 shadow-sm"/>}<span className="relative z-10">{tab.label}</span>
+        </button>;
+      })}
+    </div>
     {!plan?<p className="text-sm text-slate-500">{error?'No se pudo consultar la planificación.':'Consultando planificación…'}</p>:<>
       {plan.extras_error&&<p className="text-xs text-amber-600 dark:text-amber-300">Cobertura parcial: no se pudieron verificar todos los refuerzos aprobados.</p>}
       {excluded>0&&<p className="text-xs text-amber-600 dark:text-amber-300">{excluded} registros no habilitados en el padrón de planificación.</p>}
@@ -86,10 +109,10 @@ export function DashboardPage({filters,onNavigate}:{
  return <div className="space-y-5">
    <div className="flex flex-wrap justify-between gap-3 items-end"><div><h1 className="text-2xl font-extrabold tracking-tight">Resumen Ejecutivo</h1><p className="text-sm text-slate-500">RRHH · {shortDate(todayISO())} · {filters.razon_social==='Todas'?'Todas las razones sociales':filters.razon_social} · {filters.local==='Todas'?'Todas las sucursales':filters.local}{filters.unidad==='Todas'?'':' · '+filters.unidad}</p></div><div className="flex gap-2"><Button size="sm" variant="outline" onClick={()=>setRevision(n=>n+1)}>Actualizar</Button><Button size="sm" variant="outline" onClick={()=>onNavigate('alerts')}>Ver alertas →</Button></div></div>
    {error.kpis?<Card className="p-4 text-sm text-amber-600">No se pudieron consultar los indicadores generales. Pulsá Actualizar para reintentar.</Card>:data?<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-     <Metric label="Dotación activa" value={data.headcount} caption="Personal incluido en nómina y KPIs" onClick={()=>onNavigate('employees')}/>
-     <Metric label="Masa salarial mensual" value={data.por_sucursal.some(r=>(r.sueldos_con_base??0)>0)?cash(data.masa_salarial_mensual):'—'} caption={data.mes_proyeccion_nomina||'Proyección del mes'} onClick={()=>onNavigate('payroll')}/>
-     <Metric label="Costo laboral mensual" value={cash(data.costos_y_provisiones?data.costos_y_provisiones.costos.costo_total_mensual:data.costo_laboral_mensual)} caption="Sueldo, SAC, cargas, ART informada y plus" onClick={()=>onNavigate('payroll')}/>
-     <Metric label="Vacaciones pendientes" value={data.vacaciones_pendientes} caption="Solicitudes pendientes de resolución" onClick={()=>onNavigate('vacations')}/>
+     <Metric label="Dotación activa" tip="Cantidad de trabajadores activos incluidos en nómina según los filtros seleccionados." cta="Ver legajos" icon={Users} accent="bg-blue-100 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400" index={0} value={data.headcount} caption="Personal incluido en nómina y KPIs" onClick={()=>onNavigate('employees')}/>
+     <Metric label="Masa salarial mensual" tip="Suma del sueldo previsto del personal activo, calculada con el calendario de pagos del mes. No incluye cargas ni reservas." cta="Ver salarios" icon={Wallet} accent="bg-emerald-100 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400" index={1} value={data.por_sucursal.some(r=>(r.sueldos_con_base??0)>0)?cash(data.masa_salarial_mensual):'—'} caption={data.mes_proyeccion_nomina||'Proyección del mes'} onClick={()=>onNavigate('payroll')}/>
+     <Metric label="Costo laboral mensual" tip="Costo estimado de sueldo, SAC, contribuciones aplicables, ART informada y plus vacacional. La reserva de liquidez de vacaciones se muestra separada." cta="Ver provisiones" icon={PiggyBank} accent="bg-amber-100 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400" index={2} value={cash(data.costos_y_provisiones?data.costos_y_provisiones.costos.costo_total_mensual:data.costo_laboral_mensual)} caption="Sueldo, SAC, cargas, ART informada y plus" onClick={()=>onNavigate('payroll')}/>
+     <Metric label="Vacaciones pendientes" tip="Solicitudes de vacaciones pendientes de resolución. El módulo de vacaciones muestra el detalle y el calendario." cta="Ver vacaciones" icon={CalendarCheck2} accent="bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400" index={3} value={data.vacaciones_pendientes} caption="Solicitudes pendientes de resolución" onClick={()=>onNavigate('vacations')}/>
    </div>:<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{[0,1,2,3].map(i=><Skeleton key={i} className="h-28 w-full"/>)}</div>}
    <div className="grid gap-4 xl:grid-cols-2">
      <LegajoQualityPanel data={quality.data} error={quality.error} retry={quality.retry} compact onNavigate={()=>onNavigate('employees')}/>
