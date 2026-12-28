@@ -2830,7 +2830,7 @@ def _default_mp_reminder() -> dict[str, Any]:
         "custom_note": "Recordatorio diario: transferir la reserva de Aguinaldo (SAC) en cada cuenta de Mercado Pago por sucursal.",
         "last_dispatched_at": None,
         "last_dispatched_by": None,
-        "last_recipients": [],
+        "last_dispatched_recipients": [],
     }
 
 
@@ -2877,14 +2877,18 @@ def update_mp_reminder_settings(payload: dict[str, Any]):
 
 @router.post("/settings/mp-reminder/dispatch")
 def dispatch_mp_reminder_now(payload: dict[str, Any]):
-    """Envía el recordatorio de ahorro Mercado Pago por Correo (ACS) + genera mensaje/enlaces WhatsApp y lo traza en Auditoría."""
+    """Envía el recordatorio de ahorro Mercado Pago por Correo (ACS) + WhatsApp (Meta API / enlaces wa.me) y lo traza en Auditoría."""
+    from datetime import datetime, timezone
     from urllib.parse import quote
-    from app.notifications import send_email_acs
+    from app.notifier import send_email_acs, send_whatsapp_meta
 
     usuario = str(payload.get("usuario") or "Administrador").strip()
     rol = str(payload.get("rol") or "Administrador General").strip()
     cfg = get_mp_reminder_settings()
     hoy = hoy_ar()
+    tz_ar = timezone(timedelta(hours=-3))
+    now_ar_str = datetime.now(tz_ar).strftime("%d/%m/%Y %H:%M:%S")
+    now_iso_date = hoy.isoformat()
 
     # Calcular ahorro diario SAC real por sucursal para el cuerpo del aviso
     kpis = get_kpis()
@@ -2901,9 +2905,9 @@ def dispatch_mp_reminder_now(payload: dict[str, Any]):
         f"Referencia diaria sugerida por sucursal:\n{resumen_txt}"
     )
 
-    email_recipients = list(get_notification_emails()) if cfg["channels"].get("email") else []
-    email_sent = []
-    email_errors = []
+    email_recipients = list(get_notification_settings().get("emails", [])) if cfg["channels"].get("email") else []
+    email_sent: list[str] = []
+    email_errors: list[str] = []
     if email_recipients:
         html_rows = "".join(f"<li>{ln.lstrip('- ')}</li>" for ln in lines)
         html_body = (
@@ -2913,47 +2917,59 @@ def dispatch_mp_reminder_now(payload: dict[str, Any]):
             f"<ul>{html_rows}</ul>"
         )
         res = send_email_acs(
-            recipients=email_recipients,
+            to_emails=email_recipients,
             subject=f"El Luchador RRHH · Recordatorio Ahorro Mercado Pago ({hoy.strftime('%d/%m/%Y')})",
             plain_text=mensaje_wsp,
             html_body=html_body,
         )
-        if res.get("ok"):
+        if res.get("sent"):
             email_sent = email_recipients
         else:
-            email_errors.append(res.get("error") or "Error enviando correo ACS")
+            email_errors.append(str(res.get("reason") or "Error enviando correo ACS"))
 
-    wsp_links = []
+    wsp_links: list[dict[str, str]] = []
+    wsp_meta_res = None
     if cfg["channels"].get("whatsapp"):
         encoded = quote(mensaje_wsp)
-        phones = cfg.get("whatsapp_phones") or []
+        phones = [str(p).strip() for p in (cfg.get("whatsapp_phones") or []) if str(p).strip()]
         if phones:
+            wsp_meta_res = send_whatsapp_meta(phones, mensaje_wsp)
             for ph in phones:
                 digits = "".join(ch for ch in ph if ch.isdigit())
                 if digits:
-                    wsp_links.append({"telefono": ph, "url": f"https://wa.me/{digits}?text={encoded}"})
+                    wsp_links.append({"phone": ph, "wa_url": f"https://wa.me/{digits}?text={encoded}"})
         else:
-            wsp_links.append({"telefono": "Manual / Grupo", "url": f"https://wa.me/?text={encoded}"})
+            wsp_links.append({"phone": "WhatsApp Web / Grupo", "wa_url": f"https://wa.me/?text={encoded}"})
 
-    all_recips = email_sent + [w["telefono"] for w in wsp_links]
-    cfg["last_dispatched_at"] = hoy.isoformat()
+    all_recips = (email_sent or email_recipients) + [w["phone"] for w in wsp_links]
+    cfg["last_dispatched_at"] = now_ar_str
+    cfg["last_dispatched_date"] = now_iso_date
     cfg["last_dispatched_by"] = usuario
-    cfg["last_recipients"] = all_recips
+    cfg["last_dispatched_recipients"] = all_recips
     store.data["mp_reminder_config"] = cfg
-    store.add_audit(
+    store.log_audit(
         usuario=usuario,
         rol=rol,
-        accion="ENVIO_ALERTA_MERCADO_PAGO",
-        entidad="Salarios & Anticipos",
-        detalle=f"Enviado por {usuario} · Correos: {', '.join(email_sent) or 'ninguno'} · WhatsApp: {', '.join(w['telefono'] for w in wsp_links) or 'ninguno'}",
+        modulo="Salarios & Anticipos",
+        accion="Envió recordatorio de ahorro Mercado Pago (Correo + WhatsApp)",
+        detalle=(
+            f"Usuario logeado: {usuario} · "
+            f"Correos ({len(email_sent)}/{len(email_recipients)}): {', '.join(email_recipients) or 'ninguno'} · "
+            f"WhatsApp: {', '.join(w['phone'] for w in wsp_links) or 'ninguno'}"
+        ),
     )
     store.save()
     return {
         "ok": True,
         "usuario": usuario,
+        "dispatched_at": now_ar_str,
+        "dispatched_by": usuario,
+        "emails_sent": len(email_sent),
         "email_sent": email_sent,
         "email_errors": email_errors,
         "whatsapp_links": wsp_links,
+        "whatsapp_meta": wsp_meta_res,
+        "recipients": all_recips,
         "mensaje": mensaje_wsp,
     }
 

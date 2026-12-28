@@ -14,7 +14,7 @@ import {PlannerCoverage,coverageStatus,hour,matches,mondayISO} from '../componen
 const DAYS=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
 const colors=['bg-blue-500/10 border-blue-500/30','bg-emerald-500/10 border-emerald-500/30','bg-violet-500/10 border-violet-500/30','bg-orange-500/10 border-orange-500/30','bg-cyan-500/10 border-cyan-500/30','bg-pink-500/10 border-pink-500/30'];
 const areaLabel=(area:string)=>!area?.trim()||/pendiente|sin registrar|sin asignar|sin definir|sin especificar/i.test(area)?'Área por confirmar':area;
-export function SchedulePage({filters,employees}:{filters:GlobalFilters;employees:Employee[]}){
+export function SchedulePage({filters,employees,onDataChanged}:{filters:GlobalFilters;employees:Employee[];onDataChanged?:()=>void}){
   const [start,setStart]=useState(mondayISO());
   const [tab,setTab]=useState<'turnos'|'automatico'|'ausentismo'|'horas_extra'|'limpieza'>('turnos');
   const [extraSeed,setExtraSeed]=useState<OvertimeSeed|null>(null);
@@ -64,9 +64,9 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
   const cellMap=useMemo(()=>{const m=new Map<string,PlanShift[]>();for(const s of visible){if(s.tipo!=='laboral')continue;for(const [a,b] of data?.slots||[]){if([...s.intervalos,...(s.intervalos_extra_aprobados||[])].some(([x,y])=>x<b&&y>a)){const k=s.fecha+'|'+a;if(!m.has(k))m.set(k,[]);m.get(k)!.push(s)}}}return m},[visible,data]);
   const navigate=(delta:number)=>{const d=new Date(start+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+delta);setStart(d.toISOString().slice(0,10))};
   const choose=(s:PlanShift)=>{setSelected(s);setEdit(s.conflicto_operativo?(s.turno_original||s.turno):s.dia_modo==='cerrado'&&s.tipo==='descanso'?'Descanso':s.turno);setConfirm(s.confirmado);};
-  const save=async()=>{if(!selected)return;setBusy(true);try{await api.savePlannerAssignment({employee_id:selected.employee_id,fecha:selected.fecha,turno:edit,confirmado:confirm});setSelected(null);load();toast.success('Horario guardado')}catch(e:any){toast.error(e.message)}finally{setBusy(false)}};
+  const save=async()=>{if(!selected)return;setBusy(true);try{await api.savePlannerAssignment({employee_id:selected.employee_id,fecha:selected.fecha,turno:edit,confirmado:confirm});setSelected(null);load();onDataChanged?.();toast.success('Horario guardado')}catch(e:any){toast.error(e.message)}finally{setBusy(false)}};
   const simulate=async()=>{setBusy(true);try{setPreview(await api.previewTransfer({employee_id:transferEmp,fecha:transferDate,destino:dest}))}catch(e:any){toast.error(e.message)}finally{setBusy(false)}};
-  const apply=async()=>{setBusy(true);try{await api.saveTransfer({employee_id:transferEmp,fecha:transferDate,destino:dest,seguro_revisado:insurance,riesgo_revisado:risk});setPreview(null);load();toast.success('Traslado registrado')}catch(e:any){toast.error(e.message)}finally{setBusy(false)}};
+  const apply=async()=>{setBusy(true);try{await api.saveTransfer({employee_id:transferEmp,fecha:transferDate,destino:dest,seguro_revisado:insurance,riesgo_revisado:risk});setPreview(null);load();onDataChanged?.();toast.success('Traslado registrado')}catch(e:any){toast.error(e.message)}finally{setBusy(false)}};
   const pdf=async()=>{try{await api.downloadPlannerPdf({start,razon_social:filters.razon_social,local:filters.local,areas:activeAreas.join('|'),employee_id:pdfEmp||undefined,incluir_vacaciones:String(showVac)})}catch(e:any){toast.error(e.message)}};
 
   return <div className="space-y-5">
@@ -79,7 +79,7 @@ export function SchedulePage({filters,employees}:{filters:GlobalFilters;employee
         </span>
       </div>
     )}
-    {tab==='automatico'?<AutomaticPlanner start={start} onStart={setStart} filters={filters} branches={data?.rules||{}} onApplied={load}/>:tab==='ausentismo'?<AbsencesPanel filters={filters} employees={employees}/>:tab==='horas_extra'?<PlannedOvertimePanel filters={filters} employees={employees} start={start} onStart={setStart} initial={extraSeed}/>:tab==='limpieza'?<><Card className='p-3 flex items-center gap-2'><Button size='sm' variant='outline' onClick={()=>navigate(-7)}><ChevronLeft size={16}/></Button><Input type='date' className='w-36' value={start} onChange={e=>e.target.value&&setStart(mondayISO(e.target.value))}/><Button size='sm' variant='outline' onClick={()=>navigate(7)}><ChevronRight size={16}/></Button></Card><CleaningPlanner start={start} filters={filters}/></>:<>
+    {tab==='automatico'?<AutomaticPlanner start={start} onStart={setStart} filters={filters} branches={data?.rules||{}} onApplied={()=>{load();onDataChanged?.();}}/>:tab==='ausentismo'?<AbsencesPanel filters={filters} employees={employees}/>:tab==='horas_extra'?<PlannedOvertimePanel filters={filters} employees={employees} start={start} onStart={setStart} initial={extraSeed}/>:tab==='limpieza'?<><Card className='p-3 flex items-center gap-2'><Button size='sm' variant='outline' onClick={()=>navigate(-7)}><ChevronLeft size={16}/></Button><Input type='date' className='w-36' value={start} onChange={e=>e.target.value&&setStart(mondayISO(e.target.value))}/><Button size='sm' variant='outline' onClick={()=>navigate(7)}><ChevronRight size={16}/></Button></Card><CleaningPlanner start={start} filters={filters}/></>:<>
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={()=>navigate(-7)} aria-label="Semana anterior"><ChevronLeft size={16}/></Button>

@@ -70,6 +70,7 @@ export function AppShell({
   currentUserName = '',
   settingsOpen: controlledSettingsOpen,
   onSettingsOpenChange,
+  onSettingsChanged,
   children,
 }: {
   activeModule: ModuleId;
@@ -87,6 +88,7 @@ export function AppShell({
   currentUserName?: string;
   settingsOpen?: boolean;
   onSettingsOpenChange?: (open: boolean) => void;
+  onSettingsChanged?: () => void;
   children: React.ReactNode;
 }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -538,6 +540,7 @@ export function AppShell({
           currentUser={currentUser}
           currentUserName={currentUserName}
           onNavigate={onNavigate}
+          onSettingsChanged={onSettingsChanged}
           onStartTour={() => {
             setSettingsOpen(false);
             setTimeout(() => setTourOpen(true), 180);

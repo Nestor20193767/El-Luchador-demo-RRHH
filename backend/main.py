@@ -68,6 +68,21 @@ def _start_weekly_schedule_watcher():
                     and cfg.get("last_sent_week") != target_week
                 ):
                     rrhh.dispatch_weekly_schedules({"usuario": "Envío Automático Programado"})
+
+                # Recordatorio automático de carga/ahorro en Mercado Pago (Correo + WhatsApp)
+                mp_cfg = rrhh.get_mp_reminder_settings()
+                mp_days = mp_cfg.get("days_of_week") or [mp_cfg.get("day_of_week") or "friday"]
+                mp_hhmm = str(mp_cfg.get("hour_ar", "18:00")).strip()[:5]
+                today_iso = now_ar.date().isoformat()
+                if (
+                    mp_cfg.get("enabled")
+                    and today_name in mp_days
+                    and now_hhmm == mp_hhmm
+                    and mp_cfg.get("last_dispatched_date") != today_iso
+                ):
+                    rrhh.dispatch_mp_reminder_now(
+                        {"usuario": "Sistema (Alerta Automática MP)", "rol": "Motor de Notificaciones"}
+                    )
             except Exception:
                 pass
             time.sleep(60)

@@ -40,6 +40,7 @@ export default function App() {
   const [selectedFromCommand, setSelectedFromCommand] = useState<Employee | null>(null);
   const [alertCount, setAlertCount] = useState(0);
   const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
+  const [settingsSyncVersion, setSettingsSyncVersion] = useState(0);
   const [currentUser, setCurrentUser] = useState<string>('');
   const [currentUserName, setCurrentUserName] = useState<string>('');
   const isLocalDev =
@@ -202,10 +203,15 @@ export default function App() {
         currentUserName={currentUserName}
         settingsOpen={settingsOpen}
         onSettingsOpenChange={setSettingsOpen}
+        onSettingsChanged={() => {
+          setSettingsSyncVersion((v) => v + 1);
+          refreshAlerts();
+          api.getEmployees(filters).then((res) => setEmployees(res.items)).catch(() => {});
+        }}
       >
         <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Cargando módulo...</div>}>
         <AnimatePresence mode="wait">
-          <motion.div key={activeModule} {...PAGE_TRANSITION}>
+          <motion.div key={`${activeModule}-${settingsSyncVersion}`} {...PAGE_TRANSITION}>
         {activeModule === 'dashboard' && (
           <DashboardPage filters={filters} onNavigate={setActiveModule} anonymize={anonymize} />
         )}
@@ -231,7 +237,16 @@ export default function App() {
             }}
           />
         )}
-        {activeModule === 'schedule' && <SchedulePage filters={filters} employees={employees} />}
+        {activeModule === 'schedule' && (
+          <SchedulePage
+            filters={filters}
+            employees={employees}
+            onDataChanged={() => {
+              refreshAlerts();
+              api.getEmployees(filters).then((res) => setEmployees(res.items)).catch(() => {});
+            }}
+          />
+        )}
         {activeModule === 'requests' && (
           <RequestsInboxPage filters={filters} onCountChanged={refreshAlerts} />
         )}

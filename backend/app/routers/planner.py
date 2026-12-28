@@ -607,6 +607,24 @@ def render_week_pdf(p,razon_social=None,local=None,areas=None,employee_id=None,i
         pdf.set_font("Helvetica","",10)
         pdf.cell(0,7,clean(f"{p['dates'][0]} al {p['dates'][-1]} | {razon_social or 'Todas'} / {local or 'Todas'}"),new_x="LMARGIN",new_y="NEXT")
         pdf.multi_cell(0,5,"Simulado = turno pendiente de validar; no representa cobertura confirmada. Vacaciones pendientes: escenario de disponibilidad.",new_x="LMARGIN",new_y="NEXT")
+        # Resumen explícito de Feriados y Personal en Vacaciones/Licencias de la semana
+        week_holidays=[]
+        for d in p["dates"]:
+            for ev in p.get("calendario_dias",{}).get(d,{}).get("feriados",[]):
+                week_holidays.append(f"{date.fromisoformat(d).strftime('%d/%m')}: {ev.get('nombre','Feriado')} ({ev.get('tipo','feriado')})")
+        week_vacs=defaultdict(list)
+        for (_,v_name,v_branch,_),v_rec in rows.items():
+            for d in p["dates"]:
+                s_item=v_rec.get(d)
+                if s_item and s_item.get("tipo") in ("vacaciones","licencia"):
+                    week_vacs[f"{v_name} ({v_branch})"].append(date.fromisoformat(d).strftime("%d/%m"))
+        pdf.set_font("Helvetica","",8.5)
+        pdf.set_text_color(71,85,105)
+        hol_txt=" | ".join(week_holidays) if week_holidays else "Sin feriados nacionales en esta semana."
+        vac_txt=" | ".join(f"{k}: {', '.join(v)}" for k,v in sorted(week_vacs.items())) if week_vacs else "Sin personal en vacaciones o licencias en el filtro seleccionado."
+        pdf.multi_cell(0,4.5,clean(f"Feriados de la semana: {hol_txt}"),new_x="LMARGIN",new_y="NEXT")
+        pdf.multi_cell(0,4.5,clean(f"Vacaciones / Licencias: {vac_txt}"),new_x="LMARGIN",new_y="NEXT")
+        pdf.ln(1)
         pdf.set_fill_color(23,49,74);pdf.set_text_color(255);pdf.set_font("Helvetica","B",9)
         pdf.cell(53,9,"Trabajador / Area",border=1,fill=True)
         for d in p["dates"]:

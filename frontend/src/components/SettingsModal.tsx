@@ -39,6 +39,7 @@ export function SettingsModal({
   currentUser,
   currentUserName,
   onNavigate,
+  onSettingsChanged,
   onStartTour,
 }: {
   open: boolean;
@@ -52,6 +53,7 @@ export function SettingsModal({
   currentUser: string;
   currentUserName: string;
   onNavigate: (m: ModuleId) => void;
+  onSettingsChanged?: () => void;
   onStartTour?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>('cuenta');
@@ -626,6 +628,7 @@ export function SettingsModal({
                   try {
                     await api.updateBranchRules(branchRules, auditUserLabel);
                     toast.success('Dotación mínima y reglas por sucursal guardadas en Azure SQL');
+                    onSettingsChanged?.();
                   } finally {
                     setSavingBranches(false);
                   }
@@ -835,6 +838,7 @@ export function SettingsModal({
                       toast.success(
                         `Recordatorio MP ejecutado (${res.emails_sent} correos · ${res.whatsapp_links?.length || 0} WhatsApp) y trazado en Auditoría`
                       );
+                      onSettingsChanged?.();
                     } catch (err: any) {
                       toast.error(err?.message || 'Error al disparar el recordatorio MP');
                     } finally {
@@ -858,6 +862,7 @@ export function SettingsModal({
                       });
                       setMpCfg(saved as any);
                       toast.success('Alerta Mercado Pago guardada en Azure SQL y registrada en Auditoría');
+                      onSettingsChanged?.();
                     } catch (err: any) {
                       toast.error(err?.message || 'No se pudo guardar la configuración');
                     } finally {
@@ -959,6 +964,7 @@ export function SettingsModal({
                   try {
                     await api.updateLaborParams({ ...laborParams, usuario: auditUserLabel });
                     toast.success('Parámetros laborales guardados en Azure SQL');
+                    onSettingsChanged?.();
                   } finally {
                     setSavingParams(false);
                   }

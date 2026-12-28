@@ -44,7 +44,12 @@ def run_job() -> dict:
         ],
     }
     from datetime import timedelta, timezone
-    from app.routers.rrhh import dispatch_weekly_schedules, get_schedule_dispatch_settings
+    from app.routers.rrhh import (
+        dispatch_mp_reminder_now,
+        dispatch_weekly_schedules,
+        get_mp_reminder_settings,
+        get_schedule_dispatch_settings,
+    )
     from app.schedule_exporter import next_monday
 
     # Verificar si corresponde disparar el envío automático de horarios semanales (hora Argentina UTC-3)
@@ -65,7 +70,25 @@ def run_job() -> dict:
     ):
         weekly_dispatch = {"triggered": True, "result": dispatch_weekly_schedules({"usuario": "Job Automático"})}
 
+    # Verificar si corresponde disparar el recordatorio de carga/ahorro Mercado Pago
+    mp_cfg = get_mp_reminder_settings()
+    mp_days = mp_cfg.get("days_of_week") or [mp_cfg.get("day_of_week") or "friday"]
+    mp_hour = int(str(mp_cfg.get("hour_ar", "18:00")).split(":")[0])
+    today_iso = now_ar.date().isoformat()
+    mp_dispatch = {"triggered": False}
+    if (
+        mp_cfg.get("enabled")
+        and today_name in mp_days
+        and now_ar.hour == mp_hour
+        and mp_cfg.get("last_dispatched_date") != today_iso
+    ):
+        mp_dispatch = {
+            "triggered": True,
+            "result": dispatch_mp_reminder_now({"usuario": "Job Automático (Alerta MP)", "rol": "Motor de Notificaciones"}),
+        }
+
     report["weekly_schedule_dispatch"] = weekly_dispatch
+    report["mp_reminder_dispatch"] = mp_dispatch
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return report
 
