@@ -45,6 +45,22 @@ router = APIRouter(prefix="/api/v1", tags=["RRHH"])
 repo = ExcelEmployeeRepository()
 store = RuntimeStateStore()
 
+# These are display-compatible canonical values. Accept historical capitalization
+# and the old pending-identity label, but never conflate distinct contract types.
+CONTRACT_MODES = {
+    "Sin registrar", "Tiempo indeterminado", "Período de prueba", "A plazo fijo",
+    "Eventual / Temporada", "Eventual / Franquero", "Monotributo",
+}
+IDENTITY_STATES = {"Validado", "Pendiente", "Sin identificar", "Posible duplicado"}
+
+
+def _profile_enum_value(field: str, value: Any, options: set[str]) -> str:
+    raw = str(value or "").strip()
+    if field == "estado_validacion" and raw.casefold() == "pendiente de datos":
+        return "Pendiente"
+    return next((option for option in options if option.casefold() == raw.casefold()), raw)
+
+
 
 def get_all_employees() -> list[dict[str, Any]]:
     raw = list(repo.load_employees())
@@ -59,13 +75,20 @@ def get_all_employees() -> list[dict[str, Any]]:
     for e in with_overrides:
         item = enrich_employee_with_pdf(e)
         item.setdefault("situacion_registral", "Pendiente de confirmar")
-        item.setdefault("modalidad_contratacion", "Sin registrar")
+        item["modalidad_contratacion"] = _profile_enum_value(
+            "modalidad_contratacion", item.get("modalidad_contratacion") or "Sin registrar", CONTRACT_MODES
+        )
         item.setdefault("salario_recibo_ars", None)
         item.setdefault("salario_informal_ars", None)
         item.setdefault("franco_fijo", "")
         item.setdefault("email", "")
         item.setdefault("letra_balanza", "")
         item.setdefault("apodo", "")
+        # Never invent an official payroll number. The immutable employee ID
+        # provides a distinct, reversible internal reference until reconciliation.
+        official = str(item.get("numero_legajo",item.get("nro_legajo")) or "").strip()
+        item["numero_legajo"] = official or None
+        item["legajo_interno"] = "AUTO-" + str(item["id"])
         raw_extra = item.get("sucursales_adicionales")
         if isinstance(raw_extra, list):
             item["sucursales_adicionales"] = [
@@ -125,7 +148,9 @@ def get_all_employees() -> list[dict[str, Any]]:
             if ("sin nombre" in n_low or "sin identificar" in n_low or n_low.startswith("produccion "))
             else "Pendiente"
         )
-        item.setdefault("estado_validacion", default_val)
+        item["estado_validacion"] = _profile_enum_value(
+            "estado_validacion", item.get("estado_validacion") or default_val, IDENTITY_STATES
+        )
         vacation = entitlement(item, today.year)
         item["dias_vacaciones_lct"] = vacation["dias_lct"]
         item["criterio_vacaciones_lct"] = vacation["criterio"]
@@ -170,6 +195,8 @@ def filter_employees(
                     " ".join(
                         [
                             str(e.get("nombre") or ""),
+                            str(e.get("numero_legajo") or ""),
+                            str(e.get("legajo_interno") or ""),
                             str(e.get("primer_nombre") or ""),
                             str(e.get("segundo_nombre") or ""),
                             str(e.get("primer_apellido") or ""),
@@ -683,6 +710,51 @@ def update_employee(emp_id: str, payload: EmployeeUpdate):
     updates = payload.model_dump(exclude={"usuario", "rol"}, exclude_none=True)
     store.update_employee(emp_id, updates, payload.usuario, payload.rol)
     return get_employee(emp_id)
+
+
+@router.get("/settings/birthday-card")
+def get_birthday_card():
+    return {"card":store.data.get("birthday_card"),"envio_automatico":False}
+
+
+@router.put("/settings/birthday-card")
+def save_birthday_card(payload:dict[str,Any]):
+    import base64
+    import binascii
+    image=payload.get("image")
+    mime=payload.get("mime")
+    if not isinstance(image,str) or len(image)>1_400_000 or mime not in ("image/png","image/jpeg"):
+        raise HTTPException(400,"Usa una tarjeta PNG o JPG de hasta 1 MB.")
+    try:
+        raw=base64.b64decode(image,validate=True)
+    except (ValueError,binascii.Error):
+        raise HTTPException(400,"Archivo inválido.")
+    if len(raw)>1_048_576 or not ((mime=="image/png" and raw.startswith(b"\x89PNG\r\n\x1a\n")) or (mime=="image/jpeg" and raw.startswith(b"\xff\xd8\xff"))):
+        raise HTTPException(400,"Formato o tamaño de imagen inválido.")
+    store.data["birthday_card"]={"mime":mime,"image":image}
+    store.save()
+    return get_birthday_card()
+
+
+@router.get("/staff-by-unit")
+def staff_by_unit(razon_social: Optional[str] = None, local: Optional[str] = None,
+                  unidad: Optional[str] = None, locales: Optional[str] = None):
+    employees = filter_employees(get_all_employees(), razon_social, local, unidad)
+    selected = None if locales is None else set(locales.split("|"))
+    if local and local != "Todas":
+        selected = {local} if selected is None else selected & {local}
+    counts = {}
+    seen = set()
+    members = {}
+    for e in employees:
+        # Count each employee once, by primary branch, not additional assignments.
+        if not eligible(e) or e["id"] in seen or (selected is not None and e["local"] not in selected):
+            continue
+        seen.add(e["id"])
+        key = e["unidad_negocio"]
+        counts[key] = counts.get(key, 0) + 1
+        members.setdefault(key, []).append({"id":e["id"],"nombre":e["nombre"],"local":e["local"]})
+    return {"headcount":len(seen),"por_unidad":[{"unidad":k,"headcount":v,"personas": sorted(members[k], key=lambda x:x["nombre"])} for k,v in counts.items()]}
 
 
 @router.get("/kpis")
@@ -1330,6 +1402,9 @@ def resolve_alert(alert_id: str, payload: AlertAction):
 
 @router.post("/alerts/dispatch-digest")
 def dispatch_alerts_digest():
+    from app.notifier import notifications_blocked
+    if notifications_blocked():
+        raise HTTPException(409,"Envíos bloqueados en entorno de prueba.")
     """Envía por correo real (YAML) un resumen de las alertas críticas/pendientes activas."""
     from app.notifier import send_email_acs
     from app.routers.requests import load_notifications_config
@@ -1620,6 +1695,9 @@ def update_schedule_dispatch_settings(payload: dict[str, Any]):
 
 @router.post("/schedule/dispatch-weekly")
 def dispatch_weekly_schedules(payload: Optional[dict[str, Any]] = None):
+    from app.notifier import notifications_blocked
+    if notifications_blocked():
+        raise HTTPException(409,"Envíos bloqueados en entorno de prueba.")
     """Genera los horarios semanales (Excel y/o PDF):
     - En modo de pruebas solo genera archivos; no envía mensajes a nadie.
     - Fuera de modo de pruebas, empleados reciben el archivo de su sucursal.
@@ -2320,6 +2398,7 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
 
     allowed = [
         "nombre",
+        "numero_legajo",
         "primer_nombre",
         "segundo_nombre",
         "primer_apellido",
@@ -2376,26 +2455,15 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         "letra_balanza",
     ]
     enum_options: dict[str, set[str]] = {
-        "frecuencia_pago": {"heredar","semanal","mensual"},
+        "frecuencia_pago": {"heredar","semanal","quincenal","mensual"},
         "situacion_registral": {
             "Pendiente de confirmar",
             "Formal (En blanco)",
             "Informal (En negro)",
             "Mixto (Recibo + Adicional)",
         },
-        "modalidad_contratacion": {
-            "Tiempo Indeterminado",
-            "Período de Prueba",
-            "A Plazo Fijo",
-            "Eventual / Temporada",
-            "Sin Registrar",
-        },
-        "estado_validacion": {
-            "Validado",
-            "Pendiente de datos",
-            "Sin identificar",
-            "Posible duplicado",
-        },
+        "modalidad_contratacion": CONTRACT_MODES,
+        "estado_validacion": IDENTITY_STATES,
         "franco_fijo": {
             "",
             "Lunes",
@@ -2419,7 +2487,7 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         if k in payload:
             val = payload[k]
             if k in enum_options:
-                val_str = str(val or "").strip()
+                val_str = _profile_enum_value(k, val, enum_options[k])
                 if val_str not in enum_options[k]:
                     opts = ", ".join(sorted(o for o in enum_options[k] if o))
                     raise HTTPException(
@@ -2429,6 +2497,15 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
                 updates[k] = val_str
             elif k == "actividades_responsabilidades" and isinstance(val, str):
                 updates[k] = [line.strip() for line in val.splitlines() if line.strip()]
+            elif k == "numero_legajo":
+                number = str(val or "").strip()
+                if number and (not number.isascii() or not number.isdigit() or int(number)<=0 or len(number)>12):
+                    raise HTTPException(400,"El número de legajo oficial debe ser un entero positivo.")
+                number=number.lstrip("0") if number else ""
+                if number and any(e["id"]!=employee_id and e.get("razon_social")==emp.get("razon_social")
+                                  and str(e.get("numero_legajo") or "").lstrip("0")==number for e in emps):
+                    raise HTTPException(409,"El número de legajo ya existe en la razón social.")
+                updates[k]=number
             elif k == "meses_ahorro_vacaciones":
                 if type(val) is not int or not 1<=val<=12:
                     raise HTTPException(400, "El plazo de ahorro vacacional debe ser un entero de 1 a 12 meses.")
@@ -2877,6 +2954,9 @@ def update_mp_reminder_settings(payload: dict[str, Any]):
 
 @router.post("/settings/mp-reminder/dispatch")
 def dispatch_mp_reminder_now(payload: dict[str, Any]):
+    from app.notifier import notifications_blocked
+    if notifications_blocked():
+        raise HTTPException(409,"Envíos bloqueados en entorno de prueba.")
     """Envía el recordatorio de ahorro Mercado Pago por Correo (ACS) + WhatsApp (Meta API / enlaces wa.me) y lo traza en Auditoría."""
     from datetime import datetime, timezone
     from urllib.parse import quote

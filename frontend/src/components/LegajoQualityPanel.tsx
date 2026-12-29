@@ -40,8 +40,8 @@ export function matchesLegajoFilter(row:LegajoQualityRow|undefined,excluded:bool
   if(filter==='completo'||filter==='pendiente')return row.estado===filter;
   return row.pendientes.some(i=>i.categoria===filter);
 }
-export function LegajoQualityPanel({data,error,retry,filter,onFilter,onNavigate,compact=false,employeeNames}:{
- data:LegajoQuality|null;error:boolean;retry:()=>void;filter?:LegajoFilter;onFilter?:(v:LegajoFilter)=>void;onNavigate?:()=>void;compact?:boolean;employeeNames?:Record<string,string>;
+export function LegajoQualityPanel({data,error,retry,filter,onFilter,onNavigate,onBranch,onEmployee,compact=false,employeeNames}:{
+ data:LegajoQuality|null;error:boolean;retry:()=>void;filter?:LegajoFilter;onFilter?:(v:LegajoFilter)=>void;onNavigate?:()=>void;onBranch?:(b:string)=>void;onEmployee?:(id:string)=>void;compact?:boolean;employeeNames?:Record<string,string>;
 }){
   const metrics=data?[
     {key:'Todos',title:'Trabajadores evaluados',value:data.total,color:'text-blue-600 dark:text-blue-400'},
@@ -126,8 +126,9 @@ export function LegajoQualityPanel({data,error,retry,filter,onFilter,onNavigate,
             })}
           </div>
         </div>
+        {onEmployee&&filter&&data.categorias.some(c=>c.key===filter)&&<div className="rounded-lg border border-blue-500/30 p-3"><h3 className="font-bold text-sm">Trabajadores con {data.categorias.find(c=>c.key===filter)?.label} pendiente</h3><div className="max-h-52 overflow-auto">{data.items.filter(r=>r.pendientes.some(p=>p.categoria===filter)).map(r=><button key={r.employee_id} type="button" className="block text-left w-full border-b border-slate-200 dark:border-slate-800 p-2 text-xs hover:bg-blue-500/10" onClick={()=>onEmployee(r.employee_id)}><b className="text-blue-500">{employeeNames?.[r.employee_id]||r.employee_id} · {r.local} →</b><p>{r.pendientes.filter(p=>p.categoria===filter).map(p=>p.detalle).join(' · ')}</p></button>)}</div></div>}
         {!!data.por_sucursal.length&&<div><h3 className="mb-2 text-sm font-bold">Estado por sucursal principal</h3><div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{data.por_sucursal.map(b=><div key={b.razon_social+'|'+b.local} className="rounded-xl border border-slate-200 p-3 dark:border-slate-800">
-          <b className="text-sm">{b.local}</b><p className="text-xs text-slate-500">{b.razon_social} · {b.total} pers.</p><div className="my-2 h-2 flex overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">{[[b.completos,'#10b981'],[b.pendientes,'#f59e0b'],[b.sin_verificar,'#64748b']].map(([n,c])=>Number(n)>0&&<div key={String(c)} style={{flex:Number(n),backgroundColor:String(c)}}/>)}</div><p className="text-xs">{b.completos} completos · {b.pendientes} pendientes · {b.sin_verificar} por verificar sin otros pendientes</p>
+          <button type="button" className="text-sm font-bold text-blue-500 hover:underline" disabled={!onBranch} onClick={()=>onBranch?.(b.local)}>{b.local}</button><p className="text-xs text-slate-500">{b.razon_social} · {b.total} pers.</p><div className="my-2 h-2 flex overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">{[[b.completos,'#10b981'],[b.pendientes,'#f59e0b'],[b.sin_verificar,'#64748b']].map(([n,c])=>Number(n)>0&&<div key={String(c)} style={{flex:Number(n),backgroundColor:String(c)}}/>)}</div><p className="text-xs">{b.completos} completos · {b.pendientes} pendientes · {b.sin_verificar} por verificar sin otros pendientes</p>
         </div>)}</div></div>}
         <details className="text-xs text-slate-500"><summary className="cursor-pointer font-semibold">Qué se evalúa</summary><p className="mt-2">Nombre y apellido, DNI y CUIL (formato y archivo), nacimiento, domicilio confirmado, contacto, ingreso, datos laborales y situación registral; información ART para registros formal/mixto, y controles documentales requeridos en el monitor (vigencia y adjunto). No equivale a validar autenticidad, cobertura, ni cumplimiento legal.</p></details>
       </>}

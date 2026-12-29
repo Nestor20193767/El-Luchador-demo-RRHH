@@ -13,8 +13,8 @@ def validate_payment_rules(value):
         raise ValueError("Configura las cuatro sucursales.")
     out={}
     for branch, rule in value.items():
-        if not isinstance(rule,dict) or rule.get("frecuencia") not in ("semanal","mensual"):
-            raise ValueError("Frecuencia inválida: semanal o mensual.")
+        if not isinstance(rule,dict) or rule.get("frecuencia") not in ("semanal","quincenal","mensual"):
+            raise ValueError("Frecuencia inválida: semanal, quincenal o mensual.")
         day=rule.get("dia_pago")
         if type(day) is not int or not 0<=day<=6:
             raise ValueError("El día de pago debe estar entre lunes (0) y domingo (6).")
@@ -39,11 +39,15 @@ def payment_dates(year,month,weekday):
 def branch_calendar(rule,year,month):
     weekly=rule["frecuencia"]=="semanal"
     dates=payment_dates(year,month,rule["dia_pago"]) if weekly else []
-    count=len(dates) if weekly else 1
-    annual=sum(len(payment_dates(year,m,rule["dia_pago"])) for m in range(1,13)) if weekly else 12
+    fortnight=rule["frecuencia"]=="quincenal"
+    # Two installments per calendar month; business can confirm this convention.
+    if fortnight:
+        dates=[date(year,month,15).isoformat(),date(year,month,monthrange(year,month)[1]).isoformat()]
+    count=len(dates) if weekly or fortnight else 1
+    annual=sum(len(payment_dates(year,m,rule["dia_pago"])) for m in range(1,13)) if weekly else 24 if fortnight else 12
     return {"mes":f"{year:04d}-{month:02d}","frecuencia":rule["frecuencia"],
             "dia_pago":rule["dia_pago"] if weekly else None,
-            "dia_nombre":WEEKDAYS[rule["dia_pago"]] if weekly else "Mensual",
+            "dia_nombre":WEEKDAYS[rule["dia_pago"]] if weekly else "15 y fin de mes" if fortnight else "Mensual",
             "fechas_pago":dates,"cantidad_pagos":count,"pagos_anio":annual}
 
 
@@ -65,7 +69,7 @@ def payroll_projection(employee,year,month,rules=None):
     rules=configured_payment_rules(rules)
     rule=dict(rules.get(employee.get("local"),DEFAULT_PAYMENT_RULE))
     exception=employee.get("frecuencia_pago")
-    if exception in ("semanal","mensual"):
+    if exception in ("semanal","quincenal","mensual"):
         rule["frecuencia"]=exception
     individual_day=employee.get("dia_pago_semanal")
     if type(individual_day) is int and 0<=individual_day<=6:
@@ -92,8 +96,9 @@ def payroll_projection(employee,year,month,rules=None):
         cash=nominal
         annual=cash*12 if cash is not None else None
         if cash is None:source="sin_importe"
+    quincenal=nominal/2 if rule["frecuencia"]=="quincenal" and nominal is not None else None
     average=annual/12 if annual is not None else None
-    return {**cal,"fuente_importe":source,"semanal_ars":money(weekly),
+    return {**cal,"fuente_importe":source,"semanal_ars":money(weekly),"quincenal_ars":money(quincenal),
             "mensual_ficha_ars":money(nominal),"mensual_proyectado_ars":money(cash),
             "anual_proyectado_ars":money(annual),"promedio_mensual_ars":money(average),
             "fraccion_anual":cal["cantidad_pagos"]/cal["pagos_anio"],

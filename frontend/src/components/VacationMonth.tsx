@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import type { Employee, GlobalFilters } from '../types/rrhh';
 import type { VacationCalendar } from '../types/planner';
 import { Badge, Button, Card, Input, Select } from './ui/primitives';
+import {EmployeeSelect} from './EmployeeSelect';
 import { hour, matches } from './PlannerCoverage';
 
 export function VacationMonth({filters, onChanged, month, onMonthChange, revision, anonymize=false}: {
@@ -17,6 +18,7 @@ export function VacationMonth({filters, onChanged, month, onMonthChange, revisio
   const [end, setEnd] = useState('');
   const [note, setNote] = useState('');
   const [kind, setKind] = useState('Vacaciones LCT');
+  const [certificate,setCertificate]=useState('Pendiente');
   const [fullDay, setFullDay] = useState(true);
   const [hours, setHours] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,10 +59,10 @@ export function VacationMonth({filters, onChanged, month, onMonthChange, revisio
         await api.createVacation({employee_id:emp,inicio:start,fin:end,tipo:vacation?kind:"Licencia",observacion:note,rol:filters.role});
         toast.success('Solicitud registrada; revisa la cobertura antes de aprobar.');
       } else {
-        await api.createAbsence({employee_id:emp,fecha:start,tipo:kind,motivo:note,jornada_completa:fullDay,horas:hours ? Number(hours):undefined});
+        await api.createAbsence({employee_id:emp,fecha:start,tipo:kind,motivo:note,jornada_completa:fullDay,certificado_estado:kind==='Enfermedad'?certificate:undefined,horas:hours ? Number(hours):undefined});
         toast.success('Ausencia registrada en el planificador y el monitor.');
       }
-      setNote(''); onMonthChange(start.slice(0,7)); onChanged();
+      setNote('');setCertificate('Pendiente'); onMonthChange(start.slice(0,7)); onChanged();
     } catch(e:any) { toast.error(e.message); } finally { setBusy(false); }
   };
   return <Card className="p-4 space-y-4">
@@ -97,12 +99,13 @@ export function VacationMonth({filters, onChanged, month, onMonthChange, revisio
       <h3 className="text-sm font-bold">Registrar vacaciones o ausencia</h3>
       <div className="flex flex-wrap gap-2 items-center">
         <Select value={kind} className="w-44" onChange={e=>setKind(e.target.value)}>{['Vacaciones LCT','Licencia programada','Inasistencia','Enfermedad','ART','Licencia'].map(k=><option key={k}>{k}</option>)}</Select>
-        <Select value={emp} className="w-56" onChange={e=>setEmp(e.target.value)}><option value="">Trabajador</option>{workers.map(e=><option key={e.id} value={e.id}>{anonymize?'Trabajador '+e.id:e.nombre}</option>)}</Select>
+        <div className="w-56"><EmployeeSelect value={emp} onChange={setEmp} options={workers.map(e=>({id:e.id,label:anonymize?'Trabajador '+e.id:e.nombre}))}/></div>
         <label className="text-xs">Fecha inicial<Input type="date" className="w-36" value={start} onChange={e=>setStart(e.target.value)}/></label>
         {period?<label className="text-xs">Fecha final<Input type="date" className="w-36" value={end} min={start} onChange={e=>setEnd(e.target.value)}/></label>:<>
-          <label className="flex gap-1 items-center text-xs"><input type="checkbox" checked={fullDay} onChange={e=>{setFullDay(e.target.checked);setHours('');}}/> Jornada completa</label>
+          <label className="text-xs">Duración<Select value={fullDay?'completa':'parcial'} onChange={e=>{setFullDay(e.target.value==='completa');setHours('')}}><option value="completa">Jornada completa (día)</option><option value="parcial">Ausencia parcial (horas)</option></Select></label>
           <Input type="number" min="0.25" max="24" step=".25" className="w-28" value={hours} onChange={e=>setHours(e.target.value)} placeholder={fullDay?'Horas (opc.)':'Horas'}/>
         </>}
+        {kind==='Enfermedad'&&<label className="text-xs">Certificado médico<Select value={certificate} onChange={e=>setCertificate(e.target.value)}><option>Pendiente</option><option>Presentado</option><option>No presentado</option></Select></label>}
         <Input value={note} className="w-48" onChange={e=>setNote(e.target.value)} placeholder="Observación"/>
         <Button disabled={invalid||busy} onClick={create}>{period?'Registrar solicitud':'Registrar ausencia'}</Button>
       </div>

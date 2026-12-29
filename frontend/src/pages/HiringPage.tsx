@@ -1,3 +1,4 @@
+import {EmployeeSelect} from '../components/EmployeeSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { RotateCcw, UserMinus, UserPlus, Users } from 'lucide-react';
@@ -98,7 +99,7 @@ export function HiringPage({
   const [savingBaja, setSavingBaja] = useState(false);
 
   const selectedBajaEmp = useMemo(() => {
-    const id = bajaEmpId || activeEmployees[0]?.id;
+    const id = bajaEmpId;
     return activeEmployees.find((e) => e.id === id) || null;
   }, [bajaEmpId, activeEmployees]);
 
@@ -209,8 +210,8 @@ export function HiringPage({
 
   const handleTerminate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetId = bajaEmpId || activeEmployees[0]?.id;
-    if (!targetId) return;
+    const targetId = bajaEmpId;
+    if (!targetId || !activeEmployees.some(e=>e.id===targetId)) return;
     setSavingBaja(true);
     try {
       await api.terminateEmployee(targetId, {
@@ -491,17 +492,7 @@ export function HiringPage({
             <div className="grid gap-3 sm:grid-cols-4">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Trabajador activo</label>
-                <Select
-                  value={bajaEmpId || activeEmployees[0]?.id || ''}
-                  onChange={(e) => setBajaEmpId(e.target.value)}
-                  className="w-full"
-                >
-                  {activeEmployees.map((e) => (
-                    <option key={e.id} value={e.id}>
-                      {e.id} · {e.nombre} ({e.local})
-                    </option>
-                  ))}
-                </Select>
+                <EmployeeSelect value={bajaEmpId} onChange={setBajaEmpId} options={activeEmployees.map(e=>({id:e.id,label:e.id+' · '+e.nombre+' ('+e.local+')'}))} disabled={savingBaja}/>
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-500">Fecha de Egreso</label>
@@ -609,7 +600,7 @@ export function HiringPage({
               />
             </div>
             <div className="flex justify-end">
-              <Button type="submit" disabled={savingBaja || activeEmployees.length === 0} className="bg-rose-600 hover:bg-rose-700">
+              <Button type="submit" disabled={savingBaja || !selectedBajaEmp} className="bg-rose-600 hover:bg-rose-700">
                 <UserMinus className="mr-1.5 h-4 w-4" />
                 {savingBaja ? 'Procesando baja...' : 'Registrar Desvinculación'}
               </Button>

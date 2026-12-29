@@ -39,7 +39,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const txt = await res.text();
-    throw new Error(txt || `Error HTTP ${res.status}`);
+    let detail = txt;
+    try {
+      const parsed = JSON.parse(txt);
+      if (typeof parsed.detail === 'string') detail = parsed.detail;
+    } catch { /* Non-JSON response: preserve its original text. */ }
+    throw new Error(detail || `Error HTTP ${res.status}`);
   }
   return res.json();
 }
@@ -107,6 +112,10 @@ export const api = {
         situacion_registral: f.situacion_registral,
       })}`
     ),
+  getBirthdayCard:()=>request<{card:{mime:string;image:string}|null;envio_automatico:boolean}>('/api/v1/settings/birthday-card'),
+  saveBirthdayCard:(payload:{mime:string;image:string})=>request<{card:{mime:string;image:string}|null;envio_automatico:boolean}>('/api/v1/settings/birthday-card',{method:'PUT',body:JSON.stringify(payload)}),
+  getStaffByUnit: (f:Partial<GlobalFilters>, branches:string[]|null) =>
+    request<{headcount:number;por_unidad:{unidad:string;headcount:number;personas:{id:string;nombre:string;local:string}[]}[]}>(`/api/v1/staff-by-unit${buildQuery({razon_social:f.razon_social,local:f.local,unidad:f.unidad,locales:branches===null?undefined:branches.join('|')||'__none__'})}`),
   getLegajoQuality: (f: Partial<GlobalFilters>) =>
     request<LegajoQuality>(`/api/v1/employees/legajo-quality/summary${buildQuery({razon_social:f.razon_social,local:f.local,unidad:f.unidad})}`),
   getEmployees: (f: Partial<GlobalFilters> & { search?: string }) =>
@@ -118,6 +127,7 @@ export const api = {
         search: f.search,
       })}`
     ),
+  getEmployeeById:(id:string)=>request<Employee>(`/api/v1/employees/${encodeURIComponent(id)}`),
   updateEmployee: (id: string, payload: Record<string, unknown>) =>
     request<Employee>(`/api/v1/employees/${id}`, {
       method: 'PATCH',
@@ -287,6 +297,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  reviewAbsence:(id:number,payload:Record<string,unknown>)=>request<any>(`/api/v1/productivity/absences/${id}/review`,{method:"PATCH",body:JSON.stringify(payload)}),
   getOvertime: (f: Partial<GlobalFilters>, mes?: string, horas_semanales_ref = 48) =>
     request<any>(
       `/api/v1/productivity/overtime${buildQuery({

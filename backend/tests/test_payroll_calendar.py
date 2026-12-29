@@ -98,6 +98,20 @@ class WeeklyCalendarTest(unittest.TestCase):
         self.assertNotEqual(five["costo_total_anual"],five["costo_total_mensual"]*12)
         self.assertEqual(five["fuente_base_sac"],"salario_total_provisional")
 
+    def test_quincenal_two_installments_no_fifth_week_distortion(self):
+        self.rules["Entrada"]={"frecuencia":"quincenal","dia_pago":4}
+        p=payroll_projection(self.e,2028,2,self.rules)
+        self.assertEqual(p["fechas_pago"],["2028-02-15","2028-02-29"])
+        self.assertEqual(p["cantidad_pagos"],2)
+        self.assertEqual(p["pagos_anio"],24)
+        self.assertEqual(p["quincenal_ars"],1_000_000)
+        self.assertEqual(p["mensual_proyectado_ars"],2_000_000)
+        self.assertEqual(p["anual_proyectado_ars"],24_000_000)
+        monthly=payroll_projection({**self.e,"frecuencia_pago":"mensual"},2028,2,self.rules)
+        self.assertEqual(monthly["cantidad_pagos"],1)
+        c=employee_cost(self.e,DEFAULT_RATES,2028,2,self.rules)
+        self.assertEqual(c["vacation_cash_plan"]["divisor_base"],30)
+
     def test_rule_validation_and_unknown_salary(self):
         rules=configured_payment_rules()
         rules["Entrada"]["dia_pago"]=True

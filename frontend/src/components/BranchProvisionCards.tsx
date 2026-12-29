@@ -51,12 +51,12 @@ export function ProvisionAmounts({summary:g,period='diario',days}:{summary:Labor
       <p className="text-xs font-semibold text-violet-700 dark:text-violet-300">Vacaciones · ahorro de caja / {periodLabel[period]}</p>
       <p className="mt-1 text-base font-bold tabular-nums">{provisionARS(g.provisiones.vacaciones_liquidez[period])}</p>
       <p className="text-xs text-slate-500">{period==='mensual'?'Por día corrido ('+days+' días): '+provisionARS(g.provisiones.vacaciones_liquidez.diario):'Por mes: '+provisionARS(g.provisiones.vacaciones_liquidez.mensual)}</p>
-      <p className="text-xs text-slate-500">Sueldo habitual y días de vacaciones; plazo por trabajador. No es costo adicional.</p>
+      <p className="text-xs text-slate-500">Sueldo habitual y días de vacaciones; plazo por trabajador. No es costo adicional.</p>{g.sin_dias_vacaciones>0&&<p className="text-xs text-amber-500">{g.sin_dias_vacaciones} personas sin días de referencia: el total puede estar incompleto.</p>}
     </div>
   </div>;
 }
 
-export function BranchProvisionCards({data,period='diario'}:{data:LaborProvisionsResponse;period?:ProvisionPeriod}) {
+export function BranchProvisionCards({data,period='diario',anonymize=false}:{data:LaborProvisionsResponse;period?:ProvisionPeriod;anonymize?:boolean}) {
   const groups=[...data.por_sucursal].sort((a,b)=>(ORDER.indexOf(a.local)<0?99:ORDER.indexOf(a.local))-(ORDER.indexOf(b.local)<0?99:ORDER.indexOf(b.local)));
   return <div className="space-y-2">
     <p className="text-xs text-slate-500">Mes: {data.mes} · {data.dias_mes} días corridos · Importes estimados en ARS. No representan depósitos.</p>
@@ -68,11 +68,12 @@ export function BranchProvisionCards({data,period='diario'}:{data:LaborProvision
             <h4 className="text-base font-bold">{g.local}</h4>
             {company&&<Badge variant={company==='Misión'?'primary':'warning'}>{company}</Badge>}
           </div>
-          <p className="mt-1 text-xs text-slate-500">{g.trabajadores} trabajadores · {cal?cal.frecuencia==='semanal'?cal.cantidad_pagos+' '+cal.dia_nombre.toLowerCase()+' de pago':'Pago mensual fijo':'Sin calendario'}</p>
+          <p className="mt-1 text-xs text-slate-500">{g.trabajadores} trabajadores · {cal?cal.frecuencia==='semanal'?cal.cantidad_pagos+' '+cal.dia_nombre.toLowerCase()+' de pago':cal.frecuencia==='quincenal'?'2 pagos · 15 y fin de mes':'Pago mensual fijo':'Sin calendario'}</p>
           {(cal?.fechas_pago?.length??0)>0&&<p className="text-xs text-slate-500">Fechas: {cal?.fechas_pago.map(d=>d.slice(8)).join(', ')} / {data.mes.slice(5)}</p>}
           <p className="mt-1 text-sm">Sueldos previstos del mes: <b>{provisionARS(g.costos.bruto)}</b></p>
           <ReceiptCoverage summary={g}/>
           <div className="mt-3"><ProvisionAmounts summary={g} period={period} days={data.dias_mes}/></div>
+          <details className="mt-3 border-t dark:border-slate-700 pt-2"><summary className="cursor-pointer text-xs font-bold text-blue-500">Ver quiénes integran los importes</summary><div className="space-y-2 max-h-96 overflow-y-auto">{data.items.filter(r=>r.local===g.local).map(r=><div key={r.employee_id} className="p-2 rounded bg-slate-100 dark:bg-slate-800 text-xs"><b>{anonymize?"Trabajador "+r.employee_id:r.nombre}</b><p>SAC: {provisionARS(r.provisiones.sac[period])} · base {provisionARS(r.costo.base_sac_ars)}</p><p>Patronal: {provisionARS(r.provisiones.cargas_sociales[period])} · base {provisionARS(r.costo.base_patronal_ars)} · {r.costo.patronal_pct??'—'}%</p><p>Vacaciones: {provisionARS(r.provisiones.vacaciones_liquidez[period])} · {r.costo.vacation_cash_plan?.dias_vacaciones??'Días sin confirmar'}</p>{r.costo.vacation_cash_plan?.objetivo_ars!=null&&<p>Meta de caja: {provisionARS(r.costo.vacation_cash_plan.objetivo_ars)} · {r.costo.vacation_cash_plan.meses_ahorro} meses</p>}{r.costo.advertencias?.filter(a=>/sin|provisional|confirmar/i.test(a)).slice(0,3).map((a,i)=><p key={i} className="text-amber-500">{a}</p>)}</div>)}</div></details>
         </div>;
       })}
     </div>
@@ -80,7 +81,7 @@ export function BranchProvisionCards({data,period='diario'}:{data:LaborProvision
   </div>;
 }
 
-export function DashboardProvisionCards({filters,month,regFilter}:{filters:GlobalFilters;month?:string;regFilter:string}) {
+export function DashboardProvisionCards({filters,month,regFilter,anonymize=false}:{filters:GlobalFilters;month?:string;regFilter:string;anonymize?:boolean}) {
   const [data,setData]=useState<LaborProvisionsResponse|null>(null);
   const [error,setError]=useState('');
   useEffect(()=>{
@@ -108,6 +109,6 @@ export function DashboardProvisionCards({filters,month,regFilter}:{filters:Globa
       </div>
       <p className="mt-2 text-xs text-slate-500">Las cargas incluyen referencias provisionales; no son importes liquidados. Sin conexión a Mercado Pago.</p>
     </div>
-    <BranchProvisionCards data={data}/>
+    <BranchProvisionCards data={data} anonymize={anonymize}/>
   </div>;
 }

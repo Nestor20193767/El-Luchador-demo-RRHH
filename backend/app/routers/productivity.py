@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -30,6 +30,26 @@ class AbsenceCreate(BaseModel):
     horas: Optional[float] = None  # Si es None: 6.5h domingo (hasta 13:30), 8.0h lun-sab
     motivo: str = ""
     jornada_completa: bool = False
+    certificado_estado: Optional[str] = None
+
+
+class AbsenceReview(BaseModel):
+    certificado_estado: str
+    regreso: Optional[str] = None
+    tipo_final: Optional[str] = None
+    observacion: str = ""
+
+
+def certificate_deadline(return_at):
+    if not return_at:
+        return None
+    try:
+        value = datetime.fromisoformat(return_at)
+        if value.tzinfo is not None:
+            raise ValueError()
+        return (value + timedelta(hours=48)).isoformat(timespec="minutes")
+    except (ValueError, TypeError):
+        raise HTTPException(400, "Indica fecha y hora de regreso en horario argentino.")
 
 
 class OvertimeCreate(BaseModel):
@@ -111,6 +131,7 @@ def list_absences(
         total_horas = 0.0
         total_costo_ars = 0.0
 
+        details={v.get("evento_sql_id"):v for v in store.data.get("planner_absences",{}).values() if isinstance(v,dict)}
         for r in rows:
             if r.employee_id not in filtered_ids:
                 continue
@@ -124,6 +145,11 @@ def list_absences(
             items.append(
                 {
                     "id": r.id,
+                    "fecha": details.get(r.id,{}).get("fecha"),
+                    "certificado_estado":details.get(r.id,{}).get("certificado_estado"),
+                    "regreso":details.get(r.id,{}).get("regreso"),
+                    "certificado_limite":details.get(r.id,{}).get("certificado_limite"),
+                    "motivo":details.get(r.id,{}).get("motivo",""),
                     "employee_id": r.employee_id,
                     "nombre": r.nombre,
                     "razon_social": r.razon_social,
@@ -192,6 +218,8 @@ def create_absence(payload: AbsenceCreate):
         raise HTTPException(400, "Las horas deben estar entre 0 y 24.")
     if payload.tipo not in ("Inasistencia", "Enfermedad", "ART", "Licencia"):
         raise HTTPException(400, "Tipo de ausencia inválido.")
+    if payload.certificado_estado not in (None,"Pendiente","Presentado","No presentado"):
+        raise HTTPException(400,"Estado de certificado inválido.")
     horas = (
         payload.horas
         if payload.horas is not None and payload.horas > 0
@@ -218,7 +246,7 @@ def create_absence(payload: AbsenceCreate):
         db.add(row)
         db.commit()
         db.refresh(row)
-        store.data.setdefault("planner_absences",{})[key]={"employee_id":payload.employee_id,"fecha":payload.fecha,"tipo":payload.tipo,"horas":horas,"jornada_completa":payload.jornada_completa,"motivo":payload.motivo,"evento_sql_id":row.id}
+        store.data.setdefault("planner_absences",{})[key]={"employee_id":payload.employee_id,"fecha":payload.fecha,"tipo":payload.tipo,"horas":horas,"jornada_completa":payload.jornada_completa,"motivo":payload.motivo,"evento_sql_id":row.id,"certificado_estado":(payload.certificado_estado or "Pendiente") if payload.tipo=="Enfermedad" else None}
         store.save()
         return {
             "ok": True,
@@ -230,6 +258,52 @@ def create_absence(payload: AbsenceCreate):
             "costo_perdido_ars": costo,
             "mes": mes,
         }
+    finally:
+        db.close()
+
+
+@router.patch("/absences/{event_id}/review")
+def review_absence(event_id:int, payload:AbsenceReview):
+    _ensure_tables()
+    if payload.certificado_estado not in ("Pendiente","Presentado","No presentado"):
+        raise HTTPException(400,"Estado inválido.")
+    if payload.tipo_final not in (None,"Enfermedad","Inasistencia"):
+        raise HTTPException(400,"Clasificación inválida.")
+    if payload.tipo_final=="Inasistencia" and payload.certificado_estado!="No presentado":
+        raise HTTPException(400,"La reclasificación requiere una revisión expresa de la falta de certificado.")
+    if payload.tipo_final=="Enfermedad" and payload.certificado_estado!="Presentado":
+        raise HTTPException(400,"Para confirmar enfermedad registra el certificado presentado.")
+    if payload.tipo_final and not payload.observacion.strip():
+        raise HTTPException(400,"Indica el motivo de la clasificación.")
+    records=store.data.get("planner_absences",{})
+    key=next((k for k,v in records.items() if v.get("evento_sql_id")==event_id),None)
+    if key is None:
+        raise HTTPException(404,"Solo se pueden revisar registros fechados del planificador.")
+    old=records[key]
+    if old.get("tipo") not in ("Inasistencia","Enfermedad"):
+        raise HTTPException(400,"El registro no corresponde a una ausencia por enfermedad o inasistencia.")
+    limite=certificate_deadline(payload.regreso)
+    if payload.regreso and payload.regreso[:10]<old["fecha"]:
+        raise HTTPException(400,"El regreso no puede ser anterior a la ausencia.")
+    if payload.tipo_final=="Inasistencia":
+        if not limite:
+            raise HTTPException(400,"Registra primero el regreso a trabajar.")
+        if datetime.fromisoformat(limite)>datetime.now(timezone(timedelta(hours=-3))).replace(tzinfo=None):
+            raise HTTPException(400,"Aún no vence el plazo operativo de 48 horas desde el regreso.")
+    db=SessionLocal()
+    try:
+        row=db.get(AusentismoEventoSQL,event_id)
+        if not row or row.employee_id!=old["employee_id"]:
+            raise HTTPException(404,"No se encontró el evento vinculado.")
+        updated={**old,"certificado_estado":payload.certificado_estado,"regreso":payload.regreso,
+                 "certificado_limite":limite,"revision_observacion":payload.observacion.strip()}
+        if payload.tipo_final:
+            row.tipo=payload.tipo_final
+            updated["tipo"]=payload.tipo_final
+        db.commit()
+        records[key]=updated
+        store.save()
+        return {"ok":True,"id":event_id,"tipo":row.tipo,"certificado_estado":payload.certificado_estado,"certificado_limite":limite}
     finally:
         db.close()
 

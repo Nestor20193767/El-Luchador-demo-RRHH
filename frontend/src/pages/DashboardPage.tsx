@@ -12,6 +12,8 @@ import {mondayISO,matches} from '../components/PlannerCoverage';
 import {groupCoverage,percent,summarizeCoverage} from '../lib/coverageMetrics';
 import {DashboardProvisionCards} from '../components/BranchProvisionCards';
 import {DashboardLaborBreakdown,BranchSalaryDistribution} from '../components/DashboardFinancialSummary';
+import {BirthdayCardSettings} from '../components/BirthdayCardSettings';
+import {BranchMultiSelect,BRANCHES} from '../components/BranchMultiSelect';
 import {LegajoQualityPanel,useLegajoQuality} from '../components/LegajoQualityPanel';
 
 const todayISO=()=>{const p=new Intl.DateTimeFormat('en',{timeZone:'America/Argentina/Buenos_Aires',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());return ['year','month','day'].map(k=>p.find(x=>x.type===k)?.value).join('-')};
@@ -77,9 +79,12 @@ function CoverageExecutive({plan,error,filters,onNavigate}:{plan:PlannerWeek|nul
   </Card>;
 }
 
-export function DashboardPage({filters,onNavigate,anonymize=false}:{
- filters:GlobalFilters;onNavigate:(m:ModuleId)=>void;anonymize?:boolean;
+export function DashboardPage({filters,onNavigate,onOpenEmployee,anonymize=false}:{
+ filters:GlobalFilters;onNavigate:(m:ModuleId)=>void;onOpenEmployee:(id:string)=>void;anonymize?:boolean;
 }){
+ const [dotBranches,setDotBranches]=useState<string[]|null>(null);
+ const [staff,setStaff]=useState<{headcount:number;por_unidad:{unidad:string;headcount:number;personas:{id:string;nombre:string;local:string}[]}[]}|null>(null);
+ const [staffError,setStaffError]=useState(false);
  const [data,setData]=useState<ExtendedKpis|null>(null);
  const [prod,setProd]=useState<any>(null);
  const [plan,setPlan]=useState<PlannerWeek|null>(null);
@@ -91,6 +96,13 @@ export function DashboardPage({filters,onNavigate,anonymize=false}:{
  const [revision,setRevision]=useState(0);
  const quality=useLegajoQuality(filters,revision);
  const scope=JSON.stringify([filters.razon_social,filters.local,filters.unidad]);
+ useEffect(()=>{setDotBranches(null)},[filters.razon_social,filters.local,filters.unidad]);
+ useEffect(()=>{
+   let active=true;setStaff(null);setStaffError(false);
+   api.getStaffByUnit(filters,dotBranches).then(r=>{if(active)setStaff(r)}).catch(()=>{if(active)setStaffError(true)});
+   return()=>{active=false};
+ },[scope,revision,dotBranches]);
+ const staffBranches=BRANCHES.filter(b=>(filters.local==='Todas'||b===filters.local)&&(filters.razon_social==='Todas'||(['Entrada','Savio'].includes(b)?'Misión':'Il Comendatori')===filters.razon_social));
  useEffect(()=>{
    let active=true;setData(null);setProd(null);setPlan(null);setSacDates(null);setError({kpis:false,plan:false,prod:false});
    api.getKpis(filters).then(r=>{if(active)setData(r)}).catch(()=>{if(active)setError(e=>({...e,kpis:true}))});
@@ -118,7 +130,10 @@ export function DashboardPage({filters,onNavigate,anonymize=false}:{
      <LegajoQualityPanel data={quality.data} error={quality.error} retry={quality.retry} compact onNavigate={()=>onNavigate('employees')}/>
      <CoverageExecutive plan={plan} error={error.plan} filters={filters} onNavigate={()=>onNavigate('schedule')}/>
    </div>
-   {data&&!!data.por_unidad.length&&<Card className="p-4"><div className="flex flex-wrap justify-between gap-2"><h3 className="text-sm font-bold">Dotación por unidad de negocio</h3><Button size="sm" variant="outline" onClick={()=>onNavigate('employees')}>Ver personal →</Button></div><div className="mt-3 grid gap-x-5 gap-y-2 sm:grid-cols-2 xl:grid-cols-3">{[...data.por_unidad].sort((a,b)=>b.headcount-a.headcount).map(r=><div key={r.unidad}><div className="flex justify-between gap-2 text-xs"><span>{r.unidad}</span><b>{r.headcount}</b></div><div className="mt-1 h-1.5 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-blue-500" style={{width:(data.headcount?100*r.headcount/data.headcount:0)+'%'}}/></div></div>)}</div></Card>}
+   <Card className="p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-bold">Dotación por unidad de negocio</h3><div className="flex flex-wrap gap-2"><BranchMultiSelect options={staffBranches} value={dotBranches} onChange={setDotBranches}/><Button size="sm" variant="outline" onClick={()=>onNavigate('employees')}>Ver personal →</Button></div></div>
+   <p className="mt-1 text-xs text-slate-500">Sucursal principal · selección independiente dentro de los filtros generales.</p>
+   {staff?<div className="mt-3 grid gap-x-5 gap-y-2 sm:grid-cols-2 xl:grid-cols-3">{[...staff.por_unidad].sort((a,b)=>b.headcount-a.headcount).map(r=><details key={r.unidad} className="rounded-md p-1"><summary className="cursor-pointer text-xs"><span>{r.unidad}</span><b className="float-right">{r.headcount}</b><div className="mt-1 h-1.5 rounded-full overflow-hidden bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-blue-500" style={{width:(staff.headcount?100*r.headcount/staff.headcount:0)+'%'}}/></div></summary><div className="mt-2 space-y-1">{r.personas.map(e=><button type="button" key={e.id} className="block w-full text-left text-xs text-blue-500 rounded p-1 hover:bg-blue-500/10" onClick={()=>onOpenEmployee(e.id)}>{anonymize?'Trabajador '+e.id:e.nombre} · {e.local} →</button>)}</div></details>)}</div>:<p className="mt-2 text-xs text-slate-500">{staffError?'No se pudo consultar la dotación. Pulsá Actualizar.':'Consultando dotación…'}</p>}
+   {staff?.headcount===0&&<p className="text-xs text-slate-500 mt-2">Sin trabajadores en la selección.</p>}</Card>
    {/* Widget Cumpleaños del Mes (con emoji 🎂) */}
    {data&&(()=>{
      const birthdays:any[]=(data.cumpleanos_mes||[]) as any[];
@@ -156,6 +171,7 @@ export function DashboardPage({filters,onNavigate,anonymize=false}:{
            </div>
          </div>
 
+         <BirthdayCardSettings/>
          {birthdays.length===0?(
            <div className="rounded-xl border border-dashed border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800">
              No hay cumpleaños registrados para {mesActual} en los filtros seleccionados.
@@ -169,7 +185,7 @@ export function DashboardPage({filters,onNavigate,anonymize=false}:{
                  <button
                    key={b.id}
                    type="button"
-                   onClick={()=>onNavigate('employees')}
+                   onClick={()=>onOpenEmployee(b.id)}
                    className={`w-full text-left rounded-xl border p-3 text-xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md cursor-pointer ${
                      b.es_hoy
                        ?'border-pink-500/50 bg-pink-500/10'
@@ -214,7 +230,7 @@ export function DashboardPage({filters,onNavigate,anonymize=false}:{
      {fin?<><DashboardLaborBreakdown data={fin}/><BranchSalaryDistribution data={fin}/></>:<p className="text-sm text-slate-500">{financialError||error.kpis?'Finanzas sin datos disponibles.':'Consultando finanzas…'}</p>}
      {canSeeRegistral&&fin&&<Card className="space-y-3 p-4"><div className="flex flex-wrap justify-between gap-2"><div><h3 className="text-sm font-bold">Ahorro previsto por sucursal</h3><p className="text-xs text-slate-500">SAC, cargas patronales y reserva vacacional; importes de referencia, no saldos ahorrados.</p></div><Button size="sm" variant="outline" onClick={()=>onNavigate('payroll')}>Gestionar ahorro →</Button></div>
        {sacDates&&<p className="text-xs text-slate-500">Calendario SAC {sacDates.year}: junio {shortDate(sacDates.current?.junio)} · diciembre {shortDate(sacDates.current?.diciembre)}{sacDates.pendiente_enero?' · fechas por confirmar':''}</p>}
-       <DashboardProvisionCards filters={filters} month={fin.mes_proyeccion_nomina} regFilter={regFilter}/>
+       <DashboardProvisionCards filters={filters} month={fin.mes_proyeccion_nomina} regFilter={regFilter} anonymize={anonymize}/>
      </Card>}
      {canSeeRegistral&&data?.por_registracion&&<Card className="p-4"><h3 className="text-sm font-bold">Situación registral · dotación total</h3><div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{data.por_registracion.map(r=><div key={r.situacion} className="rounded-lg border border-slate-200 p-3 dark:border-slate-800"><p className="text-xs text-slate-500">{r.situacion}</p><b className="text-lg tabular-nums">{r.headcount}</b><div className="mt-2 h-1.5 rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-blue-500" style={{width:(data.headcount?100*r.headcount/data.headcount:0)+'%'}}/></div></div>)}</div></Card>}
    </div>

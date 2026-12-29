@@ -40,7 +40,9 @@ app.include_router(planner.router)
 @app.on_event("startup")
 def startup_db():
     init_sql_database(rrhh.repo.load_employees())
-    _start_weekly_schedule_watcher()
+    from app.notifier import notifications_blocked
+    if not notifications_blocked():
+        _start_weekly_schedule_watcher()
 
 
 def _start_weekly_schedule_watcher():

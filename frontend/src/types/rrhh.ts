@@ -1,8 +1,8 @@
 import type { SacBudgetEmployee } from './sacBudget';
-export type PaymentRules=Record<string,{frecuencia:'semanal'|'mensual';dia_pago:number}>;
+export type PaymentRules=Record<string,{frecuencia:'semanal'|'quincenal'|'mensual';dia_pago:number}>;
 export interface PaymentCalendar {
   mes:string;
-  frecuencia:'semanal'|'mensual';
+  frecuencia:'semanal'|'quincenal'|'mensual';
   dia_pago:number|null;
   dia_nombre:string;
   fechas_pago:string[];
@@ -10,6 +10,7 @@ export interface PaymentCalendar {
   pagos_anio:number;
   fuente_importe?:string;
   semanal_ars?:number|null;
+  quincenal_ars?:number|null;
   mensual_ficha_ars?:number|null;
   mensual_proyectado_ars?:number|null;
   anual_proyectado_ars?:number|null;
@@ -36,7 +37,7 @@ export interface CostoLaboral {
   provision_vacaciones_liquidez?: number | null;
   vacation_cash_plan?: {
     base_ars:number|null;
-    frecuencia:'semanal'|'mensual';
+    frecuencia:'semanal'|'quincenal'|'mensual';
     divisor_base:number;
     fuente_importe:string;
     dias_vacaciones:number|null;
@@ -72,6 +73,8 @@ export interface CostoLaboral {
 
 export interface Employee {
   id: string;
+  numero_legajo?:string|null;
+  legajo_interno?:string;
   fila_excel: number;
   nombre: string;
   nombre_excel: string;
@@ -109,7 +112,8 @@ export interface Employee {
   semanal_real_ars: number | null;
   semanal_excel_ars?: number | null;
   semanal_ars?:number|null;
-  frecuencia_pago?:'heredar'|'semanal'|'mensual';
+  quincenal_ars?:number|null;
+  frecuencia_pago?:'heredar'|'semanal'|'quincenal'|'mensual';
   meses_ahorro_vacaciones?:number;
   aguinaldo_junio: number | null;
   aguinaldo_diciembre: number | null;

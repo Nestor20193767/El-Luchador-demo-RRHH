@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import {EmployeeSelect} from './EmployeeSelect';
 import { api } from '../lib/api';
 import { formatARS, formatDateAR } from '../lib/utils';
 import type { Employee, GlobalFilters } from '../types/rrhh';
@@ -37,6 +38,12 @@ export function AbsencesPanel({
   const [tipo, setTipo] = useState('Inasistencia');
   const [horas, setHoras] = useState('8');
   const [motivo, setMotivo] = useState('');
+  const [certificate,setCertificate]=useState('Pendiente');
+  const [review,setReview]=useState<any>(null);
+  const [returnAt,setReturnAt]=useState('');
+  const [reviewStatus,setReviewStatus]=useState('Pendiente');
+  const [classification,setClassification]=useState('');
+  const [reviewNote,setReviewNote]=useState('');
   const [jornadaCompleta,setJornadaCompleta] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -79,10 +86,11 @@ export function AbsencesPanel({
         tipo,
         horas: Number(horas) || (isSundayISO(fecha) ? 6.5 : 8),
         motivo,
+        certificado_estado:tipo==='Enfermedad'?certificate:undefined,
         jornada_completa:jornadaCompleta,
       });
       toast.success('Ausencia registrada y traducida a costo ARS');
-      setMotivo('');
+      setMotivo('');setCertificate('Pendiente');
       load();
     } catch (err: any) {
       toast.error(err.message || 'No se pudo registrar la ausencia');
@@ -139,13 +147,7 @@ export function AbsencesPanel({
         <form onSubmit={handleSubmit} className="grid gap-3 md:grid-cols-12">
           <div className="md:col-span-4">
             <label className="mb-1 block text-xs font-medium text-slate-500">Trabajador</label>
-            <Select value={empId} onChange={(e) => setEmpId(e.target.value)} className="w-full text-xs">
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.id} · {e.nombre} ({e.local})
-                </option>
-              ))}
-            </Select>
+            <EmployeeSelect value={empId} onChange={setEmpId} options={employees.map(e=>({id:e.id,label:e.nombre+' · '+e.local}))}/>
           </div>
           <div className="md:col-span-2">
             <label className="mb-1 block text-xs font-medium text-slate-500">Fecha</label>
@@ -186,6 +188,7 @@ export function AbsencesPanel({
               {saving ? 'Guardando...' : 'Registrar'}
             </Button>
           </div>
+          {tipo==='Enfermedad'&&<label className="md:col-span-4 text-xs">Certificado médico<Select value={certificate} onChange={e=>setCertificate(e.target.value)}><option>Pendiente</option><option>Presentado</option><option>No presentado</option></Select></label>}
           <label className="md:col-span-12 flex gap-2 items-center text-xs text-slate-500"><input type="checkbox" checked={jornadaCompleta} onChange={e=>setJornadaCompleta(e.target.checked)}/> Ausencia de jornada completa: excluir del calendario. Si es parcial, requiere confirmar el intervalo.</label>
         </form>
 
@@ -205,6 +208,12 @@ export function AbsencesPanel({
         )}
       </Card>
 
+      <Card className="p-4 space-y-3">
+        <h3 className="font-bold">Seguimiento de certificados médicos</h3>
+        <p className="text-xs text-slate-500">Plazo operativo solicitado: 48 horas desde el regreso registrado (hora Argentina). Revisar con RRHH; no reclasifica ni aplica descuentos automáticamente. Adjunta el certificado en Documentos del legajo.</p>
+        {(data?.items||[]).filter((r:any)=>r.fecha&&(r.tipo==='Enfermedad'||r.certificado_estado)).map((r:any)=><div key={r.id} className="flex flex-wrap items-center gap-2 text-xs border-b dark:border-slate-700 p-2"><b>{r.nombre}</b><span>{r.fecha} · {r.local}</span><Badge variant={r.certificado_estado==='Presentado'?'success':'warning'}>{r.certificado_estado||'Sin verificar'}</Badge><span>{r.certificado_limite?'Límite: '+r.certificado_limite.replace('T',' '):'Regreso pendiente'}</span><Button size="sm" variant="outline" onClick={()=>{setReview(r);setReturnAt(r.regreso||'');setReviewStatus(r.certificado_estado||'Pendiente');setClassification('');setReviewNote('')}}>Revisar</Button></div>)}
+        {review&&<div className="rounded-lg border border-blue-500/40 p-3 space-y-2"><b>{review.nombre} · {review.fecha}</b><div className="grid gap-2 sm:grid-cols-2"><label className="text-xs">Regreso (AR)<Input type="datetime-local" value={returnAt} onChange={e=>setReturnAt(e.target.value)}/></label><label className="text-xs">Certificado<Select value={reviewStatus} onChange={e=>{setReviewStatus(e.target.value);setClassification('')}}><option>Pendiente</option><option>Presentado</option><option>No presentado</option></Select></label><label className="text-xs">Resolución administrativa<Select value={classification} onChange={e=>setClassification(e.target.value)}><option value="">Mantener tipo sin resolver</option>{reviewStatus==='Presentado'&&<option>Enfermedad</option>}{reviewStatus==='No presentado'&&<option>Inasistencia</option>}</Select></label><label className="text-xs">Motivo de revisión<Input value={reviewNote} onChange={e=>setReviewNote(e.target.value)}/></label></div><div className="flex gap-2"><Button disabled={saving||!!classification&&!reviewNote.trim()||classification==='Inasistencia'&&!returnAt} size="sm" onClick={async()=>{setSaving(true);try{await api.reviewAbsence(review.id,{certificado_estado:reviewStatus,regreso:returnAt||null,tipo_final:classification||null,observacion:reviewNote});setReview(null);load();toast.success('Revisión guardada')}catch(e:any){toast.error(e.message)}finally{setSaving(false)}}}>Guardar revisión</Button><Button variant="outline" size="sm" onClick={()=>setReview(null)}>Cerrar</Button></div></div>}
+      </Card>
       <Card className="overflow-hidden">
         <div className="border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">

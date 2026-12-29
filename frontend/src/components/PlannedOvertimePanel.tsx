@@ -2,10 +2,11 @@ import {useEffect,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,Clock,AlertTriangle} from 'lucide-react';
 import {toast} from 'sonner';
 import {Badge,Button,Card,Input,Select} from './ui/primitives';
+import {EmployeeSelect} from './EmployeeSelect';
 import {mondayISO} from './PlannerCoverage';
 import type {Employee,GlobalFilters} from '../types/rrhh';
 
-export type OvertimeSeed={employee_id:string;fecha:string;inicio:string};
+export type OvertimeSeed={employee_id:string;fecha:string;inicio:string;fin?:string};
 type Proposal=OvertimeSeed&{fin:string};
 type Alert={codigo:string;mensaje:string;bloquea_aprobacion:boolean;bloquea_solicitud:boolean};
 type Review={fecha:string;jornada:string|null;jornada_confirmada:boolean;intervalos_habituales:string[][];local:string;horas_habituales:number;horas_extra:number;horas_totales_dia:number;horas_totales_semana:number;horas_extra_mes:number;horas_extra_anio:number;descanso_anterior_min:number|null;descanso_siguiente_min:number|null;alertas:Alert[];puede_solicitar:boolean;puede_aprobar:boolean;recargo_pct:number;costo_estimado_ars:number|null};
@@ -57,7 +58,7 @@ export function OvertimeWeekSummary({start,filters,areas}:{start:string;filters:
 }
 
 export function PlannedOvertimePanel({filters,employees,start,onStart,initial}:{filters:GlobalFilters;employees:Employee[];start:string;onStart:(v:string)=>void;initial:OvertimeSeed|null}){
-  const [form,setForm]=useState<Proposal>({...initial,employee_id:initial?.employee_id||'',fecha:initial?.fecha||start,inicio:initial?.inicio||'',fin:''});
+  const [form,setForm]=useState<Proposal>({...initial,employee_id:initial?.employee_id||'',fecha:initial?.fecha||start,inicio:initial?.inicio||'',fin:initial?.fin||''});
   const [reason,setReason]=useState(''),[requester,setRequester]=useState('');
   const [review,setReview]=useState<Review|null>(null),[busy,setBusy]=useState(false);
   const [selected,setSelected]=useState<Row|null>(null),[decisionReview,setDecisionReview]=useState<Review|null>(null),[reviewer,setReviewer]=useState(''),[decisionNote,setDecisionNote]=useState(''),[ack,setAck]=useState(false),[decisionError,setDecisionError]=useState('');
@@ -76,7 +77,7 @@ export function PlannedOvertimePanel({filters,employees,start,onStart,initial}:{
     <Card className="p-4 flex flex-wrap items-center gap-2"><Button disabled={busy} size="sm" variant="outline" aria-label="Semana anterior" onClick={()=>onStart(addDays(start,-7))}><ChevronLeft size={16}/></Button><Button disabled={busy} size="sm" variant="outline" onClick={()=>onStart(mondayISO())}>Semana actual</Button><Input disabled={busy} type="date" className="w-36" value={start} onChange={e=>e.target.value&&onStart(mondayISO(e.target.value))}/><Button disabled={busy} size="sm" variant="outline" aria-label="Semana siguiente" onClick={()=>onStart(addDays(start,7))}><ChevronRight size={16}/></Button><span className="text-sm text-slate-500">{start} al {addDays(start,6)}</span></Card>
     <Card className="p-5 space-y-4"><h2 className="font-bold text-lg">Solicitar horas extra</h2><p className="text-sm text-slate-500">Añade una franja extraordinaria a la jornada habitual sin cambiar el turno base.</p>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <label className="text-sm space-y-1">Trabajador<Select disabled={busy} value={form.employee_id} onChange={e=>change({employee_id:e.target.value})}><option value="">Seleccionar</option>{eligible.map(e=><option key={e.id} value={e.id}>{e.nombre} · {e.local}</option>)}</Select></label>
+        <label className="text-sm space-y-1">Trabajador<EmployeeSelect disabled={busy} value={form.employee_id} onChange={v=>change({employee_id:v})} options={eligible.map(e=>({id:e.id,label:e.nombre+' · '+e.local}))}/></label>
         <label className="text-sm space-y-1">Fecha<Input disabled={busy} type="date" min={start} max={addDays(start,6)} value={form.fecha} onChange={e=>change({fecha:e.target.value})}/></label>
         <label className="text-sm space-y-1">Inicio extra<Input disabled={busy} placeholder="15:00" value={form.inicio} onChange={e=>change({inicio:e.target.value})}/></label>
         <label className="text-sm space-y-1">Fin extra<Input disabled={busy} placeholder="20:00" value={form.fin} onChange={e=>change({fin:e.target.value})}/></label>

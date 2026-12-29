@@ -41,6 +41,7 @@ const DOC_CATEGORIES = [
   'Póliza ART',
   'Obra Social',
   'Certificado Médico',
+  'Apercibimiento disciplinario',
   'Recibo Firmado',
   'Otro',
 ];
@@ -75,6 +76,8 @@ export function EmployeesPage({
   const listRequest=useRef(0);
   const [listError,setListError]=useState(false);
   const [search, setSearch] = useState('');
+  const [branchFilter,setBranchFilter]=useState('Todas');
+  const directoryRef=useRef<HTMLDivElement>(null);
   const [unitFilter, setUnitFilter] = useState('Todas');
   const [statusFilter, setStatusFilter] = useState('Todos');
   const [docFilter, setDocFilter] = useState('Todos');
@@ -106,6 +109,7 @@ export function EmployeesPage({
   // Full profile editable state (PDF Datos de los trabajadores v2)
   const [profileForm, setProfileForm] = useState({
     nombre_oficial: '',
+    numero_legajo:'',
     puesto_ficha: '',
     areas_funcionales: '',
     experiencia_previa: '',
@@ -151,6 +155,7 @@ export function EmployeesPage({
     turno_preferido: 'Rotativo / Flexible',
     disponible_horas_extra: 'Sí',
   });
+  const profileBaseline = useRef<{ id: string; values: typeof profileForm } | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
 
   // ART payment simulator
@@ -202,7 +207,7 @@ export function EmployeesPage({
     'Cofia / Gorra',
     'Otro (especificar)',
   ];
-  const UNIFORM_SIZES = ['', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'];
+  const UNIFORM_SIZES = ['', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL', '36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'];
   const ALL_BRANCHES = ['Entrada', 'Savio', 'Ruta 26', 'Colectora'];
 
   const [history, setHistory] = useState<any[]>([]);
@@ -265,7 +270,8 @@ export function EmployeesPage({
       const acts: string[] = Array.isArray(sAny.actividades_responsabilidades)
         ? sAny.actividades_responsabilidades
         : [];
-      setProfileForm({
+      const initialProfile = {
+        numero_legajo:selected.numero_legajo||'',
         nombre_oficial: sAny.nombre_oficial || selected.nombre || '',
         puesto_ficha: sAny.puesto_ficha || selected.rol || '',
         areas_funcionales: sAny.areas_funcionales || selected.unidad_negocio || '',
@@ -311,7 +317,9 @@ export function EmployeesPage({
         contacto_emergencia_celular: sAny.contacto_emergencia_celular || '',
         turno_preferido: sAny.turno_preferido || 'Rotativo / Flexible',
         disponible_horas_extra: sAny.disponible_horas_extra || 'Sí',
-      });
+      };
+      profileBaseline.current = {id: selected.id, values: initialProfile};
+      setProfileForm(initialProfile);
       loadEmployeeExtras(selected.id);
     }
     return()=>{legajoRequest.current++;};
@@ -511,10 +519,10 @@ export function EmployeesPage({
     e.preventDefault();
     if (!selected || !histDetalle.trim()) return;
     await api.createEmployeeHistory(selected.id, {
-      clase_evento: histSancion ? 'Sanción disciplinaria' : histClase,
+      clase_evento: histClase==='Apercibimiento disciplinario'?histClase:histSancion ? 'Sanción disciplinaria' : histClase,
       fecha: histFecha,
       detalle: histDetalle.trim(),
-      es_sancion: histSancion,
+      es_sancion: histSancion||histClase==='Apercibimiento disciplinario',
       rol: filters.role,
     });
     toast.success(histSancion ? 'Sanción registrada en historial' : 'Evento laboral registrado');
@@ -526,6 +534,7 @@ export function EmployeesPage({
   // Client-side advanced filters
   const units = ['Todas', ...Array.from(new Set(employees.map((e) => e.unidad_negocio)))];
   const filteredEmployees = employees.filter((e) => {
+    if (branchFilter !== 'Todas' && e.local !== branchFilter) return false;
     if (unitFilter !== 'Todas' && e.unidad_negocio !== unitFilter) return false;
     if (statusFilter !== 'Todos' && e.estado_laboral !== statusFilter) return false;
     if (docFilter !== 'Todos' && (!quality.data || !matchesLegajoFilter(qualityById.get(e.id),excludedIds.has(e.id),docFilter))) return false;
@@ -547,7 +556,7 @@ export function EmployeesPage({
     { id: 'salud', label: 'Salud & ART', icon: ShieldCheck },
     { id: 'documentos', label: `Documentos (${docs.length})`, icon: Paperclip },
     { id: 'uniformes', label: 'Uniformes', icon: Shirt },
-    { id: 'historial', label: 'Historial', icon: History },
+    { id: 'historial', label: 'Historial y sanciones', icon: History },
     { id: 'insights', label: 'Insights & Costos', icon: BarChart3 },
   ];
 
@@ -573,22 +582,25 @@ export function EmployeesPage({
         employeeNames={Object.fromEntries(
           employees.map((e) => [e.id, anonymize ? `Trabajador ${e.id}` : e.nombre])
         )}
+        onEmployee={id=>{const e=employees.find(x=>x.id===id);if(e)setSelected(e);else api.getEmployeeById(id).then(setSelected).catch(()=>toast.error('No se pudo abrir el legajo'))}}
+        onBranch={(b)=>{setBranchFilter(b);setDocFilter('pendiente');setSearch('');setUnitFilter('Todas');setStatusFilter('Todos');setRegFilter('Todos');requestAnimationFrame(()=>directoryRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));}}
         onFilter={(v) => {
           setDocFilter(v);
           setSearch('');
           setUnitFilter('Todas');
           setStatusFilter('Todos');
           setRegFilter('Todos');
+          if(!quality.data?.categorias.some(c=>c.key===v))requestAnimationFrame(()=>directoryRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));
         }}
       />
       {/* Barra de filtros avanzados */}
-      <Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div ref={directoryRef}/><Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-6">
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar nombre, DNI, rol..."
+            placeholder="Buscar nombre, DNI, legajo, rol..."
             className="pl-9"
           />
         </div>
@@ -598,6 +610,10 @@ export function EmployeesPage({
               {u === 'Todas' ? 'Todas las Unidades' : u}
             </option>
           ))}
+        </Select>
+        <Select aria-label="Sucursal principal" value={branchFilter} onChange={e=>setBranchFilter(e.target.value)}>
+          <option value="Todas">Todas las sucursales</option>
+          {[...new Set(employees.map(e=>e.local))].sort().map(b=><option key={b} value={b}>{b}</option>)}
         </Select>
         <Select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
           <option value="Todos">Todos los Estados</option>
@@ -756,7 +772,7 @@ export function EmployeesPage({
         onClose={() => setSelected(null)}
         title={selected ? (anonymize ? `Trabajador ${selected.id}` : selected.nombre) : ''}
         subtitle={
-          selected ? `${selected.id} · ${selected.rol} · ${selected.local} (${selected.razon_social})` : ''
+          selected ? `${selected.id} · Legajo ${selected.numero_legajo||selected.legajo_interno||"pendiente"} · ${selected.rol} · ${selected.local} (${selected.razon_social})` : ''
         }
       >
         {selected && (
@@ -1127,6 +1143,11 @@ export function EmployeesPage({
 
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Número de legajo oficial (planilla)</label>
+                    <Input inputMode="numeric" value={profileForm.numero_legajo} onChange={e=>setProfileForm({...profileForm,numero_legajo:e.target.value})} placeholder="Pendiente de confirmar"/>
+                    <p className="text-xs text-slate-500">Referencia interna automática: {selected.legajo_interno||selected.id}. No sustituye el número oficial.</p>
+                  </div>
+                  <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">
                       Vacaciones 2027 (Cronograma)
                     </label>
@@ -1173,6 +1194,7 @@ export function EmployeesPage({
                       setSavingProfile(true);
                       try {
                         await api.updateEmployeeProfile(selected.id, {
+                          numero_legajo:profileForm.numero_legajo,
                           nombre_oficial: profileForm.nombre_oficial,
                           puesto_ficha: profileForm.puesto_ficha,
                           areas_funcionales: profileForm.areas_funcionales,
@@ -1338,6 +1360,8 @@ export function EmployeesPage({
                           <option value="Sin registrar">Sin registrar</option>
                           <option value="Tiempo indeterminado">Tiempo indeterminado</option>
                           <option value="Período de prueba">Período de prueba</option>
+                          <option value="A plazo fijo">A plazo fijo</option>
+                          <option value="Eventual / Temporada">Eventual / Temporada</option>
                           <option value="Eventual / Franquero">Eventual / Franquero</option>
                           <option value="Monotributo">Monotributo</option>
                         </Select>
@@ -1358,7 +1382,7 @@ export function EmployeesPage({
                     </label>
                     <label className="text-xs text-slate-500">Frecuencia de pago
                       <Select className="mt-1 w-full" value={profileForm.frecuencia_pago} onChange={e=>setProfileForm({...profileForm,frecuencia_pago:e.target.value})}>
-                        <option value="heredar">Según sucursal</option><option value="semanal">Semanal</option><option value="mensual">Mensual fijo</option>
+                        <option value="heredar">Según sucursal</option><option value="semanal">Semanal</option><option value="quincenal">Quincenal (15 y fin de mes)</option><option value="mensual">Mensual fijo</option>
                       </Select>
                     </label>
                     </div>
@@ -1417,6 +1441,7 @@ export function EmployeesPage({
                       className="w-full"
                     >
                       <option value="">Según plantilla / Rotativo</option>
+                      <option value="Rotativo">Rotativo</option>
                       <option value="Lunes">Lunes</option>
                       <option value="Martes">Martes</option>
                       <option value="Miércoles">Miércoles</option>
@@ -1448,14 +1473,17 @@ export function EmployeesPage({
                       if (!selected) return;
                       setSavingProfile(true);
                       try {
-                        await api.updateEmployeeProfile(selected.id, {
+                        const employeeId = selected.id;
+                        const baseline = profileBaseline.current;
+                        if (!baseline || baseline.id !== employeeId) throw new Error('Volvé a abrir el legajo antes de guardar.');
+                        const laborValues = {
                           local: profileForm.local,
                           sucursales_adicionales: profileForm.sucursales_adicionales.filter((b) => b !== profileForm.local),
                           unidad_negocio: profileForm.unidad_negocio,
                           rol: profileForm.rol,
                           fecha_ingreso: profileForm.fecha_ingreso || null,
                           mensual_ars: profileForm.mensual_ars,
-                          ...(profileForm.semanal_ars!==''?{semanal_ars:profileForm.semanal_ars}:selected.semanal_ars!=null?{semanal_ars:0}:{}),
+                          semanal_ars: profileForm.semanal_ars === '' ? 0 : profileForm.semanal_ars,
                           frecuencia_pago:profileForm.frecuencia_pago,
                           meses_ahorro_vacaciones:Number(profileForm.meses_ahorro_vacaciones),
                           situacion_registral: profileForm.situacion_registral,
@@ -1464,9 +1492,26 @@ export function EmployeesPage({
                           salario_informal_ars: profileForm.salario_informal_ars,
                           franco_fijo: profileForm.franco_fijo,
                           estado_validacion: profileForm.estado_validacion,
-                          rol_usuario: filters.role,
-                        });
+                        };
+                        const changedKeys = (Object.keys(laborValues) as (keyof typeof laborValues)[])
+                          .filter(key => JSON.stringify(profileForm[key]) !== JSON.stringify(baseline.values[key]));
+                        if (!changedKeys.length) {
+                          toast.success('No hay cambios laborales pendientes');
+                          return;
+                        }
+                        const changes = Object.fromEntries(changedKeys.map(key => [key, laborValues[key]]));
+                        await api.updateEmployeeProfile(employeeId, {...changes, rol_usuario: filters.role});
+                        if (profileBaseline.current?.id === employeeId) {
+                          profileBaseline.current = {id: employeeId, values: {
+                            ...baseline.values, ...Object.fromEntries(changedKeys.map(key => [key, profileForm[key]])),
+                          }};
+                        }
                         toast.success('Datos laborales y situación registral guardados');
+                        // Refresh the open legajo as well as the directory, without resetting other edits.
+                        api.getEmployeeById(employeeId).then(updated => {
+                          setSelected(current => current?.id === employeeId ? updated : current);
+                          setEmployees(prev => prev.map(e => e.id === employeeId ? updated : e));
+                        }).catch(() => {});
                         load();
                         refreshQuality();
                       } catch (err: any) {
@@ -1942,6 +1987,7 @@ export function EmployeesPage({
                       <option value="Reingreso">Reingreso</option>
                       <option value="Baja">Baja</option>
                       <option value="Comunicación formal">Comunicación formal</option>
+                      <option value="Apercibimiento disciplinario">Apercibimiento disciplinario</option>
                       <option value="Otro">Otro</option>
                     </Select>
                   </div>
@@ -1966,7 +2012,7 @@ export function EmployeesPage({
 
                 {history.length === 0 ? (
                   <div className="rounded-xl border border-slate-200 p-6 text-center text-xs text-slate-500 dark:border-slate-800">
-                    Sin eventos registrados en el historial laboral.
+                    Sin eventos registrados en el historial laboral. Los apercibimientos firmados pueden adjuntarse en Documentos.
                   </div>
                 ) : (
                   <div className="space-y-2">

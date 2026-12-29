@@ -6,6 +6,10 @@ ACS_CONNECTION_STRING = os.getenv("ACS_CONNECTION_STRING", "").strip()
 ACS_SENDER_EMAIL = os.getenv("ACS_SENDER_EMAIL", "").strip()
 
 
+def notifications_blocked():
+    return os.getenv("RRHH_BLOCK_NOTIFICATIONS","").strip().lower() in ("1","true","yes","on")
+
+
 def send_email_acs(
     to_emails: list[str],
     subject: str,
@@ -14,6 +18,8 @@ def send_email_acs(
     attachments: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Envía correo real vía Azure Communication Services Email (soporta adjuntos en Base64)."""
+    if notifications_blocked():
+        return {"sent":False,"mode":"blocked","reason":"Envíos bloqueados en entorno de prueba."}
     clean_to = [e.strip() for e in to_emails if e and "@" in e]
     if not clean_to:
         return {"sent": False, "reason": "Sin destinatarios de correo válidos."}
@@ -68,6 +74,8 @@ def send_whatsapp_meta(
     import urllib.request
     import json
 
+    if notifications_blocked():
+        return {"sent":False,"mode":"blocked","reason":"Envíos bloqueados en entorno de prueba."}
     token = os.getenv("WHATSAPP_ACCESS_TOKEN", "").strip()
     phone_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip()
     api_version = os.getenv("WHATSAPP_API_VERSION", "v21.0").strip() or "v21.0"

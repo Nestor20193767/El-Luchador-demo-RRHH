@@ -4,7 +4,8 @@ import {AlertTriangle,ArrowRight,CalendarDays,ChartNoAxesColumn,ChevronRight,Use
 import {api} from '../lib/api';
 import {SPRING_TAB} from '../lib/motion';
 import type {GlobalFilters} from '../types/rrhh';
-import type {CoverageSlot,PlannerWeek} from '../types/planner';
+import {BranchMultiSelect} from './BranchMultiSelect';
+import type {CoverageSlot,PlannerWeek,PlanShift} from '../types/planner';
 import {Badge,Button,Card,ElevatedPopover,InfoTip,RichTooltip} from './ui/primitives';
 import {clipCoverage,groupCoverage,mergeCoverage,percent,summarizeCoverage,type AreaCoverage,type CoverageLevel,type CoverageSummary} from '../lib/coverageMetrics';
 
@@ -79,7 +80,8 @@ function Metric({label,value,sub,accent,tip,align='left',groups,onChoose}:{label
     </ElevatedPopover>
   </div>
 }
-export function PlannerCoverage({data,filters,onNavigate,areas}:{data?:PlannerWeek|null;filters:GlobalFilters;onNavigate?:()=>void;areas?:string[]}){
+export function PlannerCoverage({data,filters,onNavigate,areas,onSuggestExtra}:{data?:PlannerWeek|null;filters:GlobalFilters;onNavigate?:()=>void;areas?:string[];onSuggestExtra?:(s:PlanShift,inicio:number,fin:number)=>void}){
+  const [branchSelection,setBranchSelection]=useState<string[]|null>(null);
   const [remote,setRemote]=useState<PlannerWeek|null>(null);
   const [error,setError]=useState('');
   const [expanded,setExpanded]=useState(false);
@@ -87,23 +89,26 @@ export function PlannerCoverage({data,filters,onNavigate,areas}:{data?:PlannerWe
   const [detail,setDetail]=useState<{key:string;day?:string;start?:number;end?:number}|null>(null);
   useEffect(()=>{if(data!==undefined)return;let active=true;api.getPlannerWeek(mondayISO()).then(v=>{if(active)setRemote(v)}).catch(()=>{if(active)setError('No se pudo consultar la cobertura.')});return()=>{active=false}},[data]);
   const plan=data??remote;
+  const branchOptions=[...new Set((plan?.coverage||[]).filter(c=>matches(c,filters)).map(c=>c.local))].sort();
+  const inBranch=(local:string)=>branchSelection===null||branchSelection.includes(local);
+  useEffect(()=>{setBranchSelection(null)},[filters.razon_social,filters.local]);
   const activeDay=period&&plan?.dates.includes(period)?period:'';
-  const slots=useMemo(()=>plan?.coverage.filter(c=>matches(c,filters)&&(areas===undefined||areas.includes(c.area))&&(!activeDay||c.fecha===activeDay))||[],[plan,filters.razon_social,filters.local,filters.unidad,areas,activeDay]);
+  const slots=useMemo(()=>plan?.coverage.filter(c=>matches(c,filters)&&inBranch(c.local)&&(areas===undefined||areas.includes(c.area))&&(!activeDay||c.fecha===activeDay))||[],[plan,filters.razon_social,filters.local,filters.unidad,areas,activeDay,branchSelection]);
   const pending=useMemo(()=>{
     const m=new Map<string,{nombre:string;local:string;area:string;motivos:Set<string>;dias:Set<string>}>();
-    for(const x of plan?.pending||[])if(matches(x,filters)&&(areas===undefined||areas.includes(x.area))&&(!activeDay||x.fecha===activeDay)){
+    for(const x of plan?.pending||[])if(matches(x,filters)&&inBranch(x.local)&&(areas===undefined||areas.includes(x.area))&&(!activeDay||x.fecha===activeDay)){
       if(!m.has(x.employee_id))m.set(x.employee_id,{nombre:x.nombre,local:x.local,area:x.area,motivos:new Set(),dias:new Set()});
       const p=m.get(x.employee_id)!;p.motivos.add(x.motivo);p.dias.add(x.fecha);
     }
     return [...m.entries()];
-  },[plan,filters.razon_social,filters.local,filters.unidad,areas,activeDay]);
+  },[plan,filters.razon_social,filters.local,filters.unidad,areas,activeDay,branchSelection]);
   const groups=useMemo(()=>groupCoverage(slots),[slots]);
   const risk=useMemo(()=>groups.filter(g=>g.peakConfirmed>0).sort((a,b)=>b.missingProjectedHours-a.missingProjectedHours||b.missingConfirmedHours-a.missingConfirmedHours),[groups]);
   const projectedRisk=risk.filter(g=>g.peakProjected>0);
   const totals=summarizeCoverage(slots);
   const confirmedPct=percent(totals.confirmedMinutes,totals.minutes);
   const projectedPct=percent(totals.projectedMinutes,totals.minutes);
-  const transfers=(plan?.transfers||[]).filter(t=>(matches(t,filters)||matches({...t,local:t.origen},filters))&&(areas===undefined||areas.includes(t.area))&&(!activeDay||t.fecha===activeDay));
+  const transfers=(plan?.transfers||[]).filter(t=>(matches(t,filters)||matches({...t,local:t.origen},filters))&&(inBranch(t.local)||inBranch(t.origen))&&(areas===undefined||areas.includes(t.area))&&(!activeDay||t.fecha===activeDay));
   const branches=useMemo(()=>[...new Set(groups.map(g=>g.local))].sort(),[groups]);
   const columnStart=slots.length?Math.floor(Math.min(...slots.map(c=>c.inicio))/60)*60:0;
   const columnEnd=slots.length?Math.ceil(Math.max(...slots.map(c=>c.fin))/60)*60:0;
@@ -113,10 +118,10 @@ export function PlannerCoverage({data,filters,onNavigate,areas}:{data?:PlannerWe
   const selectedSummary=summarizeCoverage(selectedRows);
   const selectGroup=(g:AreaCoverage)=>setDetail({key:g.key});
   const openPeriod=(day:string)=>{setPeriod(day);setDetail(null)};
-  useEffect(()=>{setDetail(null)},[filters.razon_social,filters.local,filters.unidad,areas,plan?.dates[0]]);
+  useEffect(()=>{setDetail(null)},[filters.razon_social,filters.local,filters.unidad,areas,branchSelection,plan?.dates[0]]);
   const maxHours=Math.max(1,...risk.map(g=>g.missingConfirmedHours));
   return <Card className="p-4 sm:p-5 space-y-4">
-    <div className="flex flex-wrap justify-between items-start gap-3"><div><h2 className="font-bold text-lg text-slate-900 dark:text-white flex items-center gap-2"><CalendarDays size={18}/> Cobertura operativa {activeDay?'del día':'semanal'}</h2><p className="text-xs text-slate-500">Mínimos simultáneos por área; incluye refuerzos aprobados con horario válido. Planificación, no fichaje real de asistencia.</p></div>{onNavigate&&<Button size="sm" onClick={onNavigate}>Abrir planificador <ArrowRight size={15}/></Button>}</div>
+    <div className="flex flex-wrap justify-between items-start gap-3"><div><h2 className="font-bold text-lg text-slate-900 dark:text-white flex items-center gap-2"><CalendarDays size={18}/> Cobertura operativa {activeDay?'del día':'semanal'}</h2><p className="text-xs text-slate-500">Mínimos simultáneos por área; incluye refuerzos aprobados con horario válido. Planificación, no fichaje real de asistencia.</p></div>{!onNavigate&&<BranchMultiSelect options={branchOptions} value={branchSelection} onChange={setBranchSelection}/>}{onNavigate&&<Button size="sm" onClick={onNavigate}>Abrir planificador <ArrowRight size={15}/></Button>}</div>
     {!plan?<p className="text-sm text-slate-500">{error||'Consultando horarios...'}</p>:<>
       {!!plan.roster?.filter(r=>matches(r,filters)&&r.estado!=='habilitado').length&&<p className="text-xs text-amber-600 dark:text-amber-400">{plan.roster.filter(r=>matches(r,filters)&&r.estado!=='habilitado').length} registros del padrón no cuentan en cobertura. Revisa Diseñador Semana &amp; Feriados.</p>}
       {plan.extras_error&&<p className="text-xs text-amber-500">{plan.extras_error}</p>}
@@ -175,7 +180,11 @@ export function PlannerCoverage({data,filters,onNavigate,areas}:{data?:PlannerWe
           <div className="pt-1 text-[10px] text-slate-400 border-t border-slate-700/70">Pulsa la celda para abrir el detalle completo</div>
         </>:<div className="text-[11px] text-slate-400">Fuera de horario operativo / sin mínimo requerido.</div>}</div>;return <td key={c.label} className="p-1"><RichTooltip content={richTip}><button type="button" disabled={!v.minutes} className={'w-full min-w-[44px] rounded-md border py-2 text-center font-semibold tabular-nums transition-transform duration-150 hover:scale-[1.04] focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer '+levelClasses[v.level]} aria-label={`${g.local} ${g.area} ${c.label}: ${levelLabels[v.level]}`} onClick={()=>setDetail({key:g.key,day:c.day,start:c.start,end:c.end})}>{cellValue(v)}</button></RichTooltip></td>})}</tr>)}</React.Fragment>)}</tbody></table></div></div>}
       {selected&&detail&&<div className="rounded-xl border border-blue-300 dark:border-blue-500/40 p-3.5 space-y-3" aria-live="polite"><div className="flex justify-between items-center gap-2"><div><h3 className="font-bold text-sm">{selected.local} · {selected.area}</h3><p className="text-xs text-slate-500">{detail.day?dateShort(detail.day):activeDay?dateShort(activeDay):'Semana completa'} {detail.start!==undefined&&detail.end!==undefined&&detail.end-detail.start<1440?`· ${hour(detail.start)}–${hour(detail.end)}`:''} · {fmt(selectedSummary.missingProjectedHours)} h-persona faltantes previstas</p></div><Button size="sm" variant="outline" onClick={()=>setDetail(null)}>Cerrar</Button></div>
-      <div className="max-h-80 overflow-auto"><table className="w-full text-xs text-left"><thead className="sticky top-0 bg-slate-100 dark:bg-[#151b2b]"><tr><th className="p-2">Día / hora</th><th className="p-2">Mínimo</th><th className="p-2">Confirmados / previstos</th><th className="p-2">Faltan previstos</th><th className="p-2">Personal / acción</th></tr></thead><tbody>{mergeCoverage(selectedRows).map((r,i)=><tr key={i} className="border-t border-slate-100 dark:border-slate-800 align-top"><td className="p-2 whitespace-nowrap">{dateShort(r.fecha)} · {hour(r.inicio)}–{hour(r.fin)}</td><td className="p-2">{r.minimo}</td><td className="p-2"><Badge variant={coverageStatus(r)}>{r.confirmados} / {r.proyectados}</Badge></td><td className="p-2 font-semibold">{r.deficit_proyectado}</td><td className="p-2 min-w-[180px]"><div>{r.nombres.length?'Confirmados: '+r.nombres.join(', '):'Sin personal confirmado'}</div>{!!r.nombres_extra?.length&&<div className="text-emerald-600 dark:text-emerald-400">Extras aprobadas: {r.nombres_extra.join(', ')}</div>}{r.simulados.length>0&&<div className="text-amber-600 dark:text-amber-400">Por confirmar: {r.simulados.join(', ')}</div>}{r.ausentes.length>0&&<div className="text-slate-500">No disponibles ese día: {r.ausentes.join(', ')}</div>}{r.deficit_proyectado>0&&<div className="text-rose-600 dark:text-rose-400">Revisar refuerzo de {r.deficit_proyectado} en {r.area}.</div>}{r.deficit_proyectado===0&&r.deficit_confirmado>0&&<div className="text-amber-600 dark:text-amber-400">Confirmar turnos antes de contar cobertura.</div>}</td></tr>)}</tbody></table></div>{onNavigate&&<Button size="sm" variant="outline" onClick={onNavigate}>Revisar en planificador <ArrowRight size={14}/></Button>}</div>}
+      <div className="max-h-80 overflow-auto"><table className="w-full text-xs text-left"><thead className="sticky top-0 bg-slate-100 dark:bg-[#151b2b]"><tr><th className="p-2">Día / hora</th><th className="p-2">Mínimo</th><th className="p-2">Confirmados / previstos</th><th className="p-2">Faltan previstos</th><th className="p-2">Personal / acción</th></tr></thead><tbody>{mergeCoverage(selectedRows).map((r,i)=><tr key={i} className="border-t border-slate-100 dark:border-slate-800 align-top"><td className="p-2 whitespace-nowrap">{dateShort(r.fecha)} · {hour(r.inicio)}–{hour(r.fin)}</td><td className="p-2">{r.minimo}</td><td className="p-2"><Badge variant={coverageStatus(r)}>{r.confirmados} / {r.proyectados}</Badge></td><td className="p-2 font-semibold">{r.deficit_proyectado}</td><td className="p-2 min-w-[180px]"><div>{r.nombres.length?'Confirmados: '+r.nombres.join(', '):'Sin personal confirmado'}</div>{!!r.nombres_extra?.length&&<div className="text-emerald-600 dark:text-emerald-400">Extras aprobadas: {r.nombres_extra.join(', ')}</div>}{r.simulados.length>0&&<div className="text-amber-600 dark:text-amber-400">Por confirmar: {r.simulados.join(', ')}</div>}{r.ausentes.length>0&&<div className="text-slate-500">No disponibles ese día: {r.ausentes.join(', ')}</div>}{r.deficit_proyectado>0&&<div className="text-rose-600 dark:text-rose-400">Revisar refuerzo de {r.deficit_proyectado} en {r.area}.</div>}
+        {r.deficit_proyectado>0&&onSuggestExtra&&<div className="mt-1 space-y-1">{(()=>{
+          const candidates=(plan.shifts||[]).filter(s=>s.fecha===r.fecha&&s.local===r.local&&s.area===r.area&&s.tipo==='laboral'&&s.confirmado&&s.identificado&&!s.ausencia&&!s.conflicto_operativo&&s.intervalos.length>0&&![...s.intervalos,...(s.intervalos_extra_aprobados||[])].some(([a,b])=>a<r.fin&&b>r.inicio));
+          return candidates.length?<><p className="text-slate-500">Candidatos para validar (no aprobados):</p>{candidates.map(s=><button type="button" key={s.employee_id} className="block text-left text-blue-500 underline" onClick={()=>onSuggestExtra(s,r.inicio,r.fin)}>{s.nombre} · {hour(r.inicio)}–{hour(r.fin)} · revisar extra</button>)}</>:<p className="text-slate-500">Sin candidatos confirmados libres en esta área y franja.</p>
+        })()}</div>}{r.deficit_proyectado===0&&r.deficit_confirmado>0&&<div className="text-amber-600 dark:text-amber-400">Confirmar turnos antes de contar cobertura.</div>}</td></tr>)}</tbody></table></div>{onNavigate&&<Button size="sm" variant="outline" onClick={onNavigate}>Revisar en planificador <ArrowRight size={14}/></Button>}</div>}
       </>}
       {pending.length>0&&<div><button className="text-sm text-blue-600 dark:text-blue-400 font-semibold flex items-center gap-1" onClick={()=>setExpanded(!expanded)}><Users size={16}/> {expanded?'Ocultar':'Ver'} datos por validar ({pending.length} personas / puestos)</button>{expanded&&<div className="mt-2 max-h-64 overflow-auto space-y-1">{pending.map(([id,x])=><div key={id} className="text-xs flex flex-wrap gap-2 items-center bg-slate-50 dark:bg-slate-800 rounded p-2"><b>{x.nombre}</b><span>{x.local} · {x.area}</span><Badge variant="warning">{[...x.motivos].join(' · ')} ({x.dias.size} días)</Badge></div>)}</div>}</div>}
       {transfers.length>0&&<div><h3 className="font-bold text-sm flex items-center gap-1"><AlertTriangle size={16} className="text-amber-500"/> Traslados registrados</h3>{transfers.map(t=><p className="text-xs py-1" key={t.employee_id+t.fecha}><b>{t.nombre}</b> · {t.fecha} · {t.origen} → {t.local} · {t.area}</p>)}</div>}

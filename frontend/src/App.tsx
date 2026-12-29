@@ -213,7 +213,7 @@ export default function App() {
         <AnimatePresence mode="wait">
           <motion.div key={`${activeModule}-${settingsSyncVersion}`} {...PAGE_TRANSITION}>
         {activeModule === 'dashboard' && (
-          <DashboardPage filters={filters} onNavigate={setActiveModule} anonymize={anonymize} />
+          <DashboardPage filters={filters} onNavigate={setActiveModule} anonymize={anonymize} onOpenEmployee={id=>{const employee=employees.find(e=>e.id===id);if(employee){setSelectedFromCommand(employee);setActiveModule('employees')}else{api.getEmployeeById(id).then(e=>{setSelectedFromCommand(e);setActiveModule('employees')}).catch(()=>{setActiveModule('employees')})}}} />
         )}
         {activeModule === 'monitor' && (
           <MonitorPage filters={filters} anonymize={anonymize} onDataChanged={refreshAlerts} />
