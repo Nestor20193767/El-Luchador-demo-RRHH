@@ -3,7 +3,7 @@ import type { SacBudgetResponse, SacMonthInput } from '../types/sacBudget';
 import type { TrackingResponse, CaptureTargetInput, RegisterMovementInput, TrackingConcept } from '../types/provisionTracking';
 import type { VacationPlanInput, VacationPlanResult } from '../types/vacationPlan';
 import type { DocumentationResponse, DocumentControlInput } from '../types/documentation';
-import type { PlannerWeek, TransferPreview, VacationCalendar, AutoPlannerConfig, AutoPlannerInput, AutoPlannerResult } from '../types/planner';
+import type { PlannerWeek, TransferPreview, VacationCalendar, AutoPlannerConfig, AutoPlannerInput, AutoPlannerResult, AutoBatchResult } from '../types/planner';
 import type {
   AdvanceItem,
   AlertItem,
@@ -13,6 +13,8 @@ import type {
   KpiResponse,
   LaborProvisionsResponse,
   PaymentRules,
+  PatronalProfilesResponse,
+  PatronalProfile,
   LaborRates,
   ScheduleResponse,
   VacationBalance,
@@ -50,6 +52,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getPatronalProfiles: (id:string) => request<PatronalProfilesResponse>(`/api/v1/employees/${encodeURIComponent(id)}/patronal`),
+  savePatronalProfile: (id:string,period:string,payload:Record<string,unknown>) =>
+    request<{ok:boolean;perfil:PatronalProfile}>(`/api/v1/employees/${encodeURIComponent(id)}/patronal/${encodeURIComponent(period)}`,{method:'PUT',body:JSON.stringify(payload)}),
   getProvisionTracking: (mes:string) => request<TrackingResponse>(`/api/v1/provision-tracking${buildQuery({mes})}`),
   saveProvisionReconciliation: (payload:{id:string;local:string;concepto:TrackingConcept;fecha:string;saldo_externo_ars:string;saldo_sistema_centavos:number;nota:string}) =>
     request<unknown>('/api/v1/provision-tracking/conciliaciones',{method:'POST',body:JSON.stringify(payload)}),
@@ -60,6 +65,9 @@ export const api = {
   reverseProvisionMovement: (movementId:string, payload:{id:string;local:string;concepto:TrackingConcept;nota:string}) =>
     request<{ok:boolean;id:string}>(`/api/v1/provision-tracking/movimientos/${encodeURIComponent(movementId)}/revertir`,{method:'POST',body:JSON.stringify(payload)}),
   getPlannerWeek: (start?:string) => request<PlannerWeek>(`/api/v1/planner/week${buildQuery({start})}`),
+  previewAutoBatch: (items:AutoPlannerInput[]) => request<AutoBatchResult>('/api/v1/planner/auto/batch/preview',{method:'POST',body:JSON.stringify({items})}),
+  applyAutoBatch: (payload:{items:AutoPlannerInput[];token:string;confirmar:boolean;revisar_riesgos:boolean;solo_configuracion?:boolean}) =>
+    request<{ok:boolean;cantidad:number;sucursales:number}>('/api/v1/planner/auto/batch/apply',{method:'POST',body:JSON.stringify(payload)}),
   getAutoPlannerConfig: (start:string,local:string) => request<AutoPlannerConfig>(`/api/v1/planner/auto/config${buildQuery({start,local})}`),
   reviewPlannerRoster: (payload:{local:string;employee_ids:string[];action:'confirmar'|'excluir'|'restablecer';motivo:string;fingerprints:Record<string,string>}) => request<{ok:boolean;cantidad:number}>('/api/v1/planner/auto/roster',{method:'POST',body:JSON.stringify(payload)}),
   previewAutoPlanner: (payload:AutoPlannerInput) => request<AutoPlannerResult>('/api/v1/planner/auto/preview',{method:'POST',body:JSON.stringify(payload)}),

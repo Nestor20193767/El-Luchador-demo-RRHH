@@ -1,7 +1,7 @@
 """Overtime planning routes, compatible with both SQLite local and Azure SQL."""
 from datetime import date, timedelta
 from pathlib import Path
-from math import isfinite
+from app.planner_overtime_estimate import hourly_reference, monthly_divisor
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from app.overtime_planning import (
@@ -102,10 +102,7 @@ def assess(db,emp,day,a,b,exclude_id=None):
     existing_rows = entries(db,emp["id"]) if db is not None else entries_sql(emp["id"])
     result=evaluate(emp,day,a,b,[s for s in schedule["shifts"] if s["employee_id"]==emp["id"]],existing_rows,weekly,exclude_id)
     rate=rate_for(day,a,b)
-    # Preserve the existing hourly salary reference until payroll integration.
-    try:base=max(0,round(float(emp.get("mensual_ars") or 0)/200,2))
-    except (ValueError,TypeError):base=0
-    if not isfinite(base):base=0
+    base=hourly_reference(emp,monthly_divisor(rrhh.get_labor_params_settings()))
     if not base:
         result["alertas"].append({"codigo":"sin_salario","mensaje":"Falta un sueldo positivo; costo pendiente de validar.","bloquea_aprobacion":False,"bloquea_solicitud":False})
     result.update(recargo_pct=rate,valor_hora_base=base,

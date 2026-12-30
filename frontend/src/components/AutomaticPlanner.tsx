@@ -1,7 +1,9 @@
 import React, {useEffect,useMemo,useState,useRef} from 'react';
-import {AlertTriangle,CalendarDays,ChevronLeft,ChevronRight,Download,Play,CheckCircle2,SlidersHorizontal} from 'lucide-react';
+import {AlertTriangle,CalendarDays,ChevronLeft,ChevronRight,Download,Play,SlidersHorizontal} from 'lucide-react';
 import {toast} from 'sonner';
 import {api} from '../lib/api';
+import {MultiBranchPlanner} from './MultiBranchPlanner';
+import {PlannerRiskOverview} from './PlannerRiskOverview';
 import type {AutoPlannerConfig,AutoPlannerInput,AutoPlannerResult,PlanShift,DailyCoverage,DayConfig,DayMode,OfficialHoliday} from '../types/planner';
 import type {GlobalFilters} from '../types/rrhh';
 import {Badge,Button,Card,Drawer,Input,Select} from './ui/primitives';
@@ -27,10 +29,10 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
   branches:Record<string,{razon_social:string}>;onApplied:()=>void;
 }){
   const choices=Object.entries(branches).filter(([b,r])=>(filters.local==='Todas'||filters.local===b)&&(filters.razon_social==='Todas'||r.razon_social===filters.razon_social));
-  const [local,setLocal]=useState(filters.local==='Todas'?(choices[0]?.[0]||''):filters.local);
+  const [local,setLocal]=useState(filters.local==='Todas'?(choices.length>1?'Todas':choices[0]?.[0]||''):filters.local);
   const [cfg,setCfg]=useState<AutoPlannerConfig|null>(null);
   const [minima,setMinima]=useState<Record<string,number[]>>({});
-  const [expanded,setExpanded]=useState(false);
+  const [expanded,setExpanded]=useState(true);
   const [rosterIds,setRosterIds]=useState<string[]>([]);
   const [rosterReason,setRosterReason]=useState('');
   const reviewRoster=async(action:'confirmar'|'excluir'|'restablecer')=>{
@@ -51,7 +53,6 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [revision,setRevision]=useState(0);
-  const [focus,setFocus]=useState('');
   const [dayConfigs,setDayConfigs]=useState<Record<string,DayConfig>>({});
   const [editingDay,setEditingDay]=useState<{fecha:string;index:number}|null>(null);
   const [dayDraft,setDayDraft]=useState<DayConfig>(DEFAULT_DAY);
@@ -79,14 +80,14 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
     setEditingDay(null);
     toast.success('Configuración del día actualizada en el borrador.');
   };
-  const invalidate=()=>{generation.current++;setResult(null);setReview(false);setConfirm(false);setFocus('');};
+  const invalidate=()=>{generation.current++;setResult(null);setReview(false);setConfirm(false);};
   useEffect(()=>{
     if(filters.local!=='Todas')setLocal(filters.local);
-    else if(!local||!choices.some(([b])=>b===local))setLocal(choices[0]?.[0]||'');
+    else if(!local||(local==='Todas'?choices.length<2:!choices.some(([b])=>b===local)))setLocal(choices.length>1?'Todas':choices[0]?.[0]||'');
   },[filters.local,filters.razon_social,branches]);
   useEffect(()=>{
     invalidate();setCfg(null);setRosterIds([]);setRosterReason('');setError('');setMinima({});setDayConfigs({});setEditingDay(null);
-    if(!local)return;
+    if(!local||local==='Todas')return;
     let live=true;
     api.getAutoPlannerConfig(start,local).then(r=>{if(live){setCfg(r);setMinima(r.minimos);setDayConfigs(r.day_configs||{});}}).catch(e=>{if(live)setError(e.message);});
     return()=>{live=false;};
@@ -136,15 +137,14 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
     }
     return [...m.entries()].sort(([,a],[,b])=>a.area.localeCompare(b.area)||a.name.localeCompare(b.name));
   },[result]);
-  const critical=result?.despues.filter(d=>d.deficit_minutos>0)||[];
-  const focusRow=critical.find(x=>x.area+'|'+x.fecha===focus);
   const dateLabel=(d:string)=>d.slice(8,10)+'/'+d.slice(5,7);
   const areaNames=cfg?.areas.filter(a=>expanded||minima[a]?.some(v=>v>0))||[];
+  if(local==='Todas'&&choices.length>1)return <MultiBranchPlanner key={choices.map(([b])=>b).join('|')} start={start} onStart={onStart} choices={choices} onSelect={setLocal} onApplied={onApplied}/>;
   return <div className="space-y-4">
     <Card className="p-4 space-y-4">
       <div><h2 className="text-lg font-bold flex items-center gap-2"><CalendarDays size={19}/> Generar planificación semanal</h2><p className="text-xs text-slate-500">Elige la sucursal y los mínimos simultáneos por día y área. La propuesta abarca toda la sucursal y no se guarda hasta que la revises.</p></div>
       <div className="flex flex-wrap gap-2 items-center">
-        <Select value={local} disabled={busy} className="w-52" onChange={e=>setLocal(e.target.value)}><option value="">Seleccionar sucursal</option>{choices.map(([b,r])=><option key={b} value={b}>{b} · {r.razon_social}</option>)}</Select>
+        <Select value={local} disabled={busy} className="w-52" onChange={e=>setLocal(e.target.value)}><option value="">Seleccionar sucursal</option>{choices.length>1&&<option value="Todas">Todas las sucursales</option>}{choices.map(([b,r])=><option key={b} value={b}>{b} · {r.razon_social}</option>)}</Select>
         <Button size="sm" variant="outline" disabled={busy} onClick={()=>move(-7)}><ChevronLeft size={16}/></Button><Input type="date" className="w-40" value={start} disabled={busy} onChange={e=>e.target.value&&onStart(mondayISO(e.target.value))}/><Button size="sm" variant="outline" disabled={busy} onClick={()=>move(7)}><ChevronRight size={16}/></Button>
         {cfg&&<Badge variant="outline">{cfg.personal} trabajadores habilitados · {cfg.semanal_guardado?'Mínimos semanales guardados':'Mínimos habituales'}</Badge>}
       </div>
@@ -229,12 +229,7 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
           })}</tbody>
         </table></div>
       </Card>
-      <Card className="p-4 space-y-3">
-        <h3 className="font-bold">Déficits por área y día</h3>
-        {critical.length===0?<p className="text-sm text-emerald-600 flex gap-2"><CheckCircle2 size={17}/> Sin déficit proyectado para los mínimos indicados.</p>:<div className="overflow-x-auto"><table className="w-full text-xs"><thead><tr className="text-slate-500"><th className="p-2 text-left">Área</th>{result.plan.dates.map(d=><th key={d} className="p-2">{dateLabel(d)}</th>)}</tr></thead><tbody>{[...new Set(result.despues.map(r=>r.area))].map(a=><tr key={a} className="border-t dark:border-slate-700"><td className="p-2 font-semibold">{a}</td>{result.plan.dates.map(d=>{const row=result.despues.find(r=>r.area===a&&r.fecha===d);return <td key={d} className="p-1 text-center">{!row?'—':row.pico_deficit>0?<Button size="sm" variant="outline" className="text-rose-600" onClick={()=>setFocus(a+'|'+d)}>{row.pico_deficit} faltan</Button>:<Badge variant="success">OK</Badge>}</td>;})}</tr>)}</tbody></table></div>}
-        {focusRow&&<div className="rounded-xl bg-rose-500/10 p-3 text-xs"><b>{focusRow.area} · {focusRow.fecha} · {hoursPerson(focusRow.deficit_minutos)} faltantes</b>{focusRow.franjas_criticas.map((x,i)=><p className="mt-1" key={i}>{hour(x.inicio)}–{hour(x.fin)}: faltan {x.faltan} personas simultáneamente.</p>)}</div>}
-        {!!result.advertencias.length&&<details className="rounded-lg border border-amber-400/50 p-3 text-xs"><summary className="font-semibold cursor-pointer text-amber-600">{result.advertencias.length} advertencias de disponibilidad y horarios conservados</summary><ul className="list-disc pl-4 mt-2 space-y-1">{result.advertencias.map(x=><li key={x}>{x}</li>)}</ul></details>}
-      </Card>
+      <PlannerRiskOverview result={result}/>
       <Card className="p-4 space-y-3">
         <h3 className="font-bold">Guardar planificación</h3>
         <p className="text-xs text-slate-500">Se guardan los días y mínimos de esta sucursal y semana, y únicamente las celdas propuestas. Las solicitudes pendientes no se aprueban ni se modifican; el calendario operativo las seguirá tratando como pendientes.</p>

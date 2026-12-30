@@ -39,3 +39,6 @@ backend/data/sueldos.xlsx
 frontend/tsconfig.tsbuildinfo
 
 backend/data/horarios_exports/
+
+# Datos salariales privados (no versionar)
+patronal_recibos_privados*.json

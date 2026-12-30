@@ -1,8 +1,10 @@
+import type {VacationCashSummary} from "./rrhh";
 export type TrackingConcept = 'sac' | 'cargas_sociales' | 'vacaciones_liquidez' | 'art';
 export type MovementKind = 'ahorro' | 'pago' | 'retiro';
 export interface TrackingReference {
   centavos: number | null;
   meta_ciclo_centavos?:number|null;
+  vacation_cash_summary?:VacationCashSummary|null;
   trabajadores: number;
   con_base: number;
   sin_base: number;

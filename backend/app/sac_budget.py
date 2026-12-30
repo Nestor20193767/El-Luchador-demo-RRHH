@@ -54,6 +54,7 @@ def semester_budget(employee, year, semester, rules, history=None):
         fixed = nominal/2 if nominal is not None and nominal > 0 else weekly*2 if weekly is not None else None
         fixed_source = "Estimado (referencia / 2)" if fixed is not None else "Sin dato"
     months = []
+    ordinary_base=habitual_monthly(payroll_projection(employee,year,1,rules))
     history = history if isinstance(history, dict) else {}
     for m in range(1+(semester-1)*6, 7+(semester-1)*6):
         key = f"{year:04d}-{m:02d}"
@@ -71,27 +72,41 @@ def semester_budget(employee, year, semester, rules, history=None):
             actual = None
             projected = forecast
             status = "Proyectado" if forecast is not None else "Sin dato"
+        # Cash saving uses the greatest monthly remuneration, not a sum of
+        # different months' ordinary salary and overtime. Forecasts use the
+        # habitual monthly amount instead of an artificial fifth payment.
+        if actual is not None:
+            saving_month=actual if closed else max(regular,ordinary_base if ordinary_base is not None else regular)+extra
+        else:
+            saving_month=ordinary_base
         months.append({"mes": key, "cantidad_pagos": cal["cantidad_pagos"],
                        "semanal_ars": cal["semanal_ars"], "fuente_semanal": cal["fuente_importe"],
                        "proyectado_ordinario_ars": money(forecast), "registrado": rec if actual is not None else None,
-                       "real_ars": money(actual), "computable_estimado_ars": money(projected), "estado": status})
+                       "real_ars": money(actual), "computable_estimado_ars": money(projected),
+                       "base_ahorro_mes_ars": money(saving_month), "estado": status})
     candidates = [amount(m["computable_estimado_ars"]) for m in months if m["computable_estimado_ars"] is not None]
     registered = [amount(m["real_ars"]) for m in months if m["real_ars"] is not None]
     best = max(candidates) if candidates else None
     dynamic = best/2 if best is not None else None
-    # Budget for Cecilia: use the usual monthly salary, not an extra Friday.
-    # The old cash-payday projection remains a separate comparison, not payroll.
-    ordinary_base=habitual_monthly(payroll_projection(employee,year,1,rules))
+    # Select the best complete monthly amount (ordinary + extras in that
+    # SAME month). A closed record overrides the forecast, including zero.
+    saving_candidates=[m for m in months if m["base_ahorro_mes_ars"] is not None]
+    winner=max(saving_candidates,key=lambda m:(amount(m["base_ahorro_mes_ars"]),m["estado"]=="Cerrado",m["estado"]=="Parcial"),default=None)
+    saving_base=amount(winner["base_ahorro_mes_ars"]) if winner else None
+    saving=saving_base/2 if saving_base is not None else None
+    closed_amounts=[amount(m["real_ars"]) for m in months if m["estado"]=="Cerrado"]
+    closed_best=max(closed_amounts,default=None)
+    # Legacy metadata remains available to callers, not an addend of the new target.
     extras=[amount(m["registrado"].get("extras_ars")) for m in months if m["registrado"]]
     max_extra=max((x for x in extras if x is not None),default=ZERO)
-    # Conservative estimate: highest recorded monthly extras, never the sum of
-    # all extras in the semester and never the fifth ordinary weekly payment.
-    saving_base=ordinary_base+max_extra if ordinary_base is not None else None
-    saving=saving_base/2 if saving_base is not None else None
     return {"anio": year, "semestre": semester, "fijo_ars": money(fixed), "fuente_fijo": fixed_source,
             "ahorro_base_habitual_ars":money(ordinary_base),
             "ahorro_extra_max_ars":money(max_extra),
             "ahorro_base_ars":money(saving_base),
+            "ahorro_mes_mayor":winner["mes"] if winner else None,
+            "ahorro_estado_mayor":winner["estado"] if winner else "Sin dato",
+            "ahorro_mayor_cerrado_ars":money(closed_best),
+            "ahorro_meta_cerrada_ars":money(closed_best/2 if closed_best is not None and len(closed_amounts)==6 else None),
             "ahorro_ars":money(saving),
             "ahorro_mensual_ars":money(saving/6 if saving is not None else None),
             "dinamico_ars": money(dynamic), "mayor_proyectado_ars": money(best),

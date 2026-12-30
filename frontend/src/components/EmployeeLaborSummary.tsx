@@ -1,6 +1,8 @@
 import React from 'react';
 import { FileText } from 'lucide-react';
 import type { Employee, CostoLaboral } from '../types/rrhh';
+import { PlusVacationDetail } from './PlusVacationDetail';
+import { PatronalDetailTable } from './PatronalDetailTable';
 import { InfoTip } from './ui/primitives';
 
 const money=(n:number|null|undefined)=>n==null?'Sin dato':new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
@@ -47,23 +49,26 @@ export function EmployeeLaborSummary({employee}:{employee:Employee}) {
       <Line label="Empleador de cálculo · tasa patronal de referencia" value={(c.empleador_calculo||'Sin identificar')+' · '+rate}/>
     </div>
     <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-700">
-      <h4 className="flex items-center gap-2 font-semibold">Cuánto reservar adicionalmente por mes <InfoTip title="Reserva adicional" text="Suma de aguinaldo, contribuciones patronales estimadas, ART informada y plus vacacional. No incluye nuevamente el sueldo ni el pago vacacional completo." align="left"/></h4>
-      <Line label="Aguinaldo (SAC)" value={money(c.provision_sac)} detail={<>Base habitual más máximo extra mensual: {money(c.base_sac_ars)}. Meta del semestre: {money(c.provision_sac_semestral)}; se divide en 6 meses.</>}/>
-      <Line label="Cargas patronales estimadas" value={money(c.provision_cargas_sociales)} detail={excluded?"No se presupuesta desembolso patronal; no equivale a exención.":"Contribución sobre el sueldo de referencia más la previsión de contribuciones sobre SAC y plus de esa misma base."}/>
+      <h4 className="flex items-center gap-2 font-semibold">Cuánto reservar adicionalmente por mes <InfoTip title="Reserva adicional" text="Suma de aguinaldo, cargas sociales estimadas (sin ART), ART informada y plus vacacional. No incluye nuevamente el sueldo ni el pago vacacional completo." align="left"/></h4>
+      <Line label="Aguinaldo (SAC)" value={money(c.provision_sac)} detail={<>Mayor remuneración mensual del semestre: {money(c.base_sac_ars)}. Meta del semestre: {money(c.provision_sac_semestral)}; se divide en 6 meses.</>}/>
+      <Line label="Cargas sociales estimadas (sin ART)" value={money(c.provision_cargas_sociales)} detail={excluded?"No se presupuesta desembolso patronal; no equivale a exención.":"Contribución sobre el sueldo de referencia más la previsión de contribuciones sobre SAC y plus de esa misma base."}/>
       <details className="rounded-lg bg-slate-100 p-2 text-xs dark:bg-slate-800/70">
-        <summary className="cursor-pointer font-semibold text-blue-600 dark:text-blue-300">Ver cálculo patronal</summary>
+        <summary className="cursor-pointer font-semibold text-blue-600 dark:text-blue-300">Ver cálculo de cargas sociales</summary>
+        {c.patronal_detalle?<PatronalDetailTable detail={c.patronal_detalle}/>:<>
         <Line label={'Sobre sueldo: '+money(c.base_patronal_ars)+' × '+rate} value={money(c.cargas_patronales)}/>
         <Line label="Previsión de cargas sobre SAC de la base patronal" value={money(c.cargas_sac)} detail="Base patronal / 12 × tasa de referencia; distinta del ahorro de caja del SAC."/>
         <Line label="Previsión de cargas sobre plus de esa base" value={money(c.cargas_plus)} detail="Plus de la base remunerativa, distribuido en 12 meses × tasa."/>
-        <Line label="Total mensual estimado" value={money(c.provision_cargas_sociales)} strong/>
+        <Line label="Total mensual estimado" value={money(c.provision_cargas_sociales)} strong/></>}
       </details>
-      <Line label="Plus vacacional" value={money(c.provision_plus_vacacional)} detail={'Diferencia estimada respecto del sueldo habitual, distribuida según el calendario anual de pagos. Días de vacaciones de referencia: '+(c.dias_vacaciones_referencia??'sin confirmar')+'.'}/>
-      <Line label="ART" value={money(c.provision_art)} detail={c.art_pct==null?'Tasa no informada; este costo no está incluido en el presupuesto.':'Tasa de referencia '+c.art_pct+'%; validar con la póliza.'}/>
+      <Line label="Plus vacacional" value={money(c.provision_plus_vacacional)} detail={'Diferencia (mensual habitual / 25 - mensual habitual / 30) × días, dividida en 12 meses. Días de vacaciones de referencia: '+(c.dias_vacaciones_referencia??'sin confirmar')+'.'}/>
+      <Line label="ART" value={money(c.provision_art)} detail={c.patronal_detalle?'Cuota fija y/o componente variable informado en el perfil.':c.art_pct==null?'Tasa no informada; este costo no está incluido en el presupuesto.':'Tasa de referencia '+c.art_pct+'%; validar con la póliza.'}/>
       <Line label="Total de reserva adicional del mes" value={money(c.reserva_adicional_mensual)} strong detail="Suma de los importes disponibles anteriores. No es un pago adicional al trabajador."/>
     </div>
+    <PlusVacationDetail cost={c}/>
     {c.vacation_cash_plan&&<div className="rounded-xl border border-violet-500/30 bg-violet-500/[0.05] p-3">
       <h4 className="font-semibold">Ahorro para vacaciones (caja)</h4>
-      <Line label="Meta de caja" value={money(c.vacation_cash_plan.objetivo_ars)} detail={money(c.vacation_cash_plan.base_ars)+' / '+c.vacation_cash_plan.divisor_base+' × '+(c.vacation_cash_plan.dias_vacaciones??'—')+' días de vacaciones'}/>
+      {c.vacation_cash_plan.fecha_objetivo&&<><p className="text-xs text-slate-500">Meta al {c.vacation_cash_plan.fecha_objetivo} · período {c.vacation_cash_plan.anio}</p><Line label="Días de vacaciones / pagados" value={(c.vacation_cash_plan.dias_vacaciones??'—')+' / '+(c.vacation_cash_plan.dias_pagados_confirmados??0)}/>{c.vacation_cash_plan.pendiente&&<p className="text-xs text-amber-600">{c.vacation_cash_plan.pendiente}</p>}</>}
+      <Line label="Meta de caja" value={money(c.vacation_cash_plan.objetivo_ars)} detail={money(c.vacation_cash_plan.base_ars)+' / '+c.vacation_cash_plan.divisor_base+' × '+((c.vacation_cash_plan.fecha_objetivo?c.vacation_cash_plan.dias_a_financiar:c.vacation_cash_plan.dias_vacaciones)??'—')+' días a financiar'}/>
       <Line label={'Ahorro mensual · '+c.vacation_cash_plan.meses_ahorro+' meses'} value={money(c.vacation_cash_plan.mensual_ars)}/>
       <Line label={'Ahorro diario · '+c.vacation_cash_plan.dias_mes+' días corridos'} value={money(c.vacation_cash_plan.diario_ars)} strong/>
       <p className="text-xs text-slate-500">Meta de liquidez separada de la liquidación legal y del plus. No es un costo adicional ni un depósito realizado.</p>

@@ -15,7 +15,6 @@ from app.planner_day_config import saved_configs, merge_configs, with_configs, d
 from app.auto_planner import weekly_proposal, aggregate
 from app.planner_roster import roster_snapshot
 from app.planner_availability import leave_by_worker
-from app.config import UNIDADES_NEGOCIO
 from app.schedule_templates import lookup_worker_template
 from app.routers import rrhh
 
@@ -72,29 +71,49 @@ _AUTO_LOCK = RLock()
 _ROLE_AREAS = ["Carniceros","Cortadores","Ayudantes","Cajeros"]
 
 
-def _available_areas(branch, rules):
-    custom_units = rrhh.store.data.get("custom_units") or []
-    emp_units = [e.get("unidad_negocio") for e in rrhh.get_all_employees() if e.get("unidad_negocio")]
-    return sorted(set(UNIDADES_NEGOCIO) | set(custom_units) | set(emp_units) | set(rules[branch].get("minimos_area",{})) | set(_ROLE_AREAS))
+def _available_areas(branch, rules, employees=None):
+    """Only explicitly configured branch areas and actual local roster units."""
+    employees=rrhh.get_all_employees() if employees is None else employees
+    rule=rules[branch]
+    areas=set(rule.get("minimos_area",{}))
+    areas.update(rule.get("horarios_area",{}) or {})
+    from app.planner_roster import norm
+    from app.planner_engine import coverage_area
+    for e in employees:
+        if e.get("local")!=branch or e.get("estado_laboral")=="Desvinculado" or e.get("planner_provisional"):
+            continue
+        unit=str(e.get("unidad_negocio") or "").strip()
+        if not unit or any(x in norm(unit) for x in ("sin registrar","sin asignar","por confirmar","sin definir","pendiente")):
+            continue
+        if not any(norm(unit)==norm(a) for a in areas) and not coverage_area(unit,e.get("rol",""),{a:1 for a in areas},rrhh._match_area_rule):
+            areas.add(unit)
+        # Specific role options are available only if a local record has that role.
+        for role in _ROLE_AREAS:
+            if coverage_area(unit,e.get("rol",""),{role:1},lambda *_:False):
+                areas.add(role)
+    return sorted(areas)
 
 
-def _auto_config(start, local):
-    rules=rrhh.get_branch_rules_settings()
+def _auto_config(start, local, state=None, rules=None, employees=None):
+    state=rrhh.store.data if state is None else state
+    rules=rrhh.get_branch_rules_settings() if rules is None else rules
+    employees=rrhh.get_all_employees() if employees is None else employees
     if local not in rules:
         raise HTTPException(400,"Selecciona una sucursal válida.")
     dates=week_dates(start)
-    allowed=_available_areas(local,rules)
-    existing=(rrhh.store.data.get("planner_week_requirements") or {}).get(f"{dates[0].isoformat()}|{local}",{})
-    # Preserve custom areas previously configured; zero means no requirement.
-    allowed=sorted(set(allowed)|set(existing))
-    roster=[r for r in roster_snapshot(rrhh.get_all_employees(),rules,rrhh.store.data).values() if r["local"]==local]
+    allowed=_available_areas(local,rules,employees)
+    existing=(state.get("planner_week_requirements") or {}).get(f"{dates[0].isoformat()}|{local}",{})
+    # Keep deliberately configured nonzero requirements, but never bring back
+    # legacy zero rows from the global area catalog of another branch.
+    allowed=sorted(set(allowed)|{a for a,v in existing.items() if isinstance(v,list) and any(v)})
+    roster=[r for r in roster_snapshot(employees,rules,state).values() if r["local"]==local]
     return {"roster":roster,"start":dates[0].isoformat(),"dates":[d.isoformat() for d in dates],"local":local,
             "razon_social":rules[local].get("razon_social"),"areas":allowed,
-            "minimos":{a:[minimums_for_day(rules,rrhh.store.data,local,d).get(a,0) for d in dates] for a in allowed},
+            "minimos":{a:[minimums_for_day(rules,state,local,d).get(a,0) for d in dates] for a in allowed},
             "habituales":{a:[rules[local].get("minimos_area",{}).get(a,0)]*7 for a in allowed},
             "personal":sum(r["estado"]=="habilitado" for r in roster),
             "semanal_guardado":bool(existing),
-            "day_configs":saved_configs(rrhh.store.data,local,dates),
+            "day_configs":saved_configs(state,local,dates),
             "feriados":{d.isoformat():holiday_events(d) for d in dates},
             "hoy":hoy_ar().isoformat(),"feriados_fuente":SOURCE,"feriados_revisados_hasta":VERIFIED_THROUGH}
 
@@ -174,28 +193,66 @@ def _validated_minima(payload, config):
     return minima
 
 
-def _prepare_auto(payload):
-    config=_auto_config(payload.start,payload.local)
+def _prepare_auto_config(payload,state,rules,employees):
+    config=_auto_config(payload.start,payload.local,state,rules,employees)
     minima=_validated_minima(payload,config)
     dates=week_dates(payload.start)
     try:
-        day_configs=merge_configs(rrhh.store.data,payload.local,dates,payload.day_configs,not_before=hoy_ar())
+        day_configs=merge_configs(state,payload.local,dates,payload.day_configs,not_before=hoy_ar())
     except ValueError as exc:
         raise HTTPException(400,str(exc)) from exc
-    scenario=with_configs(rrhh.store.data,payload.local,day_configs)
+    scenario=with_configs(state,payload.local,day_configs)
     for i,d in enumerate(dates):
         if d<hoy_ar():
             for area,vals in minima.items():
                 vals[i]=config["minimos"][area][i]
         if day_config(scenario,payload.local,d)["mode"]=="cerrado":
             for vals in minima.values():vals[i]=0
-    rules=rrhh.get_branch_rules_settings()
-    employees=rrhh.get_all_employees()
+    return config,minima,day_configs,dates,scenario
+
+
+def _overtime_history(dates):
+    from app.routers.overtime_planning import local_path
+    from app.overtime_planning import connect, entries, entries_sql
+    first,last=dates[0]-timedelta(days=1),dates[-1]+timedelta(days=1)
+    start,end=f"{first.year}-01-01",f"{last.year}-12-31"
+    try:
+        path=local_path(False)
+        if path is not None:
+            with connect(path) as db:
+                return entries(db,start=start,end=end)
+        return entries_sql(start=start,end=end)
+    except Exception:
+        return None
+
+
+def _reinforcement(plan_view, employees, rules, scenario, dates, local, history):
+    from app.planner_overtime_estimate import estimate, monthly_divisor
+    from app.routers.overtime_planning import rate_for
+    if not any(c["deficit_proyectado"] for c in plan_view["coverage"] if c["local"]==local):
+        return None
+    params=rrhh.get_labor_params_settings()
+    try:weekly=float(params.get("horas_semanales_ref",48))
+    except (TypeError,ValueError):weekly=48
+    if not 0<weekly<=48:weekly=48
+    # Always respect pending leaves in the reinforcement estimate, even in a what-if proposal.
+    horizon=build_plan(employees,[dates[0]-timedelta(days=1),*dates,dates[-1]+timedelta(days=1)],rules,scenario,
+                       rrhh._turno_base,rrhh._match_area_rule,include_pending=True)
+    return estimate(plan_view,horizon,employees,local,history if not plan_view.get("extras_error") else None,
+                    hoy_ar(),rate_for,weekly=weekly,divisor=monthly_divisor(params))
+
+
+def _prepare_auto(payload,state=None,rules=None,employees=None,estimate_extras=True):
+    state=rrhh.store.data if state is None else state
+    rules=rrhh.get_branch_rules_settings() if rules is None else rules
+    employees=rrhh.get_all_employees() if employees is None else employees
+    config,minima,day_configs,dates,scenario=_prepare_auto_config(payload,state,rules,employees)
     raw_hours=rrhh.get_labor_params_settings().get("horas_semanales_ref",48)
     try: hours=float(raw_hours)
     except (TypeError,ValueError): hours=48
     if not 0<hours<=48: hours=48
-    scenario=with_approved_overtime(scenario,[dates[0]-timedelta(days=1),*dates,dates[-1]+timedelta(days=1)])
+    if "_planner_approved_overtime" not in scenario:
+        scenario=with_approved_overtime(scenario,[dates[0]-timedelta(days=1),*dates,dates[-1]+timedelta(days=1)])
     proposal=weekly_proposal(employees,dates,rules,scenario,payload.local,minima,
                              rrhh._turno_base,rrhh._match_area_rule,
                              template_lookup=lambda e:lookup_worker_template(e.get("nombre","")),
@@ -215,14 +272,19 @@ def _prepare_auto(payload):
           "coverage":[c for c in p["coverage"] if c["local"]==payload.local],
           "pending":[s for s in p["pending"] if s["local"]==payload.local],
           "transfers":[s for s in p["transfers"] if s["local"]==payload.local or s["origen"]==payload.local]}
+    reinforcement=None
+    if estimate_extras and any(c["deficit_proyectado"] for c in view["coverage"]):
+        final_scenario={**scenario,"planner_week_requirements":{**scenario.get("planner_week_requirements",{}),f"{config['start']}|{payload.local}":minima},
+                        "planner_assignments":{**scenario.get("planner_assignments",{}),**proposal["assignments"]}}
+        reinforcement=_reinforcement(view,employees,rules,final_scenario,dates,payload.local,_overtime_history(dates))
     # Recompute before save/PDF, reject stale previews if roster or availability changes.
     evidence={"local":payload.local,"start":config["start"],"minimos":minima,"day_configs":day_configs,"calendario_dias":p["calendario_dias"],"pendientes":payload.incluir_pendientes,
               "assignments":proposal["assignments"],"shifts":view["shifts"],"roster":view["roster"],"extras_conflictos":view["extras_conflictos"],"extras_error":view["extras_error"],"antes":proposal["antes"],
-              "despues":proposal["despues"],"advertencias":proposal["advertencias"],"limites":proposal["limites"]}
+              "despues":proposal["despues"],"advertencias":proposal["advertencias"],"limites":proposal["limites"],"horas_extra_estimadas":reinforcement}
     token=hashlib.sha256(json.dumps(evidence,ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
     return {"local":payload.local,"start":config["start"],"minimos":minima,"day_configs":day_configs,"plan":view,
             "antes":proposal["antes"],"despues":proposal["despues"],"advertencias":proposal["advertencias"],
-            "limites":proposal["limites"],"assignments":proposal["assignments"],"token":token}
+            "limites":proposal["limites"],"assignments":proposal["assignments"],"token":token,"horas_extra_estimadas":reinforcement}
 
 
 @router.post("/auto/preview")
@@ -267,6 +329,104 @@ def apply_auto(payload:AutoApply):
                              detalle=f"{payload.local} · {result['start']} · {len(changes)} propuestas · {'Solo configuración' if payload.solo_configuracion else 'Confirmadas' if payload.confirmar else 'Pendientes de validar'}.")
         rrhh.store.save()
         return {"ok":True,"cantidad":len(changes),"confirmado":bool(payload.confirmar and not payload.solo_configuracion),"start":result["start"]}
+
+
+class AutoBatchRequest(BaseModel):
+    items: list[AutoRequest] = Field(min_length=1,max_length=20)
+
+
+class AutoBatchApply(AutoBatchRequest):
+    token: str
+    confirmar: bool = False
+    solo_configuracion: bool = False
+    revisar_riesgos: bool = False
+    usuario: str = "Administrador"
+
+
+def _batch_preview(payload):
+    items=payload.items
+    if len({x.local for x in items})!=len(items) or len({week_dates(x.start)[0] for x in items})!=1:
+        raise HTTPException(400,"Selecciona sucursales únicas de la misma semana.")
+    if len({x.incluir_pendientes for x in items})!=1:
+        raise HTTPException(400,"Usa el mismo criterio de disponibilidad en todas las sucursales.")
+    state=rrhh.store.data
+    rules=rrhh.get_branch_rules_settings()
+    employees=rrhh.get_all_employees()
+    dates=week_dates(items[0].start)
+    scenario=with_approved_overtime(state,[dates[0]-timedelta(days=1),*dates,dates[-1]+timedelta(days=1)])
+    normalized=[]
+    # Every branch sees the same operational calendar, including fixed transfers.
+    for item in sorted(items,key=lambda x:x.local):
+        _,mins,configs,_,_=_prepare_auto_config(item,state,rules,employees)
+        scenario=with_configs(scenario,item.local,configs)
+        scenario={**scenario,"planner_week_requirements":{**scenario.get("planner_week_requirements",{}),f"{dates[0].isoformat()}|{item.local}":mins}}
+        normalized.append(AutoRequest(start=item.start,local=item.local,minimos=mins,day_configs=configs,incluir_pendientes=item.incluir_pendientes))
+    results=[]
+    assignments={}
+    for item in normalized:
+        r=_prepare_auto(item,scenario,rules,employees,estimate_extras=False)
+        if assignments.keys() & r["assignments"].keys():
+            raise HTTPException(409,"Un trabajador/día aparece en dos propuestas. Revisa el padrón antes de guardar.")
+        assignments.update(r["assignments"])
+        results.append(r)
+    combined={**scenario,"planner_assignments":{**scenario.get("planner_assignments",{}),**assignments}}
+    final=build_plan(employees,dates,rules,combined,rrhh._turno_base,rrhh._match_area_rule,include_pending=items[0].incluir_pendientes)
+    history=_overtime_history(dates) if any(c["deficit_proyectado"] for c in final["coverage"] if c["local"] in {i.local for i in items}) else None
+    for r in results:
+        local=r["local"]
+        r["despues"]=aggregate(final,local)
+        r["plan"]={**final,"shifts":[s for s in final["shifts"] if s["identificado"] and (s["local"]==local or s["origen"]==local)],
+                 "roster":[s for s in final["roster"] if s["local"]==local],
+                 "coverage":[s for s in final["coverage"] if s["local"]==local],
+                 "pending":[s for s in final["pending"] if s["local"]==local],
+                 "extras_conflictos":[s for s in final["extras_conflictos"] if s["local"]==local],
+                 "transfers":[s for s in final["transfers"] if s["local"]==local or s["origen"]==local]}
+        r["horas_extra_estimadas"]=_reinforcement(r["plan"],employees,rules,combined,dates,local,history)
+        r["advertencias"]=sorted(set(r["advertencias"]+[f"{s['nombre']} · {s['fecha']}: {s['conflicto_operativo']}" for s in r["plan"]["shifts"] if s.get("conflicto_operativo")]))
+    token=hashlib.sha256(json.dumps(results,ensure_ascii=False,sort_keys=True,default=str).encode()).hexdigest()
+    return {"start":dates[0].isoformat(),"results":results,"assignments":assignments,"token":token}
+
+
+@router.post("/auto/batch/preview")
+def preview_auto_batch(payload:AutoBatchRequest):
+    batch=_batch_preview(payload)
+    return {"start":batch["start"],"token":batch["token"],
+            "cantidad_propuestas":len(batch["assignments"]),
+            "sucursales":[{**{k:v for k,v in r.items() if k!="assignments"},"cantidad_propuestas":len(r["assignments"])} for r in batch["results"]]}
+
+
+@router.post("/auto/batch/apply")
+def apply_auto_batch(payload:AutoBatchApply):
+    with _AUTO_LOCK:
+        batch=_batch_preview(payload)
+        if batch["token"]!=payload.token:
+            raise HTTPException(409,"Cambió el padrón o los horarios. Genera nuevamente todas las sucursales.")
+        if not payload.revisar_riesgos and any(r["advertencias"] or any(x["deficit_minutos"] for x in r["despues"]) for r in batch["results"]):
+            raise HTTPException(400,"Revisa advertencias y déficits de todas las sucursales.")
+        changes={} if payload.solo_configuracion else batch["assignments"]
+        if changes and any(r["plan"].get("extras_error") for r in batch["results"]):
+            raise HTTPException(503,"No se pudo validar el registro de horas extra.")
+        state=rrhh.store.data
+        assignments=dict(state.get("planner_assignments",{}))
+        leaves=leave_by_worker(state,True)
+        for key,record in changes.items():
+            day=date.fromisoformat(record["fecha"])
+            if intervals(record["turno"]) and any(a<=day<=b for a,b,_ in leaves.get(record["employee_id"],[])):
+                raise HTTPException(409,"Una propuesta cruza vacaciones o licencias. No se guardó ninguna sucursal.")
+            assignments[key]={**record,"turno":record["turno"].replace(" (propuesto)","") if payload.confirmar else record["turno"],
+                              "confirmado":bool(payload.confirmar and record["turno"]!="Sin asignar"),"usuario":payload.usuario}
+        candidate={**state,"planner_assignments":assignments,"planner_week_requirements":dict(state.get("planner_week_requirements",{}))}
+        for r in batch["results"]:
+            candidate=with_configs(candidate,r["local"],r["day_configs"])
+            candidate["planner_week_requirements"][f"{r['start']}|{r['local']}"]=r["minimos"]
+        from app.database import save_sql_state
+        try:save_sql_state(candidate,strict=True)
+        except Exception as exc:raise HTTPException(503,"No se guardó ninguna sucursal: error SQL.") from exc
+        state.update(candidate)
+        rrhh.store.log_audit(usuario=payload.usuario,modulo="Turnos & Feriados",accion="Guardó planificación multisucursal",
+            detalle=f"{batch['start']} · {len(batch['results'])} sucursales · {len(changes)} propuestas · {'solo configuración' if payload.solo_configuracion else 'confirmadas' if payload.confirmar else 'pendientes'}")
+        rrhh.store.save()
+        return {"ok":True,"cantidad":len(changes),"sucursales":len(batch["results"]),"start":batch["start"]}
 
 
 class Assignment(BaseModel):

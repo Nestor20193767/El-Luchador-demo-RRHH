@@ -8,8 +8,8 @@ import { Badge, Button, Card, InfoTip, Input, Select } from './ui/primitives';
 import { FinancialFundingReview } from './FinancialFundingReview';
 
 const concepts: Record<TrackingConcept, string> = {
-  sac:'Aguinaldo (SAC)', cargas_sociales:'Contribuciones patronales',
-  vacaciones_liquidez:'Vacaciones · liquidez completa', art:'ART (si está informada)',
+  sac:'Aguinaldo (SAC)', cargas_sociales:'Cargas sociales (sin ART)',
+  vacaciones_liquidez:'Vacaciones · liquidez', art:'ART (si está informada)',
 };
 const keys=Object.keys(concepts) as TrackingConcept[];
 const branches=['Entrada','Ruta 26','Colectora','Savio'];
@@ -212,7 +212,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
           Resumen consolidado por concepto
           <InfoTip
             title="Cómo funciona el Seguimiento de Ahorro"
-            text="Cada concepto se sigue por separado (Aguinaldo SAC, Contribuciones patronales, Vacaciones y ART). Si fijás una meta mensual de SAC en una sucursal y registrás lo que realmente apartaste, el sistema calcula automáticamente cuánto te falta hasta la fecha límite."
+            text="Cada concepto se sigue por separado (Aguinaldo SAC, Cargas sociales (sin ART), Vacaciones y ART). Si fijás una meta mensual de SAC en una sucursal y registrás lo que realmente apartaste, el sistema calcula automáticamente cuánto te falta hasta la fecha límite."
             align="left"
             position="bottom"
           />
@@ -451,6 +451,7 @@ export function ProvisionTrackingPanel({filters}:{filters:GlobalFilters}){
             </div>
           </div>
           <p className="mt-2 text-xs text-slate-500">La meta mensual se reparte del día 1 hasta la fecha límite elegida, incluyendo fines de semana. Después siguen pendientes los importes no reservados. {concept==='sac'&&month.endsWith('-12')?'Se propone el 18 de diciembre según el ejemplo de Cecilia; es una fecha de planificación editable, no una fecha legal confirmada.':''}</p>
+          {selected.referencia.vacation_cash_summary&&<div className="mt-3 rounded-lg border border-violet-500/30 p-3 text-xs"><b className="text-violet-500">Meta dinámica al {dateAR(selected.referencia.vacation_cash_summary.fecha_objetivo)}: {selected.referencia.vacation_cash_summary.objetivo_ars==null?'—':cash(Math.round(selected.referencia.vacation_cash_summary.objetivo_ars*100))}</b><p className="mt-1 text-slate-500">{selected.referencia.vacation_cash_summary.con_meta} con cálculo · {selected.referencia.vacation_cash_summary.pendientes} pendientes. Se actualiza con el legajo; no cambia los objetivos ya fijados ni los movimientos reales registrados.</p></div>}
           <p className="mt-2 text-xs text-slate-500">Referencia vigente: {selected.referencia.con_base}/{selected.referencia.trabajadores} empleados con base · {selected.referencia.sin_salario} sin salario · {selected.referencia.sin_empleador} sin empleador · {selected.referencia.sin_dias_vacaciones} sin días de vacaciones · {selected.referencia.sin_art} sin ART.</p>
           <p className="mt-1 text-xs text-slate-500">{selected.referencia.con_base_remunerativa??0} con base patronal remunerativa declarada · {selected.referencia.con_bruto_sin_desglose??0} con bruto sin desglose · {selected.referencia.con_base_total_provisional??0} con sueldo total provisional. Las metas ya fijadas solo cambian mediante revisión confirmada.</p>
           {selected.objetivo&&<p className="mt-2 text-xs text-slate-500">Base fijada: {Object.entries(selected.objetivo.base.tasas).map(([entity,r])=>entity+' '+r.patronal_pct+'% (ART '+(r.art_pct??'sin informar')+(r.art_pct==null?'':'%')+')').join(' · ')}. El método del SAC queda guardado en la versión capturada. Las metas anteriores mantienen su base original hasta que se revisen y confirmen.</p>}

@@ -106,6 +106,7 @@ def reference_for(rows, concept, rates):
             if concept=="sac" and summary["costos"]["provision_sac_semestral"] is not None
             else cents(value) if concept in ("cargas_sociales","art") and value is not None else None
         ),
+        "vacation_cash_summary": summary.get("vacation_cash_summary") if concept=="vacaciones_liquidez" else None,
         "trabajadores": len(rows),
         "con_base": known,
         "sin_base": len(rows) - known,
@@ -118,7 +119,7 @@ def reference_for(rows, concept, rates):
         "con_base_remunerativa": summary["con_base_remunerativa"],
         "con_bruto_sin_desglose": summary["con_bruto_sin_desglose"],
         "con_base_total_provisional": summary["con_base_total_provisional"],
-        "metodo": "Motor v5: SAC de ahorro sobre sueldo habitual de cuatro semanas o mensual fijo, más máximo extra mensual registrado, dividido por 12. Patronal de caja: sin desembolso previsto para personal identificado no registrado sin base de recibo; demás casos sobre base declarada o provisional habitual, con SAC/plus de esa base. ART según información disponible. Plus sobre promedio anual distribuido por pagos programados; liquidez vacacional sobre sueldo habitual por días de vacaciones, con plazo de ahorro editable y días reales del mes. No es nómina histórica.",
+        "metodo": "Motor v5: SAC: mitad del mayor mes del semestre registrado o estimado (ordinario y extras del mismo mes), dividido por 6; proyección habitual sin quinto pago ficticio. Patronal de caja: sin desembolso previsto para personal identificado no registrado sin base de recibo; demás casos sobre base declarada o provisional habitual, con SAC/plus de esa base. ART según información disponible. Plus sobre sueldo mensual habitual: diferencia día /25 y /30 por días, dividido en 12 meses; liquidez vacacional sobre sueldo habitual por días de vacaciones, con plazo de ahorro editable y días reales del mes. No es nómina histórica.",
     }
 
 

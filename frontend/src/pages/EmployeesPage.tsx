@@ -25,6 +25,7 @@ import type { DocumentControl } from '../types/documentation';
 import type { Employee, GlobalFilters } from '../types/rrhh';
 import { Badge, Button, Card, Drawer, Input, Select, Skeleton } from '../components/ui/primitives';
 import { EmployeeInsightsTab } from '../components/EmployeeInsightsTab';
+import { PatronalProfilePanel } from '../components/PatronalProfilePanel';
 import { EmployeeLaborSummary } from '../components/EmployeeLaborSummary';
 import { LegajoQualityPanel, LegajoStatus, matchesLegajoFilter, useLegajoQuality } from '../components/LegajoQualityPanel';
 
@@ -135,6 +136,7 @@ export function EmployeesPage({
     unidad_negocio: '',
     rol: '',
     fecha_ingreso: '',
+    fecha_antiguedad_reconocida: '',
     mensual_ars: '',
     semanal_ars: '',
     frecuencia_pago:'heredar',
@@ -298,6 +300,7 @@ export function EmployeesPage({
         unidad_negocio: selected.unidad_negocio || 'Carnicería',
         rol: selected.rol || '',
         fecha_ingreso: selected.fecha_ingreso || '',
+        fecha_antiguedad_reconocida: selected.fecha_antiguedad_reconocida || '',
         mensual_ars: selected.mensual_ars != null ? String(selected.mensual_ars) : '',
         semanal_ars:selected.semanal_ars&&selected.semanal_ars>0?String(selected.semanal_ars):'',
         frecuencia_pago:selected.frecuencia_pago||'heredar',
@@ -1386,11 +1389,11 @@ export function EmployeesPage({
                       </Select>
                     </label>
                     </div>
-                    <label className="block text-xs text-slate-500">Plazo de ahorro vacacional
+                    <label className="block text-xs text-slate-500">Plazo máximo de ahorro vacacional
                       <Select className="mt-1 w-full" value={profileForm.meses_ahorro_vacaciones} onChange={e=>setProfileForm({...profileForm,meses_ahorro_vacaciones:e.target.value})}>
                         {Array.from({length:12},(_,i)=>i+1).map(n=><option key={n} value={String(n)}>{n} {n===1?'mes':'meses'}</option>)}
                       </Select>
-                      <span className="mt-1 block">Distribuye la meta de caja; no modifica las vacaciones asignadas ni las metas históricas ya registradas.</span>
+                      <span className="mt-1 block">Desde 2027, se limita a los meses disponibles antes del 1 de octubre. No modifica las vacaciones asignadas ni las metas históricas ya registradas.</span>
                     </label>
                     <div className="grid gap-3 sm:grid-cols-2">
                       <div>
@@ -1432,6 +1435,12 @@ export function EmployeesPage({
                       value={profileForm.fecha_ingreso}
                       onChange={(e) => setProfileForm({ ...profileForm, fecha_ingreso: e.target.value })}
                     />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-500">Antigüedad reconocida (opcional)</label>
+                    <Input type="date" value={profileForm.fecha_antiguedad_reconocida}
+                      onChange={e=>setProfileForm({...profileForm,fecha_antiguedad_reconocida:e.target.value})}/>
+                    <p className="mt-1 text-[11px] text-slate-500">Solo si existe antigüedad reconocida distinta al ingreso. {selected.fecha_antiguedad_recibo?'Recibo: '+selected.fecha_antiguedad_recibo:'Vacío: usa documentación disponible o fecha de ingreso.'}</p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-medium text-slate-500">Franco Semanal Fijo</label>
@@ -1481,7 +1490,8 @@ export function EmployeesPage({
                           sucursales_adicionales: profileForm.sucursales_adicionales.filter((b) => b !== profileForm.local),
                           unidad_negocio: profileForm.unidad_negocio,
                           rol: profileForm.rol,
-                          fecha_ingreso: profileForm.fecha_ingreso || null,
+                          fecha_ingreso: profileForm.fecha_ingreso,
+                          fecha_antiguedad_reconocida: profileForm.fecha_antiguedad_reconocida,
                           mensual_ars: profileForm.mensual_ars,
                           semanal_ars: profileForm.semanal_ars === '' ? 0 : profileForm.semanal_ars,
                           frecuencia_pago:profileForm.frecuencia_pago,
@@ -1562,6 +1572,7 @@ export function EmployeesPage({
                 </div>
 
                 <EmployeeLaborSummary employee={selected}/>
+                {filters.role!=='Supervisor de Área'&&<PatronalProfilePanel key={selected.id} employee={selected} role={filters.role} onSaved={()=>{const id=selected.id;load();api.getEmployeeById(id).then(updated=>setSelected(current=>current?.id===id?updated:current)).catch(()=>{});refreshQuality();}}/>}
 
                 <div className="flex justify-end">
                   <Button onClick={() => handleSave(false)} disabled={saving}>

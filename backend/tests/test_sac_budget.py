@@ -43,8 +43,10 @@ class SacBudgetTest(unittest.TestCase):
         revised=monthly_sac_budget(higher,2027,4,self.rules,hist)
         self.assertEqual(revised["ahorro_base_habitual_ars"],2_200_000)
         self.assertEqual(revised["ahorro_extra_max_ars"],100_000)
-        self.assertEqual(revised["ahorro_ars"],1_150_000)
-        self.assertEqual(revised["ahorro_mensual_ars"],191666.67)
+        self.assertEqual(revised["ahorro_ars"],1_300_000)
+        self.assertEqual(revised["ahorro_mes_mayor"],"2027-01")
+        self.assertEqual(revised["ahorro_estado_mayor"],"Cerrado")
+        self.assertEqual(revised["ahorro_mensual_ars"],216666.67)
         self.assertEqual(monthly_sac_budget(higher,2027,7,self.rules,hist)["ahorro_ars"],1_100_000)
 
     def test_actual_extra_and_semester_boundary(self):
@@ -66,6 +68,8 @@ class SacBudgetTest(unittest.TestCase):
         b=monthly_sac_budget(self.e,2027,1,self.rules,closed)
         self.assertEqual(b["dinamico_ars"],900_000)
         self.assertEqual(b["meses_cerrados"],6)
+        self.assertEqual(b["ahorro_ars"],900000)
+        self.assertEqual(b["ahorro_meta_cerrada_ars"],900000)
 
     def test_no_weekly_real_and_missing(self):
         e={"local":"Entrada","mensual_ars":2_000_000,"semanal_real_ars":1}

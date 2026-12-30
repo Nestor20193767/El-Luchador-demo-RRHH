@@ -73,6 +73,18 @@ class EstadoOperativoSQL(Base):
     actualizado_en = Column(DateTime, default=datetime.utcnow)
 
 
+class ContribucionPatronalSQL(Base):
+    """Perfil individual por vigencia; conserva el recibo histórico y sus bases."""
+    __tablename__ = "rrhh_contribuciones_patronales"
+
+    employee_id = Column(String(40), primary_key=True)
+    periodo = Column(String(7), primary_key=True)
+    fuente = Column(String(20), nullable=False)
+    payload_json = Column(Text, nullable=False)
+    actualizado_por = Column(String(120), nullable=False, default="Administrador")
+    actualizado_en = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
 class LegajoDocumentoSQL(Base):
     __tablename__ = "legajo_documentos"
 

@@ -39,5 +39,16 @@ export interface AutoPlannerResult {
   start:string; local:string; minimos:Record<string,number[]>; token:string; day_configs?:Record<string,DayConfig>;
   plan:PlannerWeek; antes:DailyCoverage[]; despues:DailyCoverage[]; advertencias:string[];
   limites:{diario_horas:number;semanal_horas:number;descanso_horas:number;max_dias:number};
-  cantidad_propuestas:number;
+  cantidad_propuestas:number; horas_extra_estimadas?:OvertimeEstimate|null;
+}
+export interface AutoBatchResult {
+  start:string;token:string;cantidad_propuestas:number;sucursales:AutoPlannerResult[];
+}
+export interface OvertimeEstimate {
+  estado:'estimado'|'no_verificado';
+  faltante_minutos_original:number; minutos_cubiertos_estimados:number; faltante_minutos_restante:number;
+  total_conocido_ars:number; costos_pendientes:number; horas_base_mes:number; tope_simulacion_dia_horas:number;
+  propuestas:{employee_id:string;nombre:string;fecha:string;area:string;inicio:number;fin:number;horas:number;recargo_pct:number;
+    sueldo_mensual_ars:number|null;valor_hora_base:number|null;valor_hora_extra:number|null;costo_ars:number|null;
+    alertas:string[];jornada_confirmada:boolean}[];
 }

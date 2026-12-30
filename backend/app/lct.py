@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import unicodedata
 from typing import Optional
@@ -93,11 +94,12 @@ def calcular_plus_vacacional(sueldo_mensual: Optional[float], dias_vacaciones: i
         return None, None, None
     if sueldo_mensual <= 0 or dias_vacaciones <= 0:
         return 0.0, 0.0, 0.0
-    jornal_vacacional = sueldo_mensual / 25.0
-    jornal_habitual = sueldo_mensual / 30.0
+    sueldo = Decimal(str(sueldo_mensual))
+    jornal_vacacional = sueldo / 25
+    jornal_habitual = sueldo / 30
     monto_total_vacaciones = jornal_vacacional * dias_vacaciones
     plus_neto = (jornal_vacacional - jornal_habitual) * dias_vacaciones
-    return round(jornal_vacacional, 2), round(monto_total_vacaciones, 2), round(plus_neto, 2)
+    return tuple(float(x.quantize(Decimal("0.01"),rounding=ROUND_HALF_UP)) for x in (jornal_vacacional,monto_total_vacaciones,plus_neto))
 
 
 def costo_laboral_total(sueldo_bruto: Optional[float]) -> dict:

@@ -16,7 +16,30 @@ export interface PaymentCalendar {
   anual_proyectado_ars?:number|null;
   promedio_mensual_ars?:number|null;
 }
+export interface PatronalCatalogItem {
+  codigo:string; concepto:string; tipo:'fijo'|'variable'; grupo:'ordinaria'|'adicional'|'art';
+}
+export interface PatronalConcept extends PatronalCatalogItem {
+  tasa_pct:number|null; base_ars:number|null; importe_ars:number; ajuste_formula_ars:number;
+  sobre_sac_ars?:number|null; sobre_plus_ars?:number|null; reserva_mensual_ars?:number|null;
+}
+export interface PatronalProfile {
+  periodo:string; empleador:string; fuente:'recibo'|'manual'; conceptos:PatronalConcept[];
+  base_incremental_ars:number|null; total_base_ars:number; nota:string;
+  recibo?:{periodo:string; archivo:string; pagina:number; subtotal_contribuciones_ars:number}|null;
+}
+export interface PatronalDetail {
+  periodo_perfil:string; fuente:'recibo'|'manual'; empleador:string;
+  estado_base:'recibo_confirmado'|'proyeccion_referencia'; conceptos:PatronalConcept[];
+  no_informados:string[]; subtotal_ordinario_ars:number|null; subtotal_ordinario_pct:number|null;
+  total_base_ars:number|null; total_reserva_ars:number|null; base_incremental_ars:number|null;
+  no_art_sac_ars:number|null; no_art_plus_ars:number|null; art_sac_ars:number|null; art_plus_ars:number|null;
+}
+export interface PatronalProfilesResponse { perfiles:PatronalProfile[]; catalogo:PatronalCatalogItem[]; }
 export interface CostoLaboral {
+  patronal_detalle?:PatronalDetail;
+  plus_vacacional_plan?:{base_mensual_ars:number|null;dias:number|null;dia_habitual_ars:number|null;dia_vacacional_ars:number|null;importe_habitual_ars:number|null;importe_vacacional_ars:number|null;plus_total_ars:number|null;reserva_mensual_ars:number|null};
+  vacation_reserve_status?:{anio:number;fecha_base_antiguedad:string|null;antiguedad_texto:string;criterio:string;dias_derecho:number|null;dias_imputados:number;dias_tomados_confirmados:number;dias_pagados_confirmados:number;dias_pendientes_imputados:number;dias_calendario_sin_periodo:number;saldo_periodo:number|null};
   bruto: number | null;
   cargas_patronales: number | null;
   art: number | null;
@@ -46,6 +69,18 @@ export interface CostoLaboral {
     objetivo_ars:number|null;
     mensual_ars:number|null;
     diario_ars:number|null;
+    anio?:number;
+    inicio?:string;
+    fecha_objetivo?:string;
+    fecha_ingreso?:string|null;
+    fecha_base_antiguedad?:string|null;
+    fuente_antiguedad?:string|null;
+    criterio?:string;
+    dias_pagados_confirmados?:number;
+    dias_a_financiar?:number|null;
+    total_ars?:number|null;
+    inicio_ahorro?:string|null;
+    pendiente?:string|null;
   };
   dias_vacaciones_referencia?: number | null;
   reserva_adicional_mensual?: number | null;
@@ -91,6 +126,8 @@ export interface Employee {
   fecha_nacimiento: string | null;
   edad: number | null;
   fecha_ingreso: string | null;
+  fecha_antiguedad_reconocida?:string|null;
+  fecha_antiguedad_recibo?:string|null;
   fecha_reingreso_1: string | null;
   fecha_reingreso_2: string | null;
   antiguedad_anios: number | null;
@@ -118,6 +155,7 @@ export interface Employee {
   aguinaldo_junio: number | null;
   aguinaldo_diciembre: number | null;
   costo_laboral: CostoLaboral;
+  patronal_perfiles?:PatronalProfile[];
   art_aseguradora: string;
   art_poliza: string;
   art_vencimiento: string | null;
@@ -337,7 +375,22 @@ export interface MonthlyCostBreakdown {
   sin_art:number;
   sin_plus:number;
 }
+export interface VacationCashCycle {
+  anio:number;
+  inicio:string;
+  fecha_objetivo:string;
+}
+export interface VacationCashSummary extends VacationCashCycle {
+  objetivo_ars:number|null;
+  total_ars:number|null;
+  con_meta:number;
+  pendientes:number;
+  sin_fecha:number;
+}
 export interface LaborSummary {
+  vacation_cash_summary?:VacationCashSummary|null;
+  con_perfil_patronal?:number;
+  sin_perfil_patronal?:number;
   sin_desembolso_patronal_previsto?:number;
   sin_desembolso_patronal_excel?:number;
   sueldos_con_base?:number;
@@ -372,6 +425,7 @@ export interface LaborProvisionRow {
   provisiones: Provisions;
 }
 export interface LaborProvisionsResponse {
+  vacation_cash_cycle?:VacationCashCycle|null;
   mes: string;
   dias_mes: number;
   payment_rules:PaymentRules;

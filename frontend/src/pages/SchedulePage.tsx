@@ -75,7 +75,7 @@ export function SchedulePage({filters,employees,onDataChanged}:{filters:GlobalFi
       <div className="flex flex-wrap items-center gap-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/[0.08] px-4 py-2.5 text-xs text-amber-800 dark:text-amber-200">
         <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500"/>
         <span>
-          <strong>Estás viendo “Todas las Sucursales”:</strong> como cada sucursal tiene áreas y puestos distintos (ej. Fiambrería en Entrada o Producción en Colectora), para planificar horarios semanales sin cruces te recomendamos elegir una sucursal específica en el filtro superior o lateral.
+          <strong>Estás viendo “Todas las Sucursales”:</strong> el generador automático permite preparar juntas las sucursales filtradas, con mínimos y áreas independientes. Los traslados existentes y horarios confirmados se conservan.
         </span>
       </div>
     )}

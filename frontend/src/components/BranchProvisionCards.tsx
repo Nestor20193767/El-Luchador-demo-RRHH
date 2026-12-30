@@ -6,6 +6,10 @@ import { Badge, InfoTip } from './ui/primitives';
 const BRANCH_COMPANY: Record<string,string> = { Entrada:'Misión', Savio:'Misión', 'Ruta 26':'Il Comendatori', Colectora:'Il Comendatori' };
 const ORDER = ['Entrada','Ruta 26','Colectora','Savio'];
 export const provisionARS = (n:number|null|undefined) => n==null?'—':new Intl.NumberFormat('es-AR',{style:'currency',currency:'ARS',minimumFractionDigits:2,maximumFractionDigits:2}).format(n);
+function patronalInclArt(g:LaborSummary,period:ProvisionPeriod) {
+  const a=g.provisiones.cargas_sociales[period],b=g.provisiones.art[period];
+  return a==null&&b==null?null:(a??0)+(b??0);
+}
 export const periodLabel: Record<ProvisionPeriod,string> = { diario:'día corrido', semanal:'7 días', mensual:'mes' };
 
 export function hasMonthlyReceipt(c:CostoLaboral) {
@@ -25,25 +29,26 @@ export function ProvisionAmounts({summary:g,period='diario',days}:{summary:Labor
   return <div className="space-y-2">
     {([
       ['sac','Aguinaldo (SAC)'],
-      ['cargas_sociales','Cargas patronales estimadas'],
+      ['cargas_sociales','Cargas sociales (incl. ART)'],
     ] as const).map(([key,title])=>{
       const sac=key==='sac';
       return <div key={key} className={'rounded-xl border p-3 '+(sac?'border-emerald-500/30 bg-emerald-500/[0.07]':'border-blue-500/30 bg-blue-500/[0.07]')}>
         <div className={'flex items-center justify-between gap-1 text-xs font-bold '+(sac?'text-emerald-700 dark:text-emerald-300':'text-blue-700 dark:text-blue-300')}>
           <span>{title} / {periodLabel[period]}</span>
-          <InfoTip title={title} text={sac?'Referencia de ahorro: sueldo habitual (4 semanas o mensual fijo) más máximo extra mensual registrado, dividido por 12. No incluye cargas patronales ni reemplaza la liquidación.':'Suma de estimaciones por trabajador sobre bases de recibo o provisionales; excluye el desembolso patronal previsto de personal identificado no registrado sin base de recibo. Incluye previsión de cargas sobre SAC y plus de esa base. Validar con contador; sin recibo no implica ausencia de obligación.'} align="right"/>
+          <InfoTip title={title} text={sac?'Referencia de ahorro: mitad de la mayor remuneración mensual del semestre (ordinario y extras del mismo mes), dividida en 6. No incluye cargas sociales ni reemplaza la liquidación.':'Suma de conceptos fijos y variables, incluida ART informada, por trabajador. Sin perfil individual se usan bases de referencia provisionales; excluye el desembolso patronal previsto de personal identificado no registrado sin base de recibo. Incluye previsión de cargas sobre SAC y plus de esa base. Validar con contador; sin recibo no implica ausencia de obligación.'} align="right"/>
         </div>
-        <p className={'mt-1 break-words text-lg font-extrabold tabular-nums '+(sac?'text-emerald-700 dark:text-emerald-300':'text-blue-700 dark:text-blue-300')}>{provisionARS(g.provisiones[key][period])}</p>
-        {period!=='mensual'&&<p className="text-xs text-slate-500">Por mes: {provisionARS(g.provisiones[key].mensual)}</p>}
-        {period==='mensual'&&<p className="text-xs text-slate-500">Por día corrido ({days} días): {provisionARS(g.provisiones[key].diario)}</p>}
+        <p className={'mt-1 break-words text-lg font-extrabold tabular-nums '+(sac?'text-emerald-700 dark:text-emerald-300':'text-blue-700 dark:text-blue-300')}>{provisionARS(sac?g.provisiones[key][period]:patronalInclArt(g,period))}</p>
+        {period!=='mensual'&&<p className="text-xs text-slate-500">Por mes: {provisionARS(sac?g.provisiones[key].mensual:patronalInclArt(g,'mensual'))}</p>}
+        {period==='mensual'&&<p className="text-xs text-slate-500">Por día corrido ({days} días): {provisionARS(sac?g.provisiones[key].diario:patronalInclArt(g,'diario'))}</p>}
         {sac?<p className="text-xs text-slate-500">Meta del semestre: {provisionARS(g.costos.provision_sac_semestral)}</p>:
           <div className="mt-2 space-y-1 border-t border-blue-500/20 pt-2 text-xs">
-            <p>Base remunerativa de recibo: <b>{provisionARS(g.patronal_documentada?.[period])}</b></p>
-            <p className="text-amber-700 dark:text-amber-300">Base pendiente de validar: <b>{provisionARS(g.patronal_provisional?.[period])}</b></p>
-            <p className="pt-1 text-slate-500">Desglose mensual del total:</p>
+            <p>Perfiles individuales: <b>{g.con_perfil_patronal??0}</b> de {g.trabajadores}</p>
+            <p>Contribuciones documentadas (sin ART): <b>{provisionARS(g.patronal_documentada?.[period])}</b></p>
+            <p className="text-amber-700 dark:text-amber-300">Estimación pendiente de validar (sin ART): <b>{provisionARS(g.patronal_provisional?.[period])}</b></p>
+            <details><summary className="cursor-pointer text-blue-600 dark:text-blue-300">Ver desglose mensual</summary>
             <p>Sobre sueldo: <b>{provisionARS(g.costos.cargas_patronales)}</b></p>
             <p>Sobre SAC: <b>{provisionARS(g.costos.cargas_sac)}</b></p>
-            <p>Sobre plus: <b>{provisionARS(g.costos.cargas_plus)}</b></p>
+            <p>Sobre plus: <b>{provisionARS(g.costos.cargas_plus)}</b></p><p>ART (incluida en el total): <b>{provisionARS(g.provisiones.art.mensual)}</b></p></details>
           </div>}
       </div>;
     })}
@@ -97,9 +102,9 @@ export function DashboardProvisionCards({filters,month,regFilter,anonymize=false
       <h4 className="mb-2 text-sm font-bold">Total de sucursales filtradas</h4>
       <div className="grid gap-3 sm:grid-cols-3">
         {(['sac','cargas_sociales'] as const).map(key=><div key={key} className={'rounded-xl border p-3 '+(key==='sac'?'border-emerald-500/30 bg-emerald-500/[0.07]':'border-blue-500/30 bg-blue-500/[0.07]')}>
-          <p className="text-xs font-bold">{key==='sac'?'Aguinaldo (SAC)':'Cargas patronales estimadas'} / día corrido</p>
-          <p className={'mt-1 text-xl font-extrabold tabular-nums '+(key==='sac'?'text-emerald-600 dark:text-emerald-300':'text-blue-600 dark:text-blue-300')}>{provisionARS(data.resumen.provisiones[key].diario)}</p>
-          <p className="text-xs text-slate-500">Por mes: {provisionARS(data.resumen.provisiones[key].mensual)}</p>
+          <p className="text-xs font-bold">{key==='sac'?'Aguinaldo (SAC)':'Cargas sociales (incl. ART)'} / día corrido</p>
+          <p className={'mt-1 text-xl font-extrabold tabular-nums '+(key==='sac'?'text-emerald-600 dark:text-emerald-300':'text-blue-600 dark:text-blue-300')}>{provisionARS(key==='sac'?data.resumen.provisiones[key].diario:patronalInclArt(data.resumen,'diario'))}</p>
+          <p className="text-xs text-slate-500">Por mes: {provisionARS(key==='sac'?data.resumen.provisiones[key].mensual:patronalInclArt(data.resumen,'mensual'))}</p>
         </div>)}
         <div className="rounded-xl border border-violet-500/30 bg-violet-500/[0.07] p-3">
           <p className="text-xs font-bold">Vacaciones · ahorro de caja / día corrido</p>

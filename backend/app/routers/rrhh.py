@@ -28,15 +28,15 @@ from app.models import (
     VacationCreate,
 )
 from app.repository import ExcelEmployeeRepository
-from app.labor_costs import configured_rates, validate_rates, employee_cost, eligible, provision_row, summarize
+from app.labor_costs import configured_rates, validate_rates, employee_cost, eligible, provision_row, summarize, vacation_october_cycle
 from app.schedule_templates import (
     DEFAULT_BRANCH_RULES,
     DEFAULT_LABOR_PARAMS,
     lookup_worker_template,
 )
 from app.state import RuntimeStateStore
-from app.vacation_entitlement import entitlement, calendar_balance, legal_balance, interval_days, is_vacation
-from app.payroll_calendar import configured_payment_rules, validate_payment_rules, branch_calendar, payroll_projection
+from app.vacation_entitlement import entitlement, calendar_balance, legal_balance, interval_days, is_vacation, reserve_status, parse_date
+from app.payroll_calendar import configured_payment_rules, validate_payment_rules, branch_calendar, payroll_projection, habitual_monthly
 from app.worker_profiles_seed import enrich_employee_with_pdf
 from app.sac_budget import monthly_sac_budget, validate_month_record
 
@@ -68,12 +68,15 @@ def get_all_employees() -> list[dict[str, Any]]:
     if hired:
         raw.extend(hired)
     with_overrides = store.apply_employee_overrides(raw)
+    from app.patronal_registry import load_profiles
+    patronal_profiles = load_profiles()
     enriched: list[dict[str, Any]] = []
     rates = configured_rates(store.data.get("labor_cost_rates"))
     payment_rules = configured_payment_rules(store.data.get("payment_calendar"))
     today = hoy_ar()
     for e in with_overrides:
         item = enrich_employee_with_pdf(e)
+        item["patronal_perfiles"] = patronal_profiles.get(item["id"], [])
         item.setdefault("situacion_registral", "Pendiente de confirmar")
         item["modalidad_contratacion"] = _profile_enum_value(
             "modalidad_contratacion", item.get("modalidad_contratacion") or "Sin registrar", CONTRACT_MODES
@@ -156,7 +159,9 @@ def get_all_employees() -> list[dict[str, Any]]:
         item["criterio_vacaciones_lct"] = vacation["criterio"]
         item["fecha_base_antiguedad"] = vacation["fecha_base_antiguedad"]
         item["fuente_antiguedad"] = vacation["fuente_antiguedad"]
-        item["costo_laboral"] = employee_cost(item, rates, today.year, today.month, payment_rules, _sac_history(item["id"]))
+        item["vacation_reserve_status"]=reserve_status(item,store.data.get("vacations",[]),today.year,today)
+        item["costo_laboral"] = employee_cost(item, rates, today.year, today.month, payment_rules, _sac_history(item["id"]),
+            vacation_cycle=vacation_october_cycle(today.year,today.month), vacation_records=store.data.get("vacations",[]), vacation_today=today)
         item["costo_laboral_mensual_ars"] = item["costo_laboral"]["costo_total_mensual"]
         enriched.append(item)
     return enriched
@@ -710,6 +715,34 @@ def update_employee(emp_id: str, payload: EmployeeUpdate):
     updates = payload.model_dump(exclude={"usuario", "rol"}, exclude_none=True)
     store.update_employee(emp_id, updates, payload.usuario, payload.rol)
     return get_employee(emp_id)
+
+
+@router.get("/employees/{emp_id}/patronal")
+def get_patronal_profile(emp_id: str):
+    from app.patronal import CONCEPTS
+    from app.patronal_registry import load_profiles
+    get_employee(emp_id)
+    return {"perfiles": load_profiles().get(emp_id, []),
+            "catalogo": [{"codigo": c, "concepto": label, "tipo": kind, "grupo": group}
+                         for c,label,kind,group in CONCEPTS]}
+
+
+@router.put("/employees/{emp_id}/patronal/{periodo}")
+def put_patronal_profile(emp_id: str, periodo: str, payload: dict[str, Any]):
+    from app.patronal_registry import save_manual
+    if payload.get("rol") == "Supervisor de Área":
+        raise HTTPException(403, "No puede editar datos salariales.")
+    get_employee(emp_id)
+    try:
+        profile=save_manual(emp_id, {**payload, "periodo": periodo}, payload.get("usuario"))
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from exc
+    store.log_audit(usuario=str(payload.get("usuario") or "Administrador"),
+                    rol=str(payload.get("rol") or "Gerente de Recursos Humanos"),
+                    modulo="Legajos / contribuciones patronales",
+                    accion="Actualizó perfil patronal individual",
+                    detalle=f"{emp_id} · vigencia {periodo}; conserva el histórico de recibos.")
+    return {"ok":True, "perfil":profile}
 
 
 @router.get("/settings/birthday-card")
@@ -1314,7 +1347,7 @@ def list_vacations(local: Optional[str] = None, anio: Optional[int] = Query(None
         projected = max(0, days-cal["dias_aprobados"]) if days is not None else None
         legal = max(0, days-assigned) if days is not None else None
         pay_plan = payroll_projection(e, year, hoy_ar().month, configured_payment_rules(store.data.get("payment_calendar")))
-        jornal, total, plus = calcular_plus_vacacional(pay_plan["promedio_mensual_ars"], days) if days is not None else (None, None, None)
+        jornal, total, plus = calcular_plus_vacacional(habitual_monthly(pay_plan), days) if days is not None else (None, None, None)
         saldos.append({
             "employee_id": e["id"], "nombre": e.get("nombre_oficial") or e["nombre"],
             "local": e["local"], "unidad_negocio": e["unidad_negocio"],
@@ -2514,6 +2547,7 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
         "unidad_negocio",
         "rol",
         "fecha_ingreso",
+        "fecha_antiguedad_reconocida",
         "fecha_reingreso_1",
         "fecha_reingreso_2",
         "mensual_ars",
@@ -2591,6 +2625,11 @@ def update_employee_full_profile(employee_id: str, payload: dict[str, Any]):
                                   and str(e.get("numero_legajo") or "").lstrip("0")==number for e in emps):
                     raise HTTPException(409,"El número de legajo ya existe en la razón social.")
                 updates[k]=number
+            elif k in ("fecha_ingreso", "fecha_antiguedad_reconocida"):
+                val = str(val or "").strip()
+                if val and (not parse_date(val) or len(val)!=10):
+                    raise HTTPException(400, "Fecha inválida. Usa AAAA-MM-DD.")
+                updates[k] = val
             elif k == "meses_ahorro_vacaciones":
                 if type(val) is not int or not 1<=val<=12:
                     raise HTTPException(400, "El plazo de ahorro vacacional debe ser un entero de 1 a 12 meses.")
@@ -2845,8 +2884,10 @@ def labor_provisions(
         right = entitlement(e, month.year)
         current = {**e, "dias_vacaciones_lct": right["dias_lct"],
                    "fecha_base_antiguedad": right["fecha_base_antiguedad"],
-                   "fuente_antiguedad": right["fuente_antiguedad"]}
-        rows.append(provision_row({**current, "costo_laboral": employee_cost(current, rates, month.year, month.month, payment_rules,_sac_history(current["id"]))}, month.year, month.month))
+                   "fuente_antiguedad": right["fuente_antiguedad"],
+                   "vacation_reserve_status":reserve_status(e,store.data.get("vacations",[]),month.year,hoy_ar())}
+        rows.append(provision_row({**current, "costo_laboral": employee_cost(current, rates, month.year, month.month, payment_rules,_sac_history(current["id"]),
+            vacation_cycle=vacation_october_cycle(month.year,month.month),vacation_records=store.data.get("vacations",[]),vacation_today=hoy_ar())}, month.year, month.month))
     if empleador_legal and empleador_legal != "Todas":
         if empleador_legal not in (*configured_rates(), "Sin identificar"):
             raise HTTPException(400, "Empleador legal inválido.")
@@ -2854,6 +2895,7 @@ def labor_provisions(
     from calendar import monthrange
     return {
         "mes": month.strftime("%Y-%m"), "dias_mes": monthrange(month.year, month.month)[1],
+        "vacation_cash_cycle":vacation_october_cycle(month.year,month.month),
         "payment_rules":payment_rules,
         "calendarios_pago":{b:branch_calendar(r,month.year,month.month) for b,r in payment_rules.items()},
         "rates": configured_rates(store.data.get("labor_cost_rates")),
@@ -2864,7 +2906,7 @@ def labor_provisions(
                            **summarize([r for r in rows if r["empleador_calculo"] == key])}
                           for key in list(configured_rates(store.data.get("labor_cost_rates"))) + [None]
                           if any(r["empleador_calculo"] == key for r in rows)],
-        "metodologia": "Proyección de caja según fechas semanales del mes y calendario de sucursal. SAC de ahorro sobre sueldo habitual (4 semanas o mensual fijo) más máximo extra mensual registrado, dividido por 12. Las otras vistas de SAC son comparativas. Patronal de caja sin desembolso previsto para personal identificado no registrado sin base de recibo; resto sobre remunerativo declarado, bruto sin desglose o sueldo habitual provisional. ART según información disponible. Plus sobre promedio anual distribuido por pagos programados. Liquidez vacacional separada: sueldo semanal / 7 (o mensual fijo / 30) por días de vacaciones, dividido por plazo de ahorro y días corridos del mes. Escenario total separado, no sumable. Validar conceptos no remunerativos, ART y F.931. El mes distribuye importes por días corridos; no reconstruye nómina ni ahorros reales.",
+        "metodologia": "Proyección de caja según fechas semanales del mes y calendario de sucursal. SAC de ahorro: 50% del mayor mes del semestre registrado o proyectado (ordinario y extras del mismo mes), dividido en 6 meses; proyección habitual sin quinto pago ficticio. Las otras vistas de SAC son comparativas. Patronal: perfiles individuales versionados de recibos cuando están disponibles; conceptos fijos una sola vez, bases por concepto y estimación separada sobre SAC/plus. Sin perfil detallado se mantiene una referencia de caja provisional y no una liquidación. ART según información disponible. Plus = (sueldo mensual habitual / 25 - sueldo mensual habitual / 30) × días de vacaciones; reserva mensual = plus / 12. Liquidez vacacional separada: sueldo semanal / 7 (o mensual fijo / 30) por días de vacaciones pendientes de pago confirmado, dividido por plazo de ahorro y días corridos del mes. Desde enero 2027, objetivo 1 de octubre del ciclo, primera ventana enero-septiembre; siguientes octubre-septiembre. No supone depósitos reales. Escenario total separado, no sumable. Validar conceptos no remunerativos, ART y F.931. El mes distribuye importes por días corridos; no reconstruye nómina ni ahorros reales.",
     }
 
 

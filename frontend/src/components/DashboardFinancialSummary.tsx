@@ -12,7 +12,7 @@ export function DashboardLaborBreakdown({data}:{data:KpiResponse}) {
   const fields:[string,keyof MonthlyCostBreakdown,string][]=[
     ['Sueldos previstos','bruto','#2563EB'],
     ['Aguinaldo (SAC)','provision_sac','#10B981'],
-    ['Cargas patronales','provision_cargas_sociales','#F59E0B'],
+    ['Cargas sociales (sin ART)','provision_cargas_sociales','#F59E0B'],
     ['ART informada','provision_art','#06B6D4'],
     ['Plus vacacional','provision_plus_vacacional','#8B5CF6'],
   ];
