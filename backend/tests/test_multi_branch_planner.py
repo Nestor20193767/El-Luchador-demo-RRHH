@@ -63,3 +63,32 @@ class MultiBranchPlannerTest(unittest.TestCase):
         with self.assertRaises(HTTPException):planner.preview_auto_batch(planner.AutoBatchRequest(items=self.items+self.items[:1]))
         bad=planner.AutoRequest(start=START,local="Entrada",minimos={"Producción":[1]*7})
         with self.assertRaises(HTTPException):planner.preview_auto_batch(planner.AutoBatchRequest(items=[bad]))
+
+    def test_aliases_consolidate_and_local_only(self):
+        self.emps.append({**employee("E2","Entrada","Carnicería","Misión"),"rol":"Cortador 4"})
+        self.emps.append({**employee("E3","Entrada","Cajeros","Misión"),"rol":"Cajera"})
+        self.state["planner_week_requirements"][START+"|Entrada"]={
+            "Carnicería":[3]*7, "Cortadores":[0]*7, "Cajeros":[0]*7, "Producción":[2]*7}
+        c=planner._auto_config(START,"Entrada")
+        self.assertEqual(c["areas"],["Cajas","Carnicería"])
+        self.assertEqual(c["minimos"]["Cajas"],[1]*7)
+        self.assertEqual(c["minimos"]["Carnicería"],[3]*7)
+        self.assertEqual(planner._auto_config(START,"Colectora")["areas"],["Producción"])
+        p=planner.AutoRequest(start=START,local="Entrada",minimos={"Carnicería":[3]*7,"Cortadores":[2]*7,"Cajeros":[1]*7})
+        self.assertEqual(planner._validated_minima(p,c)["Carnicería"],[3]*7)
+
+    def test_common_closed_day_keeps_independent_minima_and_confirmed_turn(self):
+        day=START
+        config={day:{"mode":"cerrado","desde":"","hasta":"","nota":""}}
+        items=[planner.AutoRequest(start=START,local=b,minimos={a:[n]*7},day_configs=config)
+               for b,a,n in (("Entrada","Cajas",2),("Colectora","Producción",3))]
+        p=planner.preview_auto_batch(planner.AutoBatchRequest(items=items))
+        for r in p["sucursales"]:
+            self.assertEqual(r["day_configs"][day]["mode"],"cerrado")
+            self.assertTrue(all(v[0]==0 for v in r["minimos"].values()))
+        self.assertEqual(p["sucursales"][0]["minimos"]["Producción"][1],3)
+        self.assertEqual(p["sucursales"][1]["minimos"]["Cajas"][1],2)
+        planner.apply_auto_batch(planner.AutoBatchApply(items=items,token=p["token"],revisar_riesgos=True,solo_configuracion=True))
+        self.assertEqual(self.state["planner_day_configs"][day+"|Entrada"]["mode"],"cerrado")
+        self.assertEqual(self.state["planner_day_configs"][day+"|Colectora"]["mode"],"cerrado")
+        self.assertTrue(self.state["planner_assignments"][day+"|E1"]["confirmado"])

@@ -14,6 +14,7 @@ from app.planner_engine import build_plan, monday, intervals, hhmm, transfer_imp
 from app.planner_day_config import saved_configs, merge_configs, with_configs, day_config, holiday_events, SOURCE, VERIFIED_THROUGH
 from app.auto_planner import weekly_proposal, aggregate
 from app.planner_roster import roster_snapshot
+from app.planner_areas import available_area_labels, branch_defaults, label_for, family
 from app.planner_availability import leave_by_worker
 from app.schedule_templates import lookup_worker_template
 from app.routers import rrhh
@@ -68,15 +69,13 @@ def get_week(start: str | None = None):
 
 
 _AUTO_LOCK = RLock()
-_ROLE_AREAS = ["Carniceros","Cortadores","Ayudantes","Cajeros"]
 
 
 def _available_areas(branch, rules, employees=None):
     """Only explicitly configured branch areas and actual local roster units."""
     employees=rrhh.get_all_employees() if employees is None else employees
     rule=rules[branch]
-    areas=set(rule.get("minimos_area",{}))
-    areas.update(rule.get("horarios_area",{}) or {})
+    areas=available_area_labels(rule)
     from app.planner_roster import norm
     from app.planner_engine import coverage_area
     for e in employees:
@@ -85,12 +84,8 @@ def _available_areas(branch, rules, employees=None):
         unit=str(e.get("unidad_negocio") or "").strip()
         if not unit or any(x in norm(unit) for x in ("sin registrar","sin asignar","por confirmar","sin definir","pendiente")):
             continue
-        if not any(norm(unit)==norm(a) for a in areas) and not coverage_area(unit,e.get("rol",""),{a:1 for a in areas},rrhh._match_area_rule):
-            areas.add(unit)
-        # Specific role options are available only if a local record has that role.
-        for role in _ROLE_AREAS:
-            if coverage_area(unit,e.get("rol",""),{role:1},lambda *_:False):
-                areas.add(role)
+        if not any(family(unit)==family(a) for a in areas) and not coverage_area(unit,e.get("rol",""),{a:1 for a in areas},rrhh._match_area_rule):
+            areas.add(label_for(unit, areas))
     return sorted(areas)
 
 
@@ -105,12 +100,15 @@ def _auto_config(start, local, state=None, rules=None, employees=None):
     existing=(state.get("planner_week_requirements") or {}).get(f"{dates[0].isoformat()}|{local}",{})
     # Keep deliberately configured nonzero requirements, but never bring back
     # legacy zero rows from the global area catalog of another branch.
-    allowed=sorted(set(allowed)|{a for a,v in existing.items() if isinstance(v,list) and any(v)})
+    # Old nonzero aliases are folded into the local area. Do not resurrect
+    # areas imported from another branch unless configured or in its roster.
+    allowed=sorted(set(allowed))
+    habitual=branch_defaults(rules[local])
     roster=[r for r in roster_snapshot(employees,rules,state).values() if r["local"]==local]
     return {"roster":roster,"start":dates[0].isoformat(),"dates":[d.isoformat() for d in dates],"local":local,
             "razon_social":rules[local].get("razon_social"),"areas":allowed,
             "minimos":{a:[minimums_for_day(rules,state,local,d).get(a,0) for d in dates] for a in allowed},
-            "habituales":{a:[rules[local].get("minimos_area",{}).get(a,0)]*7 for a in allowed},
+            "habituales":{a:[habitual.get(a,0)]*7 for a in allowed},
             "personal":sum(r["estado"]=="habilitado" for r in roster),
             "semanal_guardado":bool(existing),
             "day_configs":saved_configs(state,local,dates),
@@ -167,6 +165,52 @@ def review_roster(payload:RosterReview):
         return {"ok":True,"cantidad":len(selected)}
 
 
+class BulkRosterEnable(BaseModel):
+    locales: list[str] = Field(min_length=1,max_length=100)
+    fingerprints: dict[str,str]
+    usuario: str = "Administrador"
+
+
+@router.post("/auto/roster/enable-all")
+def enable_all_roster(payload:BulkRosterEnable):
+    """Confirm all pending identities in the explicitly selected branches.
+    Blocked, previously excluded and already confirmed workers are untouched.
+    """
+    from app.database import save_sql_state
+    with _AUTO_LOCK:
+        state=rrhh.store.data
+        rules=rrhh.get_branch_rules_settings()
+        locales=set(payload.locales)
+        if len(locales)!=len(payload.locales) or not locales.issubset(rules):
+            raise HTTPException(400,"Selecciona sucursales válidas, sin repetir.")
+        employees=rrhh.get_all_employees()
+        roster=roster_snapshot(employees,rules,state)
+        pending={eid:r["fingerprint"] for eid,r in roster.items()
+                 if r["local"] in locales and r["estado"]=="pendiente"}
+        # The confirmation must cover precisely the pending people displayed.
+        # Never silently include a new identity or overwrite an exclusion.
+        if pending!=payload.fingerprints:
+            raise HTTPException(409,"Cambió el padrón. Recarga la página y revisa los trabajadores antes de habilitar.")
+        if pending:
+            decisions=dict(state.get("planner_roster_decisions") or {})
+            motivo="Habilitación masiva de trabajadores pendientes desde el planificador"
+            for eid,fp in pending.items():
+                decisions[eid]={"action":"confirmar","motivo":motivo,"fingerprint":fp,"usuario":payload.usuario}
+            candidate={**state,"planner_roster_decisions":decisions}
+            try:save_sql_state(candidate,strict=True)
+            except Exception as exc:raise HTTPException(503,"No se habilitó ningún trabajador: error al guardar el padrón.") from exc
+            state.update(candidate)
+            rrhh.store.add_audit(usuario=payload.usuario,rol="Administrador General",
+                accion="Habilitó trabajadores del padrón operativo",
+                entidad="Planificación horaria",
+                detalle=f"{', '.join(sorted(locales))} · {len(pending)} trabajadores habilitados")
+        updated=roster_snapshot(employees,rules,state)
+        return {"ok":True,"cantidad":len(pending),"sucursales":{
+            local:{"roster":[r for r in updated.values() if r["local"]==local],
+                   "personal":sum(r["local"]==local and r["estado"]=="habilitado" for r in updated.values())}
+            for local in sorted(locales)}}
+
+
 class AutoRequest(BaseModel):
     start: str
     local: str
@@ -184,13 +228,15 @@ class AutoApply(AutoRequest):
 
 
 def _validated_minima(payload, config):
-    if set(payload.minimos) - set(config["areas"]):
-        raise HTTPException(400,"Hay áreas no reconocidas en los mínimos.")
-    minima={a:list(payload.minimos.get(a,config["minimos"][a])) for a in config["areas"]}
-    if any(len(v)!=7 or any(type(n) is not int or n<0 or n>100 for n in v) for v in minima.values()):
+    if any(len(v)!=7 or any(type(n) is not int or n<0 or n>100 for n in v) for v in payload.minimos.values()):
         raise HTTPException(400,"Cada área debe tener siete mínimos enteros entre 0 y 100.")
-    # Avoid aliases of the same unit creating an additional minimum by default.
-    return minima
+    grouped={}
+    for area,values in payload.minimos.items():
+        label=label_for(area,config["areas"])
+        if label not in config["areas"]:
+            raise HTTPException(400,"Hay áreas no reconocidas en los mínimos.")
+        grouped[label]=[max(a,b) for a,b in zip(grouped.get(label,[0]*7),values)]
+    return {a:grouped.get(a,list(config["minimos"][a])) for a in config["areas"]}
 
 
 def _prepare_auto_config(payload,state,rules,employees):

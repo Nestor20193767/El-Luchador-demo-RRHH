@@ -14,6 +14,7 @@ import {
   Menu,
   Search,
   Settings,
+  Scale,
   TrendingUp,
   Umbrella,
   UserPlus,
@@ -41,6 +42,7 @@ const NAV_GROUPS: {
       { id: 'requests', label: 'Solicitudes', icon: Inbox },
       { id: 'vacations', label: 'Vacaciones y ausentismo', icon: Umbrella },
       { id: 'payroll', label: 'Salarios & Anticipos', icon: CreditCard },
+      { id: 'legal', label: 'Gestión legal', icon: Scale },
     ],
   },
   {

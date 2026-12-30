@@ -16,6 +16,7 @@ const MonitorPage = lazy(() => import('./pages/MonitorPage').then((m) => ({ defa
 const AlertsPage = lazy(() => import('./pages/OperationsPages').then((m) => ({ default: m.AlertsPage })));
 const AuditPage = lazy(() => import('./pages/OperationsPages').then((m) => ({ default: m.AuditPage })));
 const ProductivityPage = lazy(() => import('./pages/OperationsPages').then((m) => ({ default: m.ProductivityPage })));
+const LegalCasesPage = lazy(() => import('./pages/LegalCasesPage').then((m) => ({ default: m.LegalCasesPage })));
 const PayrollPage = lazy(() => import('./pages/PayrollPage').then((m) => ({ default: m.PayrollPage })));
 const RequestsInboxPage = lazy(() => import('./pages/RequestsInboxPage').then((m) => ({ default: m.RequestsInboxPage })));
 const SchedulePage = lazy(() => import('./pages/SchedulePage').then((m) => ({ default: m.SchedulePage })));
@@ -256,6 +257,7 @@ export default function App() {
         {activeModule === 'payroll' && (
           <PayrollPage filters={filters} onNavigate={setActiveModule} />
         )}
+        {activeModule === 'legal' && <LegalCasesPage filters={filters} anonymize={anonymize} />}
         {activeModule === 'productivity' && <ProductivityPage filters={filters} />}
         {activeModule === 'alerts' && (
           <AlertsPage filters={filters} employees={employees} onAlertsChanged={refreshAlerts} />

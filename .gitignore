@@ -42,3 +42,6 @@ backend/data/horarios_exports/
 
 # Datos salariales privados (no versionar)
 patronal_recibos_privados*.json
+
+# Expedientes legales locales: documentos privados, nunca versionar
+backend/data/legal_uploads/

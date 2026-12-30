@@ -3,6 +3,7 @@ import {AlertTriangle,CalendarDays,ChevronLeft,ChevronRight,Download,Play,Slider
 import {toast} from 'sonner';
 import {api} from '../lib/api';
 import {MultiBranchPlanner} from './MultiBranchPlanner';
+import {BulkRosterEnable} from './BulkRosterEnable';
 import {PlannerRiskOverview} from './PlannerRiskOverview';
 import type {AutoPlannerConfig,AutoPlannerInput,AutoPlannerResult,PlanShift,DailyCoverage,DayConfig,DayMode,OfficialHoliday} from '../types/planner';
 import type {GlobalFilters} from '../types/rrhh';
@@ -45,6 +46,17 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
       setCfg(await api.getAutoPlannerConfig(start,local));invalidate();onApplied();
     }catch(e:any){setError(e.message);}
     finally{setBusy(false);}
+  };
+  const enableAll=async(payload:Parameters<typeof api.enableAllPlannerRoster>[0])=>{
+    setBusy(true);setError('');
+    try{
+      const r=await api.enableAllPlannerRoster(payload);
+      invalidate();
+      setCfg(old=>old?{...old,...r.sucursales[old.local]}:old);
+      setRosterIds([]);setRosterReason('');
+      toast.success(`${r.cantidad} trabajadores habilitados para generar horarios.`);
+      onApplied();
+    }catch(e:any){setError(e.message)}finally{setBusy(false)}
   };
   const [includePending,setIncludePending]=useState(true);
   const [result,setResult]=useState<AutoPlannerResult|null>(null);
@@ -151,6 +163,7 @@ export function AutomaticPlanner({start,onStart,filters,branches,onApplied}:{
       {error&&<p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>}
       {local&&!cfg&&!error&&<p className="text-sm text-slate-500">Cargando dotación...</p>}
       {cfg&&<>
+        <BulkRosterEnable configs={[cfg]} busy={busy} onEnable={enableAll}/>
         <details className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-3" open={(cfg.roster||[]).some(r=>r.estado==='pendiente'||r.estado==='bloqueado')||undefined}>
           <summary className="cursor-pointer text-sm font-bold">Padrón operativo · {cfg.personal} habilitados · {(cfg.roster||[]).filter(r=>r.estado==='pendiente').length} por confirmar · {(cfg.roster||[]).filter(r=>r.estado==='bloqueado'||r.estado==='excluido').length} fuera de propuestas</summary>
           <p className="text-xs text-slate-500">Coteja los nombres e IDs con Cristian. Confirma solo trabajadores reales de esta sucursal. Excluir no elimina el legajo ni sus datos históricos; los registros bloqueados requieren corrección en Legajos Digitales.</p>

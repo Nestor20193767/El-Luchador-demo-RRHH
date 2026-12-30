@@ -12,6 +12,7 @@ from app.vacation_entitlement import is_vacation, parse_date
 from app.planner_roster import roster_snapshot
 from app.planner_availability import leave_by_worker, overtime_for_shifts, covers, work_ranges
 from app.planner_day_config import day_config, configured_window, clip_ranges, calendar_metadata, holiday_events
+from app.planner_areas import family, label_for, merged_minima, branch_defaults
 
 RANGE = re.compile(r"(\d{1,2}):(\d{2})\s*[-–—]\s*(\d{1,2}):(\d{2})")
 
@@ -55,7 +56,8 @@ def shift_kind(label: str, ranges: list[list[int]]) -> str:
 
 def opening_window(rule: dict, day: date, area: str) -> tuple[int, int]:
     """Configured minimum applies during operating hours, not closed hours."""
-    area_rule = (rule.get("horarios_area") or {}).get(area) or {}
+    area_rules = rule.get("horarios_area") or {}
+    area_rule = area_rules.get(area) or next((v for k,v in area_rules.items() if family(k)==family(area)), {})
     if day.weekday() == 6:
         a = area_rule.get("domingo_inicio", rule.get("domingo_inicio", "07:30"))
         b = area_rule.get("domingo_fin", rule.get("domingo_fin", "13:30"))
@@ -75,11 +77,19 @@ def operating_window(rules,state,branch,day,area):
 
 
 def minimums_for_day(rules, state, branch, day):
-    defaults = dict((rules.get(branch) or {}).get("minimos_area") or {})
+    rule = rules.get(branch) or {}
+    defaults = branch_defaults(rule)
     weekly = (state.get("planner_week_requirements") or {}).get(f"{monday(day).isoformat()}|{branch}", {})
-    for area, values in weekly.items():
-        if isinstance(values, list) and len(values) == 7:
-            defaults[area] = int(values[day.weekday()])
+    saved = {area:int(values[day.weekday()]) for area,values in weekly.items()
+             if isinstance(values,list) and len(values)==7}
+    # Old generated alias rows often held zero even when the canonical area
+    # had a real minimum. An explicit canonical override (including zero)
+    # wins over an absent alias; conflicting duplicates never add together.
+    for area,value in list(saved.items()):
+        label = label_for(area, defaults)
+        if value == 0 and label in defaults and area != label and label not in saved:
+            saved.pop(area)
+    defaults.update(merged_minima(saved, defaults))
     # Administración y Dirección no genera avisos de déficit operativo de personal
     for area in list(defaults.keys()):
         if "administracion" in _normalized(area):
@@ -94,10 +104,16 @@ def _normalized(value):
 
 
 def coverage_area(unit, role, requirements, area_matches):
-    """Choose exactly one requirement area. Specific role overrides broad unit."""
+    """Choose one operational area, preferring the employee's registered unit."""
     u,r = _normalized(unit),_normalized(role)
     if not u or any(x in u for x in ("sin registrar","sin asignar","por confirmar","sin definir","pendiente")):
         return None
+    # Group the known operational synonyms before role matching, so a cutter
+    # belongs to the meat department and a cashier to the cash department.
+    equivalent = [a for a in requirements if family(a)==family(unit) and family(a) in ("carniceria","cajas")]
+    if equivalent:
+        preferred = label_for(unit, equivalent)
+        return next((a for a in equivalent if a==preferred), equivalent[0])
     aliases = {
         "carniceros": ("carnicero","carnicera"), "cortadores": ("cortador","cortadora"),
         "ayudantes": ("ayudante",), "cajeros": ("cajero","cajera"),

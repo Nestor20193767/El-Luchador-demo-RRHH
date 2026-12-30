@@ -3,6 +3,7 @@ import {CalendarDays,ChevronLeft,ChevronRight,Play,ChevronDown} from 'lucide-rea
 import {toast} from 'sonner';
 import {api} from '../lib/api';
 import {PlannerRiskOverview} from './PlannerRiskOverview';
+import {BulkRosterEnable} from './BulkRosterEnable';
 import type {AutoPlannerConfig,AutoPlannerInput,AutoBatchResult,AutoPlannerResult,DayConfig,DayMode} from '../types/planner';
 import {Badge,Button,Card,Input,Select} from './ui/primitives';
 import {hour,mondayISO} from './PlannerCoverage';
@@ -31,19 +32,33 @@ export function MultiBranchPlanner({start,onStart,choices,onSelect,onApplied}:{s
     const value=Number(raw);if(!Number.isInteger(value)||value<0||value>100)return;
     invalidate();setDrafts(all=>all.map(d=>d.cfg.local!==branch?d:{...d,input:{...d.input,minimos:{...d.input.minimos,[area]:d.input.minimos[area].map((v,idx)=>idx===i?value:v)}}}));
   };
-  const changeDay=(branch:string,fecha:string,idx:number,patch:Partial<DayConfig>)=>{
-    invalidate();setDrafts(all=>all.map(d=>{
-      if(d.cfg.local!==branch)return d;
+  const changeDay=(fecha:string,idx:number,patch:Partial<DayConfig>)=>{
+    invalidate();setDrafts(all=>{
+      // One operating decision is applied to every selected branch, while
+      // the minimum matrix remains independent and saved notes are retained.
+      const current=all.map(d=>d.input.day_configs?.[fecha]??defaultDay);
+      const sameHours=current.every(c=>c.mode==='medio_dia'&&c.desde===current[0]?.desde&&c.hasta===current[0]?.hasta);
+      return all.map(d=>{
       const previous=d.input.day_configs?.[fecha]??defaultDay;
       const next={...previous,...patch};
-      if(patch.mode==='medio_dia'){next.desde=previous.desde||'07:30';next.hasta=previous.hasta||'13:30'}
+      if(patch.mode==='medio_dia'){next.desde=sameHours?current[0].desde:'07:30';next.hasta=sameHours?current[0].hasta:'13:30'}
       else if(patch.mode){next.desde='';next.hasta=''}
       const minima=previous.mode!==next.mode?Object.fromEntries(Object.entries(d.input.minimos).map(([a,vals])=>{
         const base=d.cfg.habituales[a]?.[idx]??0;
         return [a,vals.map((v,i)=>i!==idx?v:next.mode==='cerrado'?0:next.mode==='alta_demanda'&&base>0?Math.min(100,base+1):base)];
       })):d.input.minimos;
       return {...d,input:{...d.input,minimos:minima,day_configs:{...d.input.day_configs,[fecha]:next}}};
-    }));
+    })});
+  };
+  const enableAll=async(payload:Parameters<typeof api.enableAllPlannerRoster>[0])=>{
+    setBusy(true);setError('');
+    try{
+      const r=await api.enableAllPlannerRoster(payload);
+      invalidate();
+      setDrafts(old=>old.map(d=>({...d,cfg:{...d.cfg,...r.sucursales[d.cfg.local]}})));
+      toast.success(`${r.cantidad} trabajadores habilitados para generar horarios.`);
+      onApplied();
+    }catch(e:any){setError(e.message)}finally{setBusy(false)}
   };
   const inputs=()=>drafts.map(d=>({...d.input,incluir_pendientes:pending}));
   const generate=async()=>{invalidate();const n=generation.current;setBusy(true);setError('');
@@ -57,15 +72,33 @@ export function MultiBranchPlanner({start,onStart,choices,onSelect,onApplied}:{s
     <Card className="p-4 space-y-4">
       <h2 className="flex items-center gap-2 font-bold text-lg"><CalendarDays size={19}/> Generar planificación semanal · multisucursal</h2>
       <div className="flex flex-wrap items-center gap-2"><Select value="Todas" disabled={busy} className="w-56" onChange={e=>onSelect(e.target.value)}><option value="Todas">Todas las sucursales</option>{choices.map(([b,r])=><option value={b} key={b}>{b} · {r.razon_social}</option>)}</Select><Button size="sm" variant="outline" disabled={busy} onClick={()=>move(-7)}><ChevronLeft size={16}/></Button><Input type="date" className="w-40" value={start} disabled={busy} onChange={e=>e.target.value&&onStart(mondayISO(e.target.value))}/><Button size="sm" variant="outline" disabled={busy} onClick={()=>move(7)}><ChevronRight size={16}/></Button><Badge variant="outline">{choices.length} sucursales · {drafts.reduce((n,d)=>n+d.cfg.personal,0)} habilitados</Badge></div>
-      <p className="text-xs text-slate-500">Área y mínimos independientes por sucursal. Solo personal habilitado en el padrón; no asigna trabajadores a otras sucursales ni modifica traslados confirmados.</p>
+      <p className="text-xs text-slate-500">Configurá el calendario una sola vez para las sucursales seleccionadas. Los mínimos por área y los horarios de cada trabajador permanecen independientes.</p>
+      {drafts.length>0&&<div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+        <div className="flex flex-wrap justify-between items-center gap-2"><h3 className="font-semibold text-sm">Calendario operativo común</h3><Badge variant="outline">{drafts.length} sucursales</Badge></div>
+        <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2">{drafts[0].cfg.dates.map((d,i)=>{
+          const all=drafts.map(x=>x.input.day_configs?.[d]??defaultDay);
+          const c=all[0];
+          const mixed=all.some(x=>x.mode!==c.mode||x.desde!==c.desde||x.hasta!==c.hasta);
+          const locked=busy||d<drafts[0].cfg.hoy;
+          return <div key={d} className={'rounded-lg border p-2 text-xs '+(mixed?'border-amber-500/40':c.mode==='cerrado'?'border-rose-500/40':'dark:border-slate-700')}>
+            <b>{days[i]} {dateLabel(d)}</b>{drafts[0].cfg.feriados[d]?.map(f=><div key={f.nombre} className="text-violet-500">{f.nombre}</div>)}
+            <Select aria-label={'Calendario común '+d} value={mixed?'':c.mode} disabled={locked} className="mt-1 w-full text-xs" onChange={e=>changeDay(d,i,{mode:e.target.value as DayMode})}>
+              {mixed&&<option value="" disabled>Distinto por sucursal</option>}<option value="normal">Habitual</option><option value="medio_dia">Especial</option><option value="alta_demanda">Alta demanda</option><option value="cerrado">Cerrado</option>
+            </Select>
+            {!mixed&&c.mode==='medio_dia'&&<div className="mt-2 grid gap-1"><Input aria-label={'Apertura '+d} type="time" disabled={locked} value={c.desde} onChange={e=>changeDay(d,i,{desde:e.target.value})}/><Input aria-label={'Cierre '+d} type="time" disabled={locked} value={c.hasta} onChange={e=>changeDay(d,i,{hasta:e.target.value})}/></div>}
+            {mixed&&<p className="mt-1 text-amber-500">{locked?'Configuración histórica distinta.':'Elegí un modo para unificar.'}</p>}
+          </div>
+        })}</div>
+        <p className="text-xs text-slate-500">Los cambios se aplican a todas las sucursales de esta lista. Los días pasados y los horarios confirmados se conservan.</p>
+      </div>}
+      <BulkRosterEnable configs={drafts.map(d=>d.cfg)} busy={busy} onEnable={enableAll}/>
       {error&&<p className="text-sm text-rose-500">{error}</p>}
       {!drafts.length&&busy&&<p className="text-xs text-slate-500">Cargando mínimos y padrón…</p>}
       {drafts.map(({cfg,input})=><details open key={cfg.local} className="rounded-xl border border-slate-200 dark:border-slate-800">
         <summary className="flex flex-wrap gap-2 items-center cursor-pointer list-none p-3"><ChevronDown size={16}/><b>{cfg.local}</b><Badge variant="outline">{cfg.razon_social}</Badge><span className="text-xs text-slate-500">{cfg.personal} habilitados · {cfg.areas.length} áreas · {cfg.roster?.filter(r=>r.estado!=='habilitado').length??0} no habilitados</span></summary>
         <div className="p-3 border-t dark:border-slate-800 space-y-3">
-          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2">{cfg.dates.map((d,i)=>{const c=input.day_configs?.[d]??defaultDay;return <div key={d} className="rounded-lg border dark:border-slate-700 p-2 text-xs"><b>{days[i]} {dateLabel(d)}</b>{cfg.feriados[d]?.map(f=><div key={f.nombre} className="text-violet-500">{f.nombre}</div>)}<Select value={c.mode} disabled={busy||d<cfg.hoy} className="mt-1 w-full text-xs" onChange={e=>changeDay(cfg.local,d,i,{mode:e.target.value as DayMode})}><option value="normal">Habitual</option><option value="medio_dia">Especial</option><option value="alta_demanda">Alta demanda</option><option value="cerrado">Cerrado</option></Select>{c.mode==='medio_dia'&&<div className="mt-2 grid gap-1"><Input type="time" disabled={busy||d<cfg.hoy} value={c.desde} onChange={e=>changeDay(cfg.local,d,i,{desde:e.target.value})}/><Input type="time" disabled={busy||d<cfg.hoy} value={c.hasta} onChange={e=>changeDay(cfg.local,d,i,{hasta:e.target.value})}/></div>}</div>})}</div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-xs"><thead><tr className="text-slate-500"><th className="text-left p-2">Área / mínimo habitual</th>{cfg.dates.map((d,i)=><th key={d}>{days[i]} {dateLabel(d)}</th>)}</tr></thead><tbody>{cfg.areas.map(a=><tr key={a} className="border-t dark:border-slate-800"><td className="p-2 font-medium">{a} <span className="text-slate-500">· {cfg.habituales[a]?.[0]??0}</span></td>{cfg.dates.map((d,i)=><td className="p-1 text-center" key={d}><Input aria-label={cfg.local+' '+a+' '+d} type="number" min="0" max="100" className="w-14 mx-auto text-center" disabled={busy||d<cfg.hoy||input.day_configs?.[d]?.mode==='cerrado'} value={String(input.minimos[a]?.[i]??0)} onChange={e=>edit(cfg.local,a,i,e.target.value)}/></td>)}</tr>)}</tbody></table></div>
-          <details className="text-xs"><summary className="cursor-pointer text-slate-500">Revisar padrón y áreas (para corregir, seleccioná esta sucursal)</summary>{cfg.roster?.map(r=><div key={r.employee_id} className="flex justify-between gap-2 py-1"><span>{r.nombre} · {r.area}</span><Badge variant={r.estado==='habilitado'?'success':'warning'}>{r.estado}</Badge></div>)}</details>
+          <div className="overflow-x-auto"><table className="w-full min-w-[650px] text-xs"><thead><tr className="text-slate-500"><th className="text-left p-2">Área / mínimo habitual</th>{cfg.dates.map((d,i)=><th key={d}>{days[i]} {dateLabel(d)}{input.day_configs?.[d]?.mode==='cerrado'&&<div className="text-rose-500">Cerrado</div>}</th>)}</tr></thead><tbody>{cfg.areas.map(a=><tr key={a} className="border-t dark:border-slate-800"><td className="p-2 font-medium">{a} <span className="text-slate-500">· {cfg.habituales[a]?.[0]??0}</span></td>{cfg.dates.map((d,i)=><td className="p-1 text-center" key={d}><Input aria-label={cfg.local+' '+a+' '+d} type="number" min="0" max="100" className="w-14 mx-auto text-center" disabled={busy||d<cfg.hoy||input.day_configs?.[d]?.mode==='cerrado'} value={String(input.minimos[a]?.[i]??0)} onChange={e=>edit(cfg.local,a,i,e.target.value)}/></td>)}</tr>)}</tbody></table></div>
+          <details className="text-xs"><summary className="cursor-pointer text-slate-500">Revisar padrón y áreas (para corregir, seleccioná esta sucursal)</summary>{cfg.roster?.map(r=><div key={r.employee_id} className="flex justify-between gap-2 py-1"><span>{r.nombre} · {r.area}</span><Badge variant={r.estado==='habilitado'?'success':'warning'}>{r.estado}</Badge><span className="text-slate-500">{r.motivo}</span></div>)}</details>
         </div>
       </details>)}
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={pending} disabled={busy} onChange={e=>{setPending(e.target.checked);invalidate()}}/> Reservar disponibilidad para vacaciones y licencias pendientes</label>

@@ -352,6 +352,7 @@ export type ModuleId =
   | 'requests'
   | 'vacations'
   | 'payroll'
+  | 'legal'
   | 'productivity'
   | 'alerts'
   | 'audit'

@@ -67,7 +67,7 @@ class AutomaticPlannerTests(unittest.TestCase):
         self.assertEqual(minimums_for_day(RULES,saved,"A",DAYS[-1]+timedelta(days=1))[AREA],1)
     def test_role_not_counted_twice(self):
         req={"Carnicería":2,"Cortadores":1}
-        self.assertEqual(coverage_area("Carnicería","Cortador",req,MATCH),"Cortadores")
+        self.assertEqual(coverage_area("Carnicería","Cortador",req,MATCH),"Carnicería")
         self.assertEqual(coverage_area("Carnicería","Cortador",{"Carnicería":2,"Cortadores":0},MATCH),"Carnicería")
         self.assertIsNone(coverage_area("","Cortador",req,MATCH))
     def test_past_and_adjacent_protected(self):

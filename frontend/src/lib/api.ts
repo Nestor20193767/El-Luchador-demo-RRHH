@@ -1,3 +1,4 @@
+import type { LegalCase, LegalDetail, LegalCaseInput } from "../types/legal";
 import type { LegajoQuality } from '../types/legajoQuality';
 import type { SacBudgetResponse, SacMonthInput } from '../types/sacBudget';
 import type { TrackingResponse, CaptureTargetInput, RegisterMovementInput, TrackingConcept } from '../types/provisionTracking';
@@ -22,6 +23,11 @@ import type {
 } from '../types/rrhh';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
+// Vite's local /api proxy avoids a cross-site request from localhost:5173
+// when the development API base is explicitly 127.0.0.1:8000.
+const LEGAL_API_BASE = import.meta.env.DEV && ['localhost','127.0.0.1','[::1]'].includes(window.location.hostname) ? '' : API_BASE;
+const apiBaseFor = (path:string) => path.startsWith('/api/v1/legal/') ? LEGAL_API_BASE : API_BASE;
+
 
 function buildQuery(params: Record<string, string | number | undefined>) {
   const qs = new URLSearchParams();
@@ -35,7 +41,7 @@ function buildQuery(params: Record<string, string | number | undefined>) {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(`${apiBaseFor(path)}${path}`, {
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
   });
@@ -52,6 +58,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getLegalCases: (f:Partial<GlobalFilters>) => request<{items:LegalCase[]}>(`/api/v1/legal/cases${buildQuery({razon_social:f.razon_social,local:f.local})}`),
+  getLegalCase: (id:string) => request<LegalDetail>(`/api/v1/legal/cases/${encodeURIComponent(id)}`),
+  saveLegalCase: (payload:LegalCaseInput,id?:string) => request<LegalDetail>(`/api/v1/legal/cases${id?'/'+encodeURIComponent(id):''}`,{method:id?'PUT':'POST',body:JSON.stringify(payload)}),
+  addLegalEvent: (id:string,payload:{tipo:string;fecha:string;detalle:string}) =>
+    request<{id:string}>(`/api/v1/legal/cases/${encodeURIComponent(id)}/events`,{method:'POST',body:JSON.stringify(payload)}),
+  uploadLegalAttachment: async (id:string,event:string,file:File) => {
+    const data=new FormData();data.append('file',file);
+    const res=await fetch(`${LEGAL_API_BASE}/api/v1/legal/cases/${encodeURIComponent(id)}/events/${encodeURIComponent(event)}/attachments`,{method:'POST',body:data});
+    if(!res.ok){const j=await res.json().catch(()=>null);throw new Error(j?.detail||'No se pudo guardar el adjunto.');}
+    return res.json();
+  },
+  downloadLegalAttachment: async (id:string,doc:string,name:string) => {
+    const res=await fetch(`${LEGAL_API_BASE}/api/v1/legal/cases/${encodeURIComponent(id)}/attachments/${encodeURIComponent(doc)}`);
+    if(!res.ok)throw new Error('No se pudo descargar este adjunto.');
+    const url=URL.createObjectURL(await res.blob());const a=document.createElement('a');
+    a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  },
+  addLegalTask: (id:string,payload:{tarea:string;fecha_limite:string}) => request<{ok:boolean}>(`/api/v1/legal/cases/${encodeURIComponent(id)}/tasks`,{method:'POST',body:JSON.stringify(payload)}),
+  setLegalTask: (id:string,task:string,completada:boolean) => request<{ok:boolean}>(`/api/v1/legal/cases/${encodeURIComponent(id)}/tasks/${encodeURIComponent(task)}`,{method:'PUT',body:JSON.stringify({completada})}),
+  addLegalMovement: (id:string,payload:{tipo:string;fecha:string;importe_ars:string;nota:string}) => request<{ok:boolean}>(`/api/v1/legal/cases/${encodeURIComponent(id)}/movements`,{method:'POST',body:JSON.stringify(payload)}),
+  reverseLegalMovement: (id:string,movement:string,motivo:string) => request<{ok:boolean}>(`/api/v1/legal/cases/${encodeURIComponent(id)}/movements/${encodeURIComponent(movement)}/reverse`,{method:'POST',body:JSON.stringify({motivo})}),
   getPatronalProfiles: (id:string) => request<PatronalProfilesResponse>(`/api/v1/employees/${encodeURIComponent(id)}/patronal`),
   savePatronalProfile: (id:string,period:string,payload:Record<string,unknown>) =>
     request<{ok:boolean;perfil:PatronalProfile}>(`/api/v1/employees/${encodeURIComponent(id)}/patronal/${encodeURIComponent(period)}`,{method:'PUT',body:JSON.stringify(payload)}),
@@ -70,6 +97,8 @@ export const api = {
     request<{ok:boolean;cantidad:number;sucursales:number}>('/api/v1/planner/auto/batch/apply',{method:'POST',body:JSON.stringify(payload)}),
   getAutoPlannerConfig: (start:string,local:string) => request<AutoPlannerConfig>(`/api/v1/planner/auto/config${buildQuery({start,local})}`),
   reviewPlannerRoster: (payload:{local:string;employee_ids:string[];action:'confirmar'|'excluir'|'restablecer';motivo:string;fingerprints:Record<string,string>}) => request<{ok:boolean;cantidad:number}>('/api/v1/planner/auto/roster',{method:'POST',body:JSON.stringify(payload)}),
+  enableAllPlannerRoster: (payload:{locales:string[];fingerprints:Record<string,string>}) =>
+    request<{ok:boolean;cantidad:number;sucursales:Record<string,{roster:NonNullable<AutoPlannerConfig['roster']>;personal:number}>}>('/api/v1/planner/auto/roster/enable-all',{method:'POST',body:JSON.stringify(payload)}),
   previewAutoPlanner: (payload:AutoPlannerInput) => request<AutoPlannerResult>('/api/v1/planner/auto/preview',{method:'POST',body:JSON.stringify(payload)}),
   applyAutoPlanner: (payload:AutoPlannerInput & {token:string;confirmar:boolean;revisar_riesgos:boolean}) =>
     request<{ok:boolean;cantidad:number}>('/api/v1/planner/auto/apply',{method:'POST',body:JSON.stringify(payload)}),
