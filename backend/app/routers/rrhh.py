@@ -714,26 +714,111 @@ def update_employee(emp_id: str, payload: EmployeeUpdate):
 
 @router.get("/settings/birthday-card")
 def get_birthday_card():
-    return {"card":store.data.get("birthday_card"),"envio_automatico":False}
+    import base64
+    from app.storage import is_azure_blob_enabled, read_document_bytes
+
+    meta = store.data.get("birthday_card")
+    if not isinstance(meta, dict):
+        return {"card": None, "envio_automatico": False, "storage": "azure_blob" if is_azure_blob_enabled() else "local"}
+    mime = meta.get("mime")
+    blob_path = meta.get("blob_path")
+    if blob_path and mime:
+        try:
+            raw = read_document_bytes(blob_path)
+        except Exception:
+            raw = None
+        if raw:
+            return {
+                "card": {
+                    "mime": mime,
+                    "image": base64.b64encode(raw).decode("ascii"),
+                    "blob_path": blob_path,
+                    "storage": meta.get("storage") or ("azure_blob" if is_azure_blob_enabled() else "local"),
+                    "size_bytes": len(raw),
+                },
+                "envio_automatico": False,
+                "storage": meta.get("storage") or ("azure_blob" if is_azure_blob_enabled() else "local"),
+            }
+        return {"card": None, "envio_automatico": False, "storage": meta.get("storage") or "azure_blob"}
+    # Compatibilidad con tarjetas guardadas previamente inline
+    if meta.get("image") and mime:
+        return {"card": {"mime": mime, "image": meta["image"], "storage": "inline"}, "envio_automatico": False, "storage": "inline"}
+    return {"card": None, "envio_automatico": False, "storage": "azure_blob" if is_azure_blob_enabled() else "local"}
+
+
+@router.get("/settings/birthday-card/image")
+def get_birthday_card_image():
+    import base64
+    from fastapi.responses import Response
+    from app.storage import read_document_bytes
+
+    meta = store.data.get("birthday_card")
+    if not isinstance(meta, dict) or not meta.get("mime"):
+        raise HTTPException(404, "No hay tarjeta de cumpleaños configurada.")
+    blob_path = meta.get("blob_path")
+    raw = read_document_bytes(blob_path) if blob_path else None
+    if not raw and meta.get("image"):
+        raw = base64.b64decode(meta["image"])
+    if not raw:
+        raise HTTPException(404, "Archivo de tarjeta no encontrado en almacenamiento.")
+    return Response(content=raw, media_type=meta["mime"])
 
 
 @router.put("/settings/birthday-card")
-def save_birthday_card(payload:dict[str,Any]):
+def save_birthday_card(payload: dict[str, Any]):
     import base64
     import binascii
-    image=payload.get("image")
-    mime=payload.get("mime")
-    if not isinstance(image,str) or len(image)>1_400_000 or mime not in ("image/png","image/jpeg"):
-        raise HTTPException(400,"Usa una tarjeta PNG o JPG de hasta 1 MB.")
+    from app.lct import ahora_ar_str
+    from app.storage import delete_document_bytes, is_azure_blob_enabled, upload_document_bytes
+
+    image = payload.get("image")
+    mime = payload.get("mime")
+    if not isinstance(image, str) or len(image) > 1_400_000 or mime not in ("image/png", "image/jpeg"):
+        raise HTTPException(400, "Usa una tarjeta PNG o JPG de hasta 1 MB.")
     try:
-        raw=base64.b64decode(image,validate=True)
-    except (ValueError,binascii.Error):
-        raise HTTPException(400,"Archivo inválido.")
-    if len(raw)>1_048_576 or not ((mime=="image/png" and raw.startswith(b"\x89PNG\r\n\x1a\n")) or (mime=="image/jpeg" and raw.startswith(b"\xff\xd8\xff"))):
-        raise HTTPException(400,"Formato o tamaño de imagen inválido.")
-    store.data["birthday_card"]={"mime":mime,"image":image}
+        raw = base64.b64decode(image, validate=True)
+    except (ValueError, binascii.Error):
+        raise HTTPException(400, "Archivo inválido.")
+    if len(raw) > 1_048_576 or not (
+        (mime == "image/png" and raw.startswith(b"\x89PNG\r\n\x1a\n"))
+        or (mime == "image/jpeg" and raw.startswith(b"\xff\xd8\xff"))
+    ):
+        raise HTTPException(400, "Formato o tamaño de imagen inválido.")
+
+    ext = "png" if mime == "image/png" else "jpg"
+    blob_path = f"branding/birthday_card.{ext}"
+    prev = store.data.get("birthday_card")
+    if isinstance(prev, dict) and prev.get("blob_path") and prev["blob_path"] != blob_path:
+        delete_document_bytes(prev["blob_path"])
+
+    upload_document_bytes(blob_path, raw, content_type=mime)
+    storage_kind = "azure_blob" if is_azure_blob_enabled() else "local"
+    # Solo se guarda el puntero liviano en estado_operativo (el binario vive en Azure Blob Storage)
+    store.data["birthday_card"] = {
+        "blob_path": blob_path,
+        "mime": mime,
+        "size_bytes": len(raw),
+        "storage": storage_kind,
+        "updated_at": ahora_ar_str(),
+    }
+    store.log_audit(
+        usuario=str(payload.get("usuario") or "Administrador"),
+        modulo="Configuración",
+        accion="Actualizó tarjeta predeterminada de cumpleaños",
+        detalle=f"Almacenada en {storage_kind} ({blob_path}, {round(len(raw)/1024, 1)} KB).",
+    )
     store.save()
-    return get_birthday_card()
+    return {
+        "card": {
+            "mime": mime,
+            "image": image,
+            "blob_path": blob_path,
+            "storage": storage_kind,
+            "size_bytes": len(raw),
+        },
+        "envio_automatico": False,
+        "storage": storage_kind,
+    }
 
 
 @router.get("/staff-by-unit")
