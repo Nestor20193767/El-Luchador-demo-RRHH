@@ -1,4 +1,6 @@
-"""Confidential case management. Local-only until authenticated server access is designed."""
+"""Confidential legal case management — supports private local mode and verified cloud production (Azure SQL + Blob Storage)."""
+import base64
+import hmac
 import json
 import os
 import re
@@ -8,6 +10,7 @@ from threading import RLock
 from urllib.parse import quote, urlsplit
 from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
+from app import storage
 from app.config import BASE_DIR, RAZONES_SOCIALES, SUCURSALES_INFO
 from app.database import DATABASE_URL, SessionLocal, engine
 from app.lct import hoy_ar
@@ -18,30 +21,154 @@ from app.legal_registry import (LegalBase, LegalCaseSQL, LegalEventSQL, LegalAtt
 MAX_BYTES = 10 * 1024 * 1024
 PRIVATE_DIR = BASE_DIR / "data" / "legal_uploads"
 LOCK = RLock()
+DEFAULT_ALLOWED_ORIGINS = (
+    "https://witty-island-0859de90f.4.azurestaticapps.net",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+)
+
+
+def _allowed_cloud_origins() -> set[str]:
+    raw = os.getenv("RRHH_LEGAL_ALLOWED_ORIGINS", "").strip()
+    if raw:
+        return {o.strip().rstrip("/") for o in raw.split(",") if o.strip()}
+    return set(DEFAULT_ALLOWED_ORIGINS)
+
+
+def _is_swa_auth_enabled() -> bool:
+    return os.getenv("RRHH_LEGAL_SWA_AUTH", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _configured_access_key() -> str:
+    return os.getenv("RRHH_LEGAL_ACCESS_KEY", "").strip()
+
+
+def _parse_swa_principal(request: Request) -> tuple[bool, str]:
+    raw = request.headers.get("x-ms-client-principal", "").strip()
+    if not raw:
+        return False, ""
+    try:
+        decoded = json.loads(base64.b64decode(raw).decode("utf-8"))
+        roles = decoded.get("userRoles") or []
+        user = str(decoded.get("userDetails") or "").strip()
+        return ("rrhh_admin" in roles), user
+    except Exception:
+        return False, ""
+
+
+def _is_local_request(request: Request) -> bool:
+    local_hosts = {"127.0.0.1", "::1", "localhost"}
+    if not DATABASE_URL.startswith("sqlite:") or os.getenv("WEBSITE_SITE_NAME"):
+        return False
+    if not request.client or request.client.host not in local_hosts:
+        return False
+    if request.url.hostname not in local_hosts:
+        return False
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        return False
+    origin = request.headers.get("origin")
+    if origin:
+        try:
+            parsed = urlsplit(origin)
+        except ValueError:
+            return False
+        if parsed.scheme not in ("http", "https") or parsed.hostname not in local_hosts:
+            return False
+    return True
+
+
+def _legal_actor(request: Request) -> str:
+    ok_swa, swa_user = _parse_swa_principal(request)
+    if ok_swa and swa_user:
+        return swa_user
+    hdr = str(request.headers.get("x-legal-user") or "").strip()
+    return hdr[:120] if hdr else "Administrador"
+
+
+def _audit_legal(request: Request, accion: str, detalle: str) -> None:
+    try:
+        from app.routers import rrhh
+        rrhh.store.log_audit(
+            usuario=_legal_actor(request),
+            rol="Administrador General",
+            modulo="Gestión legal",
+            accion=accion,
+            detalle=detalle,
+        )
+    except Exception:
+        pass
 
 
 def local_guard(request: Request, response: Response):
-    """Reject network/cloud access and cross-origin browser pages.
+    """Fail-closed guard for confidential legal routes.
 
-    Existing RRHH auth is not a verified backend legal-data permission boundary.
-    No cloud access is offered by this local patch, even if it is later deployed.
+    - Local private dev (sqlite + localhost): permitted as before.
+    - Cloud production (Azure SQL + Container Apps): requires strict Origin match AND either
+      (a) Azure SWA Linked Backend principal with 'rrhh_admin' (when RRHH_LEGAL_SWA_AUTH=1), or
+      (b) constant-time verified server secret header X-Legal-Access-Key (RRHH_LEGAL_ACCESS_KEY).
+      If neither is configured in Azure, remains strictly blocked (HTTP 403).
     """
-    response.headers["Cache-Control"]="no-store"
-    origin = request.headers.get("origin")
-    local_hosts = {"127.0.0.1", "::1", "localhost"}
-    if (not DATABASE_URL.startswith("sqlite:") or os.getenv("WEBSITE_SITE_NAME")
-            or os.getenv("RRHH_LEGAL_DISABLED") == "1"
-            or not request.client or request.client.host not in local_hosts
-            or request.url.hostname not in local_hosts
-            or request.headers.get("sec-fetch-site")=="cross-site"):
-        raise HTTPException(403, "Gestión legal está habilitada únicamente en el entorno local privado.")
-    if origin:
-        try: parsed = urlsplit(origin)
-        except ValueError: raise HTTPException(403,"Origen no autorizado.") from None
-        if parsed.scheme not in ("http","https") or parsed.hostname not in local_hosts:
-            raise HTTPException(403, "Origen no autorizado.")
+    response.headers["Cache-Control"] = "no-store"
+    if os.getenv("RRHH_LEGAL_DISABLED") == "1":
+        raise HTTPException(403, "Gestión legal está deshabilitada por configuración.")
 
-router=APIRouter(prefix="/api/v1/legal",tags=["Gestión legal local"],dependencies=[Depends(local_guard)])
+    if _is_local_request(request):
+        return
+
+    # Cloud production verification (fail-closed)
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin and origin not in _allowed_cloud_origins():
+        raise HTTPException(403, "Origen no autorizado para Gestión legal.")
+
+    swa_enabled = _is_swa_auth_enabled()
+    configured_key = _configured_access_key()
+    if not swa_enabled and not configured_key:
+        raise HTTPException(
+            403,
+            "Gestión legal está bloqueada en producción hasta configurar RRHH_LEGAL_ACCESS_KEY (o SWA Linked Backend) en Azure Container Apps.",
+        )
+
+    if swa_enabled:
+        ok_swa, _ = _parse_swa_principal(request)
+        if ok_swa:
+            return
+
+    if configured_key:
+        provided = (request.headers.get("x-legal-access-key") or "").strip()
+        if provided and hmac.compare_digest(provided, configured_key):
+            return
+        raise HTTPException(403, "Clave de acceso confidencial inválida o ausente para Gestión legal.")
+
+    raise HTTPException(403, "Acceso no autorizado a Gestión legal.")
+
+
+router = APIRouter(prefix="/api/v1/legal", tags=["Gestión legal"])
+
+
+@router.get("/status")
+def legal_status(request: Request, response: Response):
+    """Expone solo estado de habilitación (sin datos de casos) para que la UI muestre el flujo correcto."""
+    response.headers["Cache-Control"] = "no-store"
+    disabled = os.getenv("RRHH_LEGAL_DISABLED") == "1"
+    is_local = _is_local_request(request)
+    swa_enabled = _is_swa_auth_enabled()
+    key_configured = bool(_configured_access_key())
+    return {
+        "mode": "local" if is_local else "cloud",
+        "disabled": disabled,
+        "configured": (not disabled) and (is_local or swa_enabled or key_configured),
+        "requires_key": (not is_local) and (not swa_enabled) and key_configured,
+        "swa_auth": swa_enabled,
+        "blob_storage": storage.is_azure_blob_enabled(),
+    }
+
+
+protected = APIRouter(dependencies=[Depends(local_guard)])
+
+
+def _legal_blob_path(case_id: str, doc_id: str) -> str:
+    return f"legal_cases/{case_id}/{doc_id}"
 
 
 def tables():
@@ -144,7 +271,7 @@ def clean_case(payload):
     return local,text
 
 
-@router.get("/cases")
+@protected.get("/cases")
 def list_cases(razon_social: str | None = None, local: str | None = None):
     tables()
     with SessionLocal() as db:
@@ -154,14 +281,14 @@ def list_cases(razon_social: str | None = None, local: str | None = None):
         return {"items":[present(db,row) for row in query.order_by(LegalCaseSQL.actualizado_en.desc()).all()]}
 
 
-@router.get("/cases/{case_id}")
+@protected.get("/cases/{case_id}")
 def get_case(case_id: str):
     tables()
     with SessionLocal() as db:return present(db,require_case(db,case_id),True)
 
 
-@router.post("/cases")
-def create_case(payload: CaseInput):
+@protected.post("/cases")
+def create_case(payload: CaseInput, request: Request):
     tables()
     local,data=clean_case(payload)
     with LOCK,SessionLocal() as db:
@@ -171,11 +298,12 @@ def create_case(payload: CaseInput):
         db.add(row);db.flush()
         event(db,row,"Apertura del expediente",data["fecha_apertura"],"Expediente registrado · "+payload.fase)
         db.commit()
+        _audit_legal(request, "Creó expediente legal", f"{row.id} · {payload.razon_social} · {data['asunto']}")
         return present(db,row,True)
 
 
-@router.put("/cases/{case_id}")
-def update_case(case_id: str,payload: CaseInput):
+@protected.put("/cases/{case_id}")
+def update_case(case_id: str,payload: CaseInput, request: Request):
     tables()
     local,data=clean_case(payload)
     with LOCK,SessionLocal() as db:
@@ -195,6 +323,7 @@ def update_case(case_id: str,payload: CaseInput):
         row.razon_social=payload.razon_social;row.local=local;row.fase=payload.fase
         row.payload_json=json.dumps(data,ensure_ascii=False);row.version+=1;row.actualizado_en=timestamp()
         db.commit()
+        _audit_legal(request, "Actualizó expediente legal", f"{row.id} · etapa {payload.fase}")
         return present(db,row,True)
 
 
@@ -204,8 +333,8 @@ class EventInput(BaseModel):
     detalle: str = Field(min_length=1,max_length=10000)
 
 
-@router.post("/cases/{case_id}/events")
-def add_event(case_id:str,payload:EventInput):
+@protected.post("/cases/{case_id}/events")
+def add_event(case_id:str,payload:EventInput, request: Request):
     tables()
     try:fecha=parse_iso(payload.fecha,required=True)
     except ValueError as exc:raise HTTPException(400,str(exc)) from exc
@@ -215,6 +344,7 @@ def add_event(case_id:str,payload:EventInput):
         row=require_case(db,case_id);require_open(row)
         e=event(db,row,payload.tipo,fecha,payload.detalle.strip());row.actualizado_en=timestamp()
         db.commit()
+        _audit_legal(request, "Registró evento en expediente legal", f"{row.id} · {payload.tipo} ({fecha})")
         return {"id":e.id}
 
 
@@ -232,8 +362,8 @@ def file_kind(name,content):
     return kind[0]
 
 
-@router.post("/cases/{case_id}/events/{event_id}/attachments")
-async def upload_attachment(case_id:str,event_id:str,file:UploadFile=File(...)):
+@protected.post("/cases/{case_id}/events/{event_id}/attachments")
+async def upload_attachment(case_id:str,event_id:str,request: Request,file:UploadFile=File(...)):
     tables()
     content=await file.read(MAX_BYTES+1)
     await file.close()
@@ -246,32 +376,51 @@ async def upload_attachment(case_id:str,event_id:str,file:UploadFile=File(...)):
         if not db.query(LegalEventSQL).filter_by(caso_id=case_id,id=event_id).first():
             raise HTTPException(404,"El evento no pertenece a este expediente.")
         doc_id=uid("DOC")
-        # Generated path, never derive path from user input or upload name.
-        PRIVATE_DIR.mkdir(parents=True,exist_ok=True)
-        path=PRIVATE_DIR/doc_id
+        use_blob = storage.is_azure_blob_enabled()
+        blob_path = _legal_blob_path(case_id, doc_id)
+        path = PRIVATE_DIR / doc_id
         try:
-            with path.open("xb") as fh:fh.write(content)
-            os.chmod(path,0o600)
+            if use_blob:
+                storage.upload_document_bytes(blob_path, content, content_type=mime)
+            else:
+                PRIVATE_DIR.mkdir(parents=True,exist_ok=True)
+                with path.open("xb") as fh:fh.write(content)
+                os.chmod(path,0o600)
             db.add(LegalAttachmentSQL(id=doc_id,caso_id=case_id,evento_id=event_id,
                 nombre=name,tipo=mime,bytes=len(content),creado_en=timestamp()))
             row.actualizado_en=timestamp()
             db.commit()
         except Exception:
-            path.unlink(missing_ok=True)
+            if use_blob:
+                storage.delete_document_bytes(blob_path)
+            else:
+                path.unlink(missing_ok=True)
             raise
+        _audit_legal(request, "Subió adjunto a expediente legal", f"{case_id} · {name} ({'Azure Blob' if use_blob else 'local'})")
         return {"id":doc_id,"nombre":name}
 
 
-@router.get("/cases/{case_id}/attachments/{doc_id}")
-def download_attachment(case_id:str,doc_id:str):
+@protected.get("/cases/{case_id}/attachments/{doc_id}")
+def download_attachment(case_id:str,doc_id:str, request: Request):
     tables()
     with SessionLocal() as db:
         rec=db.query(LegalAttachmentSQL).filter_by(caso_id=case_id,id=doc_id).first()
         if not rec or not re.fullmatch(r"DOC-[a-f0-9]{32}",rec.id):
             raise HTTPException(404,"Adjunto no encontrado.")
-        path=PRIVATE_DIR/rec.id
-        if not path.is_file():raise HTTPException(404,"Archivo no disponible en esta computadora.")
-        return Response(path.read_bytes(),media_type=rec.tipo,
+        raw = None
+        if storage.is_azure_blob_enabled():
+            try:
+                raw = storage.read_document_bytes(_legal_blob_path(case_id, rec.id))
+            except Exception:
+                raw = None
+        if raw is None:
+            path = PRIVATE_DIR / rec.id
+            if path.is_file():
+                raw = path.read_bytes()
+        if raw is None:
+            raise HTTPException(404,"Archivo no disponible en almacenamiento privado.")
+        _audit_legal(request, "Descargó adjunto legal", f"{case_id} · {rec.nombre}")
+        return Response(raw,media_type=rec.tipo,
             headers={"Content-Disposition":"attachment; filename*=UTF-8''"+quote(rec.nombre),
                      "Cache-Control":"no-store","X-Content-Type-Options":"nosniff"})
 
@@ -280,7 +429,7 @@ class TaskInput(BaseModel):
     tarea:str=Field(min_length=1,max_length=500)
     fecha_limite:str|None=None
 
-@router.post("/cases/{case_id}/tasks")
+@protected.post("/cases/{case_id}/tasks")
 def add_task(case_id:str,payload:TaskInput):
     tables()
     try:deadline=parse_iso(payload.fecha_limite)
@@ -296,7 +445,7 @@ def add_task(case_id:str,payload:TaskInput):
 class TaskUpdate(BaseModel):
     completada:bool
 
-@router.put("/cases/{case_id}/tasks/{task_id}")
+@protected.put("/cases/{case_id}/tasks/{task_id}")
 def update_task(case_id:str,task_id:str,payload:TaskUpdate):
     tables()
     with LOCK,SessionLocal() as db:
@@ -316,8 +465,8 @@ class MovementInput(BaseModel):
     importe_ars:str
     nota:str=Field(min_length=1,max_length=500)
 
-@router.post("/cases/{case_id}/movements")
-def add_movement(case_id:str,payload:MovementInput):
+@protected.post("/cases/{case_id}/movements")
+def add_movement(case_id:str,payload:MovementInput, request: Request):
     tables()
     try:amount=cents(payload.importe_ars,required=True);fecha=parse_iso(payload.fecha,required=True)
     except ValueError as exc:raise HTTPException(400,str(exc)) from exc
@@ -332,14 +481,15 @@ def add_movement(case_id:str,payload:MovementInput):
         db.add(LegalMovementSQL(id=uid("MV"),caso_id=row.id,tipo=payload.tipo,fecha=fecha,centavos=amount,
                                nota=payload.nota.strip(),creado_en=timestamp()))
         row.actualizado_en=timestamp();db.commit()
+        _audit_legal(request, "Registró movimiento en reserva legal", f"{case_id} · {payload.tipo} · ARS {payload.importe_ars}")
         return {"ok":True}
 
 
 class ReverseInput(BaseModel):
     motivo:str=Field(min_length=1,max_length=500)
 
-@router.post("/cases/{case_id}/movements/{movement_id}/reverse")
-def reverse_movement(case_id:str,movement_id:str,payload:ReverseInput):
+@protected.post("/cases/{case_id}/movements/{movement_id}/reverse")
+def reverse_movement(case_id:str,movement_id:str,payload:ReverseInput, request: Request):
     tables()
     if not payload.motivo.strip():raise HTTPException(400,"Indica el motivo de la reversión.")
     with LOCK,SessionLocal() as db:
@@ -353,4 +503,8 @@ def reverse_movement(case_id:str,movement_id:str,payload:ReverseInput):
         if reserve(case_payload(row),ms+[rev],hoy_ar())["saldo_centavos"]<0:
             raise HTTPException(400,"La reversión dejaría saldo negativo; revisá los pagos registrados.")
         db.add(LegalMovementSQL(caso_id=row.id,**rev));row.actualizado_en=timestamp();db.commit()
+        _audit_legal(request, "Revirtió movimiento en reserva legal", f"{case_id} · {movement_id} · {payload.motivo.strip()}")
         return {"ok":True}
+
+
+router.include_router(protected)

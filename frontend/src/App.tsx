@@ -79,6 +79,7 @@ export default function App() {
             const displayName = nameClaim || fallbackName;
             setCurrentUser(userDetails);
             setCurrentUserName(displayName);
+            try { sessionStorage.setItem('rrhh_current_user_label', `${displayName} (${userDetails})`); } catch {}
             setAuthChecked(true);
             if (!sessionStorage.getItem('rrhh_login_logged')) {
               sessionStorage.setItem('rrhh_login_logged', '1');

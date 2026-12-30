@@ -28,6 +28,33 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || '';
 const LEGAL_API_BASE = import.meta.env.DEV && ['localhost','127.0.0.1','[::1]'].includes(window.location.hostname) ? '' : API_BASE;
 const apiBaseFor = (path:string) => path.startsWith('/api/v1/legal/') ? LEGAL_API_BASE : API_BASE;
 
+export const LEGAL_KEY_STORAGE = 'rrhh_legal_access_key';
+export const LEGAL_USER_STORAGE = 'rrhh_current_user_label';
+
+export function getLegalAccessKey(): string {
+  try { return sessionStorage.getItem(LEGAL_KEY_STORAGE) || ''; } catch { return ''; }
+}
+export function setLegalAccessKey(key: string) {
+  try {
+    if (key.trim()) sessionStorage.setItem(LEGAL_KEY_STORAGE, key.trim());
+    else sessionStorage.removeItem(LEGAL_KEY_STORAGE);
+  } catch { /* ignore storage restrictions */ }
+}
+export function clearLegalAccessKey() {
+  try { sessionStorage.removeItem(LEGAL_KEY_STORAGE); } catch { /* ignore */ }
+}
+function legalHeaders(path: string): Record<string, string> {
+  if (!path.startsWith('/api/v1/legal/')) return {};
+  const h: Record<string, string> = {};
+  const key = getLegalAccessKey();
+  if (key) h['X-Legal-Access-Key'] = key;
+  try {
+    const u = sessionStorage.getItem(LEGAL_USER_STORAGE);
+    if (u) h['X-Legal-User'] = u;
+  } catch { /* ignore */ }
+  return h;
+}
+
 
 function buildQuery(params: Record<string, string | number | undefined>) {
   const qs = new URLSearchParams();
@@ -42,7 +69,7 @@ function buildQuery(params: Record<string, string | number | undefined>) {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${apiBaseFor(path)}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    headers: { 'Content-Type': 'application/json', ...legalHeaders(path), ...(init?.headers || {}) },
     ...init,
   });
   if (!res.ok) {
@@ -58,6 +85,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getLegalStatus: () => request<{mode:string;disabled:boolean;configured:boolean;requires_key:boolean;swa_auth:boolean;blob_storage:boolean}>('/api/v1/legal/status'),
   getLegalCases: (f:Partial<GlobalFilters>) => request<{items:LegalCase[]}>(`/api/v1/legal/cases${buildQuery({razon_social:f.razon_social,local:f.local})}`),
   getLegalCase: (id:string) => request<LegalDetail>(`/api/v1/legal/cases/${encodeURIComponent(id)}`),
   saveLegalCase: (payload:LegalCaseInput,id?:string) => request<LegalDetail>(`/api/v1/legal/cases${id?'/'+encodeURIComponent(id):''}`,{method:id?'PUT':'POST',body:JSON.stringify(payload)}),
@@ -65,12 +93,14 @@ export const api = {
     request<{id:string}>(`/api/v1/legal/cases/${encodeURIComponent(id)}/events`,{method:'POST',body:JSON.stringify(payload)}),
   uploadLegalAttachment: async (id:string,event:string,file:File) => {
     const data=new FormData();data.append('file',file);
-    const res=await fetch(`${LEGAL_API_BASE}/api/v1/legal/cases/${encodeURIComponent(id)}/events/${encodeURIComponent(event)}/attachments`,{method:'POST',body:data});
+    const path=`/api/v1/legal/cases/${encodeURIComponent(id)}/events/${encodeURIComponent(event)}/attachments`;
+    const res=await fetch(`${LEGAL_API_BASE}${path}`,{method:'POST',headers:legalHeaders(path),body:data});
     if(!res.ok){const j=await res.json().catch(()=>null);throw new Error(j?.detail||'No se pudo guardar el adjunto.');}
     return res.json();
   },
   downloadLegalAttachment: async (id:string,doc:string,name:string) => {
-    const res=await fetch(`${LEGAL_API_BASE}/api/v1/legal/cases/${encodeURIComponent(id)}/attachments/${encodeURIComponent(doc)}`);
+    const path=`/api/v1/legal/cases/${encodeURIComponent(id)}/attachments/${encodeURIComponent(doc)}`;
+    const res=await fetch(`${LEGAL_API_BASE}${path}`,{headers:legalHeaders(path)});
     if(!res.ok)throw new Error('No se pudo descargar este adjunto.');
     const url=URL.createObjectURL(await res.blob());const a=document.createElement('a');
     a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

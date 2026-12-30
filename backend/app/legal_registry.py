@@ -73,7 +73,9 @@ class LegalMovementSQL(LegalBase):
     centavos = Column(BigInteger, nullable=False)
     nota = Column(String(500), nullable=False)
     creado_en = Column(String(40), nullable=False)
-    reversa_de = Column(String(40), nullable=True, unique=True)
+    # No usar unique=True sobre columna nullable porque Azure SQL solo admite un NULL en un índice UNIQUE estándar.
+    # La unicidad de reversas se controla dentro del lock en reverse_movement().
+    reversa_de = Column(String(40), nullable=True, index=True)
 
 
 def timestamp():

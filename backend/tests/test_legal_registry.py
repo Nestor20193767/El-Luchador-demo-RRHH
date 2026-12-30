@@ -122,3 +122,30 @@ class LegalRegistryTests(unittest.TestCase):
         self.assertEqual(r["diario_centavos"],34);self.assertEqual(r["semanal_centavos"],101)
         r=reserve({"estimado_centavos":101,"fecha_objetivo":"2026-12-31"},[],date(2027,1,1))
         self.assertTrue(r["vencido"]);self.assertIsNone(r["diario_centavos"])
+
+    def test_cloud_guard_access_key_and_blob_storage(self):
+        from app import storage
+        stored = {}
+        with patch.object(legal, "DATABASE_URL", "mssql+pyodbc://prod"), \
+             patch.dict("os.environ", {"RRHH_LEGAL_ACCESS_KEY": "Secreta-Luchador-2027"}), \
+             patch.object(storage, "is_azure_blob_enabled", return_value=True), \
+             patch.object(storage, "upload_document_bytes", side_effect=lambda p, c, content_type="": stored.update({p: c}) or p), \
+             patch.object(storage, "read_document_bytes", side_effect=lambda p: stored.get(p)):
+            # Sin clave o con origen desconocido: 403
+            self.assertEqual(self.request("GET", "/cases").status_code, 403)
+            self.assertEqual(self.request("GET", "/cases", headers={"X-Legal-Access-Key": "mala"}).status_code, 403)
+            self.assertEqual(self.request("GET", "/cases", headers={"X-Legal-Access-Key": "Secreta-Luchador-2027", "Origin": "https://evil.example"}).status_code, 403)
+            # Con clave correcta y origen SWA oficial: 200 y adjuntos en Blob Storage
+            hdrs = {"X-Legal-Access-Key": "Secreta-Luchador-2027", "Origin": "https://witty-island-0859de90f.4.azurestaticapps.net"}
+            created = self.request("POST", "/cases", json=self.payload, headers=hdrs)
+            self.assertEqual(created.status_code, 200, created.text)
+            cid = created.json()["id"]
+            ev = self.request("POST", f"/cases/{cid}/events", json={"tipo": "Carta documento recibida", "fecha": "2026-12-31", "detalle": "Cloud"}, headers=hdrs)
+            eid = ev.json()["id"]
+            up = self.request("POST", f"/cases/{cid}/events/{eid}/attachments", files={"file": ("cd.pdf", b"%PDF-1.4\ncloud", "application/pdf")}, headers=hdrs)
+            self.assertEqual(up.status_code, 200, up.text)
+            did = up.json()["id"]
+            self.assertIn(f"legal_cases/{cid}/{did}", stored)
+            dl = self.request("GET", f"/cases/{cid}/attachments/{did}", headers=hdrs)
+            self.assertEqual(dl.status_code, 200)
+            self.assertTrue(dl.content.startswith(b"%PDF-1.4"))

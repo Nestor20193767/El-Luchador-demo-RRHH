@@ -1,7 +1,7 @@
 import {useEffect,useState,type FormEvent,type ReactNode} from 'react';
-import {Scale,Plus,CalendarClock,FileText,Download,Wallet,CheckCircle2,AlertTriangle,ChevronLeft,Paperclip} from 'lucide-react';
+import {Scale,Plus,CalendarClock,FileText,Download,Wallet,CheckCircle2,AlertTriangle,ChevronLeft,Paperclip,Lock,KeyRound} from 'lucide-react';
 import {toast} from 'sonner';
-import {api} from '../lib/api';
+import {api,clearLegalAccessKey,getLegalAccessKey,setLegalAccessKey} from '../lib/api';
 import {Badge,Button,Card,Input,Select} from '../components/ui/primitives';
 import type {GlobalFilters} from '../types/rrhh';
 import type {LegalCase,LegalCaseInput,LegalDetail,LegalStage} from '../types/legal';
@@ -46,7 +46,24 @@ export function LegalCasesPage({filters,anonymize}:{filters:GlobalFilters;anonym
   const [movement,setMovement]=useState({tipo:'ahorro',fecha:today(),importe_ars:'',nota:''});
   const [reverse,setReverse]=useState<{id:string;motivo:string}|null>(null);
   const [uploading,setUploading]=useState<string|null>(null);
-  const allow=localOnly()&&!anonymize;
+  const [legalStatus,setLegalStatus]=useState<{mode:string;disabled:boolean;configured:boolean;requires_key:boolean;swa_auth:boolean;blob_storage:boolean}|null>(null);
+  const [statusLoading,setStatusLoading]=useState(true);
+  const [keyInput,setKeyInput]=useState('');
+  const [unlocked,setUnlocked]=useState(()=>localOnly()||Boolean(getLegalAccessKey()));
+  const [unlockError,setUnlockError]=useState('');
+  const [unlocking,setUnlocking]=useState(false);
+
+  useEffect(()=>{
+    let active=true;
+    setStatusLoading(true);
+    api.getLegalStatus()
+      .then(s=>{if(active){setLegalStatus(s);if(s.mode==='local'||s.swa_auth)setUnlocked(true);}})
+      .catch(()=>{if(active)setLegalStatus(localOnly()?{mode:'local',disabled:false,configured:true,requires_key:false,swa_auth:false,blob_storage:false}:{mode:'cloud',disabled:false,configured:false,requires_key:true,swa_auth:false,blob_storage:false});})
+      .finally(()=>{if(active)setStatusLoading(false);});
+    return()=>{active=false};
+  },[]);
+
+  const allow=!anonymize&&!statusLoading&&Boolean(legalStatus?.configured)&&(unlocked||legalStatus?.mode==='local'||legalStatus?.swa_auth);
   const reload=async()=>{const r=await api.getLegalCases(filters);setItems(r.items)};
   const load=async(id:string)=>{const c=await api.getLegalCase(id);setSelected(c);setForm(edit(c));return c};
   useEffect(()=>{
@@ -54,9 +71,40 @@ export function LegalCasesPage({filters,anonymize}:{filters:GlobalFilters;anonym
     setSelected(null);setCreating(false);setItems([]);setError('');setAccess(false);
     if(!allow)return;
     setLoading(true);
-    api.getLegalCases(filters).then(r=>{if(active){setItems(r.items);setAccess(true)}}).catch(e=>{if(active)setError(err(e))}).finally(()=>{if(active)setLoading(false)});
+    api.getLegalCases(filters)
+      .then(r=>{if(active){setItems(r.items);setAccess(true);}})
+      .catch(e=>{
+        if(!active)return;
+        const msg=err(e);
+        if(legalStatus?.requires_key&&/clave|autorizado|403/i.test(msg)){
+          clearLegalAccessKey();setUnlocked(false);setUnlockError(msg);
+        }else{
+          setError(msg);
+        }
+      })
+      .finally(()=>{if(active)setLoading(false)});
     return()=>{active=false};
   },[filters.razon_social,filters.local,allow]);
+
+  const handleUnlock=async(e:FormEvent)=>{
+    e.preventDefault();
+    if(!keyInput.trim())return;
+    setUnlocking(true);setUnlockError('');
+    setLegalAccessKey(keyInput.trim());
+    try{
+      const r=await api.getLegalCases(filters);
+      setItems(r.items);setAccess(true);setUnlocked(true);setKeyInput('');
+      toast.success('Acceso confidencial de Gestión legal habilitado para esta sesión');
+    }catch(ex){
+      clearLegalAccessKey();setUnlocked(false);
+      setUnlockError(err(ex));
+    }finally{setUnlocking(false);}
+  };
+
+  const handleLock=()=>{
+    clearLegalAccessKey();setUnlocked(false);setItems([]);setSelected(null);setCreating(false);setAccess(false);
+    toast.success('Sesión de Gestión legal bloqueada');
+  };
   const action=async(fn:()=>Promise<void>,message?:string)=>{setBusy(true);setError('');try{await fn();if(message)toast.success(message)}catch(e){setError(err(e));toast.error(err(e))}finally{setBusy(false)}};
   const open=(id:string)=>action(async()=>{await load(id);setTab('ficha');setCreating(false);setFiles([]);setEventForm({tipo:eventTypes[0],fecha:today(),detalle:''});setTask({tarea:'',fecha_limite:''});setMovement({tipo:'ahorro',fecha:today(),importe_ars:'',nota:''});setReverse(null)});
   const start=()=>{setSelected(null);setCreating(true);setForm(fresh(filters));setTab('ficha')};
@@ -71,14 +119,33 @@ export function LegalCasesPage({filters,anonymize}:{filters:GlobalFilters;anonym
     action(async()=>{const failures=[];for(const file of Array.from(files)){try{await api.uploadLegalAttachment(id,event,file)}catch(e){failures.push(file.name+': '+err(e))}} await refresh();if(failures.length)throw new Error(failures.join(' · '))},'Adjuntos guardados').finally(()=>setUploading(null))};
   const addTask=(e:FormEvent)=>{e.preventDefault();if(selected)action(async()=>{await api.addLegalTask(selected.id,task);setTask({tarea:'',fecha_limite:''});await refresh()},'Tarea registrada')};
   const addMovement=(e:FormEvent)=>{e.preventDefault();if(selected)action(async()=>{await api.addLegalMovement(selected.id,movement);setMovement({tipo:'ahorro',fecha:today(),importe_ars:'',nota:''});await refresh()},'Movimiento registrado')};
-  if(!allow)return <Card className="p-5"><h2 className="font-bold">Gestión legal</h2><p className="text-sm text-slate-500 mt-2">{anonymize?'Desactivá el modo anonimizado para consultar los expedientes privados.':'Este módulo solo está habilitado en la instalación local. El acceso online requiere configurar permisos de backend y almacenamiento privado.'}</p></Card>;
+  if(anonymize)return <Card className="p-5"><h2 className="font-bold">Gestión legal</h2><p className="text-sm text-slate-500 mt-2">Desactivá el modo anonimizado para consultar los expedientes privados.</p></Card>;
+  if(statusLoading)return <Card className="p-5 text-sm text-slate-500">Verificando seguridad de Gestión legal…</Card>;
+  if(!legalStatus?.configured)return <Card className="p-5 space-y-2"><h2 className="flex items-center gap-2 font-bold"><Lock size={18} className="text-amber-500"/> Gestión legal · Pendiente de activar en Azure</h2><p className="text-sm text-slate-500">Por seguridad, los expedientes judiciales permanecen bloqueados hasta configurar la variable secreta <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs dark:bg-slate-800">RRHH_LEGAL_ACCESS_KEY</code> (o SWA Linked Backend) en <b>Azure Container Apps</b>.</p></Card>;
+  if(!allow)return <Card className="mx-auto max-w-md p-6 space-y-4">
+    <div className="flex items-center gap-3">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/15 text-blue-500"><KeyRound size={20}/></div>
+      <div>
+        <h2 className="font-bold text-slate-900 dark:text-white">Acceso Confidencial · Gestión legal</h2>
+        <p className="text-xs text-slate-500">Expedientes, cartas documento y reservas legales (Azure SQL + Blob Storage privado).</p>
+      </div>
+    </div>
+    <form onSubmit={handleUnlock} className="space-y-3">
+      <Field label="Clave confidencial de Gestión legal">
+        <Input type="password" autoFocus required value={keyInput} onChange={e=>setKeyInput(e.target.value)} placeholder="Ingresá la clave de acceso…" disabled={unlocking}/>
+      </Field>
+      {unlockError&&<p className="text-xs text-rose-500">{unlockError}</p>}
+      <Button type="submit" disabled={unlocking||!keyInput.trim()} className="w-full">{unlocking?'Verificando…':'Desbloquear Gestión legal'}</Button>
+      <p className="text-[11px] text-slate-500">La clave se valida en el servidor y se conserva solo en esta pestaña (se borra automáticamente al cerrar sesión o la ventana).</p>
+    </form>
+  </Card>;
   const openCases=items.filter(c=>c.fase!=='Cerrado');
   const sum=(key:'estimado_centavos'|'saldo_centavos'|'faltante_centavos',rows=openCases)=>{const vals=rows.map(c=>c.reserva[key]).filter((v):v is number=>v!==null);return vals.length?vals.reduce((a,b)=>a+b,0):null};
   const cases=items.filter(c=>(stage==='Todas'||c.fase===stage)&&[c.asunto,c.reclamante,c.expediente,c.razon_social,c.local].some(x=>String(x||'').toLowerCase().includes(search.toLowerCase())));
   const locked=busy||selected?.fase==='Cerrado';
   return <div className="space-y-4">
     <Card className="p-5">
-      <div className="flex flex-wrap gap-3 justify-between items-center"><div><h2 className="flex items-center gap-2 text-xl font-bold"><Scale className="text-blue-500"/> Gestión legal</h2><p className="text-xs text-slate-500 mt-1">Reclamos, cartas documento, expedientes y previsiones de caja · almacenamiento local privado</p></div><Button disabled={busy||loading||!access} onClick={start}><Plus size={16}/> Nuevo expediente</Button></div>
+      <div className="flex flex-wrap gap-3 justify-between items-center"><div><h2 className="flex items-center gap-2 text-xl font-bold"><Scale className="text-blue-500"/> Gestión legal</h2><p className="text-xs text-slate-500 mt-1">Reclamos, cartas documento, expedientes y previsiones de caja · {legalStatus?.blob_storage?'Azure SQL + Blob Storage privado':'almacenamiento local privado'}</p></div><div className="flex items-center gap-2">{legalStatus?.requires_key&&<Button size="sm" variant="outline" onClick={handleLock}><Lock size={14}/> Bloquear</Button>}<Button disabled={busy||loading||!access} onClick={start}><Plus size={16}/> Nuevo expediente</Button></div></div>
       <div className="mt-4 grid gap-2 grid-cols-2 xl:grid-cols-4">
         <Stat label="Casos abiertos" value={openCases.length} note={openCases.filter(c=>c.fase==='Judicial').length+' en etapa judicial'}/>
         <Stat label="Estimación informada" value={cash(sum('estimado_centavos'))} note={openCases.filter(c=>c.estimado_centavos==null).length+' abiertos sin estimar'}/>

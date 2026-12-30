@@ -213,6 +213,8 @@ export function SettingsModal({
                   setLoggingOut(true);
                   try {
                     sessionStorage.removeItem('rrhh_login_logged');
+                    sessionStorage.removeItem('rrhh_legal_access_key');
+                    sessionStorage.removeItem('rrhh_current_user_label');
                     await api
                       .logAuditEvent({
                         usuario: auditUserLabel,

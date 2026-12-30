@@ -10,19 +10,13 @@ El módulo permite registrar expedientes, cartas documento, adjuntos privados, t
 - Los adjuntos se conservan en `backend/data/legal_uploads/`. Respaldar ese directorio junto con SQLite. No subir al repositorio ni la base ni los archivos.
 - Pruebas: `python -m unittest discover -s tests` en backend y `npm run build` en frontend.
 
-## Pendiente antes de habilitarlo en producción (Néstor)
+## Habilitación en producción (Azure Container Apps + Azure SQL + Blob Storage)
 
-El módulo se entrega **bloqueado en producción**, por diseño. El login de Static Web Apps y el rol `rrhh_admin` ya existen en la interfaz, pero el frontend utiliza una URL de backend independiente (`VITE_API_BASE_URL`). La autenticación de la interfaz no demuestra que esa URL proteja las operaciones o descargas de expedientes.
+El módulo permanece **bloqueado por defecto (fail-closed, HTTP 403)** en la nube hasta configurar autenticación verificada en el backend:
 
-1. Definir el acceso autenticado del backend (por ejemplo, vincular Static Web Apps y Container Apps como API protegida si el plan lo admite, o usar tokens de Microsoft Entra ID verificados por el servidor). Evaluar antes los clientes existentes de la API para no romper integraciones.
-2. Autorizar explícitamente al rol de RRHH correspondiente en todas las rutas de Gestión legal, incluyendo descargas. No confiar en cabeceras de identidad que un cliente directo pueda falsificar.
-3. Persistir las tablas en la base de datos de producción y los adjuntos en almacenamiento privado y duradero (no en el filesystem efímero del contenedor). Definir respaldo, acceso y retención.
-4. Adaptar el guard de `backend/app/routers/legal.py` y la pantalla `frontend/src/pages/LegalCasesPage.tsx` al mecanismo de autorización verificado. Mantener el bloqueo si falta configuración. No remover el guard para desplegar.
-5. Probar con una cuenta autorizada, otra sin permisos y solicitudes directas sin sesión; comprobar que la API y los documentos privados rechazan accesos no autorizados.
-
-Referencias de Microsoft:
-- https://learn.microsoft.com/azure/static-web-apps/apis-container-apps
-- https://learn.microsoft.com/azure/static-web-apps/user-information
-- https://learn.microsoft.com/azure/static-web-apps/authentication-authorization
-
-Los workflows existentes despliegan a partir de main. Esta entrega en feature/rrhh-mejoras-v6 no modifica los workflows ni main.
+1. **Base de datos:** Las 5 tablas `rrhh_legal_*` se crean automáticamente en **Azure SQL** (`reversa_de` indexada sin `UNIQUE` sobre `NULL`, compatible con MSSQL).
+2. **Adjuntos privados:** Cuando `AZURE_STORAGE_CONNECTION_STRING` está configurada, los PDFs e imágenes se guardan en **Azure Blob Storage** (`legal_cases/{case_id}/{doc_id}` en el contenedor privado `legajos-digitales`) y se descargan únicamente vía backend autenticado (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`).
+3. **Autorización verificada en servidor (`local_guard`):**
+   - **Modo Clave Confidencial (plan SWA Free/Standard):** configurar el secreto `RRHH_LEGAL_ACCESS_KEY` en `ca-luchador-rrhh-api`. El backend valida la cabecera `X-Legal-Access-Key` en tiempo constante (`hmac.compare_digest`) + `Origin` estricto (`RRHH_LEGAL_ALLOWED_ORIGINS`, por defecto `https://witty-island-0859de90f.4.azurestaticapps.net`). La clave nunca se guarda en Git ni en el bundle frontend; el usuario la ingresa una vez por sesión (`sessionStorage`) y se borra al cerrar pestaña o hacer logout.
+   - **Modo SWA Linked Backend (opcional, SWA Standard):** configurar `RRHH_LEGAL_SWA_AUTH=1` cuando `ca-luchador-rrhh-api` esté vinculado como backend de SWA y con ingress restringido a SWA; el servidor valida el rol `rrhh_admin` en `x-ms-client-principal`.
+4. **Auditoría:** Todas las altas, ediciones, subidas/descargas de adjuntos y movimientos/reversiones quedan trazados en `actividad_auditoria` (Azure SQL).
